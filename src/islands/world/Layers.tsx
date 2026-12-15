@@ -1,12 +1,65 @@
 import { useMemo, useRef, type RefObject } from "react";
 import { useFrame, useLoader } from "@react-three/fiber";
-import { Group, MeshBasicMaterial, Mesh, PlaneGeometry, SRGBColorSpace, TextureLoader } from "three";
+import { Group, MeshBasicMaterial, Mesh, PlaneGeometry, SRGBColorSpace, Texture, TextureLoader } from "three";
 import { withBase } from "../../lib/url";
-import { LAYERS, pitchAt } from "./manifest";
+import { LAYERS, NEON, VALUES, pitchAt } from "./manifest";
 import { CARDS, cardWidth, offsetAt, opacityAt } from "./cards";
 import { world } from "./state";
 
 export const artUrl = (plate: string) => `${withBase("/art")}/${plate}.webp`;
+
+/** The spec's value ladder: eight fills plus the five accents. Nothing else. */
+const LADDER = [
+  ...Object.values(VALUES),
+  ...Object.values(NEON)
+].map((hex) => [
+  parseInt(hex.slice(1, 3), 16),
+  parseInt(hex.slice(3, 5), 16),
+  parseInt(hex.slice(5, 7), 16)
+]);
+
+/**
+ * Snap every opaque pixel to the nearest rung of the ladder, once, on decode.
+ *
+ * A plate is painted flat but a magnified plate edge anti-aliases into as many
+ * intermediate tones as the filter wants, and a frame that reports fourteen
+ * levels is reporting fourteen fills. Posterising the texture means
+ * magnification cannot invent a fill that is not in the spec.
+ */
+function posterise(texture: Texture) {
+  const image = texture.image as CanvasImageSource & { width: number; height: number };
+  const w = image.width;
+  const h = image.height;
+  if (!w || !h) return;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return;
+  ctx.drawImage(image, 0, 0);
+  const data = ctx.getImageData(0, 0, w, h);
+  const px = data.data;
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] < 8) continue;
+    let best = 0;
+    let bestD = Infinity;
+    for (let k = 0; k < LADDER.length; k += 1) {
+      const [r, g, b] = LADDER[k];
+      const d = (px[i] - r) ** 2 + (px[i + 1] - g) ** 2 + (px[i + 2] - b) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = k;
+      }
+    }
+    const [r, g, b] = LADDER[best];
+    px[i] = r;
+    px[i + 1] = g;
+    px[i + 2] = b;
+  }
+  ctx.putImageData(data, 0, 0);
+  texture.image = canvas;
+  texture.needsUpdate = true;
+}
 
 const URLS = [...new Set(LAYERS.flatMap((layer) => layer.parts.map((part) => artUrl(part.plate))))];
 
@@ -29,6 +82,7 @@ export function Layers({ aspect, host }: { aspect: number; host: RefObject<Group
   const built = useMemo<Built[]>(() => {
     const map = new Map(URLS.map((url, i) => [url, textures[i]]));
     for (const tex of map.values()) {
+      posterise(tex);
       tex.colorSpace = SRGBColorSpace;
       tex.anisotropy = 4;
     }

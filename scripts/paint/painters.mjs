@@ -373,8 +373,9 @@ function plateMid(ctx, w) {
       rect(ctx, x + 4, fy, bw - 8, 5, V.L4);
       if (fy > y + bh * 0.6) rect(ctx, x + inset, fy, bw - inset * 2, 5, V.L4);
     }
-    // A shadow face, so the block has a light side and a dark side.
-    rect(ctx, x + bw - Math.max(8, bw * 0.18), y + 13, Math.max(8, bw * 0.18), H - y - 13, V.K1);
+    // A joint, not a shadow face: a full-height K1 face made 18% of the frame
+    // near-black and cut the city behind the front row into black slots.
+    rect(ctx, x + bw - 4, y + 13, 4, H - y - 13, V.K1);
 
     // One piece of plant per mass, on the roofline.
     const kind = Math.floor(rnd() * 4);
@@ -405,7 +406,10 @@ function plateMid(ctx, w) {
 
   // One rim, on the light side of the tallest mass, and only that side.
   const tallest = tower.reduce((a, t) => (t[1] < a[1] ? t : a), tower[0]);
-  rim(ctx, tallest[0] + tallest[2] - 2, tallest[1] + 14, tallest[0] + tallest[2] - 2, H * 0.9, N.cyan, 2);
+  // A rim is a reflection on the light side of one face: it runs from the roof
+  // down to the first setback and stops there. A 2 px line the full height of
+  // the frame reads as a glitch, which is exactly what it looked like.
+  rim(ctx, tallest[0] + tallest[2] - 2, tallest[1] + 14, tallest[0] + tallest[2] - 2, tallest[1] + 14 + Math.min(110, tallest[3] * 0.45), N.cyan, 2);
 }
 
 /** L5 — near buildings. One silhouette value, coarse grids, strong rim, no sky. */
@@ -476,67 +480,71 @@ function plateNear(ctx, w) {
  * carry K0, the glass carries L3 and the sills L4.
  */
 function plateStreetFloor(ctx, w) {
+  // 47 m: inside the canyon, so the frame is two wall planes converging on a
+  // vanishing point with a lit cross-street slot at the end, a near roof edge
+  // cutting across the top with sky above it, and floor lines tightening with
+  // the recession. Two stripe fields crossing at equal weight is a plaid; a
+  // canyon has perspective and that is what separates 47 m from 2 m.
   const rnd = mulberry32(71);
-  rect(ctx, 0, 0, w, H, V.S0);
+  const vpX = w * 0.5;
+  const vpY = H * 0.46;
+  const roofTop = H * 0.12;
 
-  // The gap: sky between two masses, with one S1 band at its foot.
-  rect(ctx, 0.46 * w, 0, 0.12 * w, H, V.S0);
-  rect(ctx, 0.46 * w, H * 0.62, 0.12 * w, 4, V.S1);
+  // Solid to every edge below the sky strip first: a canyon is a mass, and a
+  // plate with holes in it shows the kit sky through the walls.
+  rect(ctx, 0, roofTop, w, H - roofTop, V.L3);
 
-  // Left mass and right mass at L4, with an L3 shadow face on the gap side:
-  // the two nearest planes are the only places K0 belongs, and a facade built
-  // from K1 is a void with bands drawn on it.
-  rect(ctx, 0, 0, 0.46 * w, H, V.L4);
-  rect(ctx, 0.58 * w, 0, 0.42 * w, H, V.L4);
-  rect(ctx, 0.46 * w - 46, 0, 46, H, V.L3);
-  rect(ctx, 0.58 * w, 0, 46, H, V.L3);
-  rim(ctx, 0.46 * w, 0, 0.46 * w, H, N.magenta, 3);
-  rim(ctx, 0.58 * w, 0, 0.58 * w, H, N.cyan, 3);
+  // The slot at the end of the street: the brightest thing below the sky.
+  rect(ctx, vpX - w * 0.06, vpY - H * 0.14, w * 0.12, H * 0.6, V.L4);
+  rect(ctx, vpX - w * 0.045, vpY + H * 0.06, w * 0.09, H * 0.1, V.L3);
+  rim(ctx, vpX - w * 0.06, vpY - H * 0.14, vpX - w * 0.06, vpY + H * 0.46, N.magenta, 2);
 
-  const floor = H * 0.32;
-  for (let i = 0; i <= 3; i += 1) {
-    const fy = i * floor;
-    rect(ctx, 0, fy - 3, w, 5, V.K0);
-    rect(ctx, 0, fy + 2, w, 3, V.L4);
-  }
-
-  // Floors read as bands, never as panes: one shadow groove per storey across
-  // the whole mass, a sill under it, and a single lit strip where the glass
-  // catches the sky. A grid of window rectangles on a mass is what makes a
-  // facade read as translucent glass laid over glass.
-  for (const [x0, x1] of [
-    [0, 0.46],
-    [0.58, 1]
-  ]) {
-    for (let i = 0; i < 3; i += 1) {
-      const by = i * floor + floor * 0.3;
-      const bh = floor * 0.34;
-      rect(ctx, x0 * w, by, (x1 - x0) * w, bh, V.L3);
-      rect(ctx, x0 * w, by + 4, (x1 - x0) * w, 9, V.K1);
-      rect(ctx, x0 * w, by + bh - 7, (x1 - x0) * w, 7, V.L4);
+  // Left wall and right wall: quads from the frame edge to the slot, so every
+  // floor line converges instead of running level.
+  for (const side of [-1, 1]) {
+    const edgeX = side < 0 ? 0 : w;
+    // Floor lines, spacing tightening toward the vanishing point.
+    for (let i = 1; i < 11; i += 1) {
+      const t = Math.pow(i / 11, 0.62);
+      const yl = roofTop + (vpY - H * 0.14 - roofTop) * t;
+      const yr = H - (H - (vpY + H * 0.46)) * (1 - t);
+      const y = yl + (yr - yl) * (side < 0 ? 1 : 0.6);
+      line(ctx, edgeX, y, vpX + side * w * 0.06, vpY + H * 0.46 * (side < 0 ? 1 : 0), V.L4, 3);
     }
-    // The floor bands are the dominant rhythm; the vertical is a near-face
-    // element that stops at a setback instead of crossing every band. When both
-    // axes run the full frame at equal weight the eye reads a plaid, not walls.
-    const jx = ((x0 + x1) / 2) * w;
-    const jh = H * (0.42 + (x0 === 0 ? 0.2 : 0.35));
-    rect(ctx, jx - 9, H - jh, 18, jh, V.L3);
-    rect(ctx, jx - 26, H - jh, 52, H * 0.05, V.L4);
-    rim(ctx, jx + 9, H - jh, jx + 9, H * 0.94, N.cyan, 1);
+    // One lit band per wall, whole floor, in the light side's value.
+    const t = 0.34;
+    line(
+      ctx,
+      edgeX,
+      roofTop + (vpY - H * 0.14 - roofTop) * t + 40,
+      vpX + side * w * 0.06,
+      vpY - H * 0.14 + 20,
+      V.L4,
+      10
+    );
   }
 
-  // A fire escape crossing the left mass: one diagonal, the scale anchor.
-  for (let i = 0; i < 3; i += 1) {
-    const fy = H * 0.12 + i * floor;
-    rect(ctx, 0.06 * w, fy, 0.26 * w, 10, V.K0);
-    line(ctx, 0.32 * w - 10, fy + 10, 0.32 * w + 70, fy - 70, V.K0, 9);
+  // Depth in the slot, and the cross-street's own colour: a canyon this flat
+  // reports three values, and the ladder is the point.
+  rect(ctx, vpX - w * 0.03, vpY - H * 0.05, w * 0.06, H * 0.34, V.S0);
+  rect(ctx, vpX - w * 0.06, vpY + H * 0.3, w * 0.12, H * 0.05, V.S1);
+
+  // Joints on the walls, so the bands have structure without a second grid.
+  for (const jx of [w * 0.16, w * 0.34, w * 0.66, w * 0.86]) {
+    rect(ctx, jx, roofTop, 5, H - roofTop, V.K1);
   }
 
-  // One ledge and one pipe.
-  rect(ctx, 0, H * 0.66, w, 9, V.K0);
-  rect(ctx, 0, H * 0.66 + 9, w, 8, V.L4);
-  rect(ctx, 0.9 * w, 0, 10, H, V.K0);
-  rim(ctx, 0.9 * w + 10, 0, 0.9 * w + 10, H, N.cyan, 2);
+  // The near roof edges: two silhouettes cut across the top, sky above them.
+  for (const [x0, x1, y] of [
+    [-10, w * 0.3, roofTop],
+    [w * 0.72, w + 10, roofTop + H * 0.05]
+  ]) {
+    rect(ctx, x0, y, x1 - x0, H - y, V.L3);
+    rect(ctx, x0, y, x1 - x0, 8, V.L4);
+    rect(ctx, x0, y + 8, x1 - x0, 3, V.K1);
+    rim(ctx, x1 - 2, y + 11, x1 - 2, y + 11 + 60, N.cyan, 2);
+  }
+  void rnd;
 }
 
 /**
