@@ -2,7 +2,7 @@ import { useMemo, useRef, type RefObject } from "react";
 import { useFrame, useLoader } from "@react-three/fiber";
 import { Group, MeshBasicMaterial, Mesh, PlaneGeometry, SRGBColorSpace, TextureLoader } from "three";
 import { withBase } from "../../lib/url";
-import { LAYERS } from "./manifest";
+import { LAYERS, pitchAt } from "./manifest";
 import { CARDS, cardWidth, offsetAt, opacityAt } from "./cards";
 import { world } from "./state";
 
@@ -66,7 +66,12 @@ export function Layers({ aspect, host }: { aspect: number; host: RefObject<Group
   useFrame(() => {
     for (const item of built) {
       const layer = LAYERS[item.layerIndex];
-      item.group.position.y = offsetAt(layer, world.lagAlt[item.layerIndex]);
+      // Pitching the lens moves every card by its own depth. The sky is the
+      // anchor and never moves, so the horizon stays put and the nearer planes
+      // rise against it: that is the whole point of pitching a multiplane.
+      const tan = Math.tan(pitchAt(world.lagAlt[item.layerIndex]));
+      item.group.position.y =
+        offsetAt(layer, world.lagAlt[item.layerIndex]) + (item.group.position.z + 0.7) * tan;
       const op = opacityAt(layer, world.alt);
       const visible = op > 0.004;
       item.group.visible = visible;

@@ -186,3 +186,29 @@ export const TIMING = {
 
 /** Rain lives between these altitudes: full below FULL, gone above NONE. */
 export const RAIN_ALT = { full: 55, none: 620 };
+
+/**
+ * Pitch, one curve. The camera looks down at the city from altitude and levels
+ * out as it lands, so 2000 m and 2 m are different places by construction
+ * rather than by detail: 40 deg at orbit, 20 at 380 m, 5 at 47 m, level at the
+ * street. Interpolated on log altitude, the same axis the layers use.
+ */
+const PITCH_KEYS: ReadonlyArray<readonly [number, number]> = [
+  [2000, 14],
+  [380, 9],
+  [47, 4],
+  [2, 0]
+];
+
+export function pitchAt(alt: number): number {
+  const a = Math.max(2, Math.min(2000, alt));
+  for (let i = 1; i < PITCH_KEYS.length; i += 1) {
+    const [hiAlt, hiDeg] = PITCH_KEYS[i - 1];
+    const [loAlt, loDeg] = PITCH_KEYS[i];
+    if (a <= hiAlt && a >= loAlt) {
+      const t = Math.log(a / loAlt) / Math.log(hiAlt / loAlt);
+      return ((loDeg + (hiDeg - loDeg) * t) * Math.PI) / 180;
+    }
+  }
+  return 0;
+}

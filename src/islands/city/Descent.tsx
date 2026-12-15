@@ -6,6 +6,7 @@ import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import Lenis from "lenis";
 import { altitudeAt, clamp, smoothstep } from "../world/descent";
+import { pitchAt } from "../world/manifest";
 import { offsetAt } from "../world/cards";
 import { LANDING, LAYERS, RAIN_ALT, TIMING } from "../world/manifest";
 import { world } from "../world/state";
@@ -153,6 +154,7 @@ export function Descent() {
     }
 
     camera.position.set(0, y, 0);
+    camera.rotation.x = -pitchAt(y);
     if (world.rig) {
       world.rig.position.y = y;
       // Portrait frames see the middle 29% of a 1.6 card, which is the road,
