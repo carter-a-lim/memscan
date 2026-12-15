@@ -194,9 +194,9 @@ export const RAIN_ALT = { full: 55, none: 620 };
  * street. Interpolated on log altitude, the same axis the layers use.
  */
 const PITCH_KEYS: ReadonlyArray<readonly [number, number]> = [
-  [2000, 14],
-  [380, 9],
-  [47, 4],
+  [2000, 40],
+  [380, 20],
+  [47, 5],
   [2, 0]
 ];
 
