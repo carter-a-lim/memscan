@@ -321,98 +321,133 @@ function plateMega(ctx, w) {
 
 /** L4 — mid city: window blocks, signs, the bulk of the read. */
 function plateMid(ctx, w) {
-  const rnd = mulberry32(37);
-  skyBase(ctx, w);
-  rect(ctx, 0, H * 0.44, w, HORIZON - H * 0.44, V.L4);
-  rect(ctx, 0, HORIZON, w, H, V.L3);
+  // 350-430 m: the only altitude with a horizon. Sky in the top 45%, a dense
+  // roofline below it at a dozen heights, antennae on three, and every face
+  // massed in L4 with L3 bands so the frame is a city with lights in it rather
+  // than void with dots on it. K0 and K1 are for the gaps and the nearest
+  // plane only: they are 76% of this frame if the faces are built from them,
+  // and then nothing but dots can survive in the other 24%.
+  const rnd = mulberry32(29);
+  const horizon = H * 0.45;
 
-  let x = -70;
-  while (x < w + 70) {
-    const bw = 110 + rnd() * 190;
-    const bh = H * (0.26 + rnd() * 0.16);
-    rect(ctx, x, HORIZON, bw, H - HORIZON, V.L4);
-    rect(ctx, x, HORIZON - bh, bw, bh, V.L4);
-    rect(ctx, x, HORIZON - bh, bw, 3, V.S0);
-    if (rnd() < 0.3) line(ctx, x + bw * 0.62, HORIZON - bh - 50, x + bw * 0.62, HORIZON - bh, V.L3, 4);
-    x += bw + 5 + rnd() * 24;
+  // Everything below the horizon is city, never sky: a backstop of L3 that the
+  // towers stand in front of, so a gap between two blocks is a lit canyon and
+  // not a hole through to the bands.
+  rect(ctx, 0, horizon + H * 0.02, w, H, V.L3);
+
+  // The carpet behind the skyline: two ranks, receding, both in L3.
+  let bx = -60;
+  while (bx < w + 60) {
+    const bw = 90 + rnd() * 150;
+    const bh = H * (0.1 + rnd() * 0.14);
+    rect(ctx, bx, horizon + H * 0.02 - bh, bw, bh, V.L3);
+    bx += bw + 10 + rnd() * 40;
   }
 
-  const kinds = ["flat", "ziggurat", "gabled", "capped", "shed", "flat"];
-  x = -140;
-  while (x < w + 140) {
-    const bw = 170 + rnd() * 280;
-    const bh = H * (0.4 + rnd() * 0.34);
-    const kind = kinds[Math.floor(rnd() * kinds.length)];
-    const box = building(ctx, rnd, x, HORIZON + 110 - bh, bw, bh, kind, V.K1, V.K0, hueAt(x, w), 2);
-    windows(ctx, rnd, box.x + 14, box.y + 16, box.w - 28, box.h - 24, 34, 28, V.L3, V.L4, 0.68);
-    x += bw + 10 + rnd() * 28;
+  // The skyline: blocks at a dozen heights off one base line.
+  const tower = [];
+  let x = -80;
+  while (x < w + 80) {
+    const bw = 70 + rnd() * 150;
+    const bh = H * (0.1 + rnd() * 0.3);
+    const y = horizon + H * 0.02 - bh;
+    rect(ctx, x, y, bw, H - y, V.L4);
+    // One face in shadow per block, and the floor bands that give it scale.
+    rect(ctx, x + bw * 0.72, y, bw * 0.28, H - y, V.L3);
+    for (let fy = y + 14; fy < H; fy += 16) rect(ctx, x + 4, fy, bw - 8, 3, V.L3);
+    tower.push([x, y, bw, bh]);
+    x += bw + 6 + rnd() * 26;
   }
 
-  for (const [text, sx, sy, sw] of [
-    ["VOCAVIEW", w * 0.05, H * 0.52, w * 0.2],
-    ["MUSTANG MARKET", w * 0.4, H * 0.36, w * 0.27],
-    ["HIGUERA", w * 0.74, H * 0.68, w * 0.13]
-  ]) {
-    const sh = sw * 0.19;
-    rect(ctx, sx, sy, sw, sh, V.K0);
-    rect(ctx, sx, sy, sw, 3, N.acid);
-    label(ctx, text, sx + sh * 0.28, sy + sh * 0.56, sh * 0.52, sw - sh * 0.5);
+  // Antennae and two beacons: the roofline needs something vertical that is
+  // not a slab edge.
+  for (let i = 0; i < 3; i += 1) {
+    const [tx, ty, tw] = tower[Math.floor(rnd() * tower.length)];
+    const ax = tx + tw * (0.2 + rnd() * 0.6);
+    line(ctx, ax, ty, ax, ty - 26 - rnd() * 40, V.L4, 3);
+    rect(ctx, ax - 4, ty - 34 - rnd() * 30, 8, 8, i ? V.L3 : V.L4);
   }
 
-  x = -50;
-  while (x < w + 50) {
-    const bw = 220 + rnd() * 240;
-    const bh = H * (0.34 + rnd() * 0.4);
-    rect(ctx, x, H - bh, bw, bh, V.K0);
-    rim(ctx, x + bw - 1, H - bh, x + bw - 1, H, hueAt(x, w), 2);
-    if (rnd() < 0.5) line(ctx, x + 24, H - bh + 34, x + bw * 0.6, H - bh + 34, V.K1, 3);
-    x += bw + 12 + rnd() * 42;
+  // A few lit floors and one oversized window: hierarchy in the lattice, whole
+  // bands at a time, never single dots.
+  for (let i = 0; i < 14; i += 1) {
+    const [tx, ty, tw] = tower[Math.floor(rnd() * tower.length)];
+    const fy = ty + 18 + rnd() * Math.max(10, H - ty - 40);
+    rect(ctx, tx + 6, fy, (tw - 12) * (0.3 + rnd() * 0.5), 7, i % 4 ? V.L3 : V.K1);
   }
+  const [ox, oy, ow] = tower[Math.floor(tower.length * 0.7)] || [w * 0.6, H * 0.6, 80];
+  rect(ctx, ox + ow * 0.15, oy + 30, ow * 0.62, ow * 0.3, V.K1);
+  rim(ctx, ox + ow * 0.15, oy + 30, ox + ow * 0.15, oy + 30 + ow * 0.3, N.cyan, 2);
+
+  // The one cyan rim: on the light side of the tallest block, stopping where
+  // the face turns away. Never a full-height tube, never past the silhouette.
+  const tallest = tower.reduce((a, t) => (t[1] < a[1] ? t : a), tower[0]);
+  rim(ctx, tallest[0] + tallest[2] - 2, tallest[1] + 10, tallest[0] + tallest[2] - 2, H * 0.92, N.cyan, 2);
+
+  // Street level seen from 400 m: the ground exists, as a band of L3.
+  rect(ctx, 0, H * 0.93, w, H, V.L3);
+  rect(ctx, 0, H * 0.93, w, 4, V.L4);
 }
 
 /** L5 — near buildings. One silhouette value, coarse grids, strong rim, no sky. */
 function plateNear(ctx, w) {
+  // 30-90 m: two walls and a street plane in the bottom 30%. The sky is a strip
+  // at the top between the walls, never a horizon; the walls are massed in L4
+  // with L3 recesses so a floor can be read, and K0/K1 are the gaps and the
+  // street plane, which is where they belong.
   const rnd = mulberry32(53);
-  rect(ctx, 0, 0, w, H, V.K1);
+  const sky = H * 0.02;
+  const street = H * 0.7;
 
-  let x = -170;
-  while (x < w + 170) {
-    const bw = 380 + rnd() * 300;
-    const bh = H * (0.74 + rnd() * 0.4);
-    const y = H - bh;
-    rect(ctx, x, y, bw, bh, V.K0);
-    rect(ctx, x + 6, y + 8, bw - 12, 10, V.L4);
-    windows(ctx, rnd, x + bw * 0.1, y + 46, bw * 0.72, bh - 80, 62, 54, V.K1, V.L3, 0.86);
-    rim(ctx, x + bw - 2, y, x + bw - 2, H, hueAt(x, w), 3);
-    line(ctx, x + 20, y + 30, x + bw * 0.66, y + 30, V.K1, 5);
-    if (rnd() < 0.5) {
-      for (let i = 0; i < 4; i += 1) {
-        const fy = y + 110 + i * 96;
-        rect(ctx, x + bw * 0.52, fy, bw * 0.32, 10, V.K0);
-        line(ctx, x + bw * 0.52 + 12, fy + 10, x + bw * 0.52 + 80, fy - 80, V.K0, 8);
+  // Left wall, right wall, and the gap between them carries the sky.
+  const gapL = 0.62;
+  const gapR = 0.8;
+  for (const [x0, x1] of [
+    [0, gapL],
+    [gapR, 1]
+  ]) {
+    rect(ctx, x0 * w, sky, (x1 - x0) * w, H - sky, V.L4);
+    // Floor bands and one recessed column of windows, whole floors at a time.
+    for (let fy = sky + 10; fy < H; fy += 22) {
+      rect(ctx, x0 * w, fy, (x1 - x0) * w, 4, V.L3);
+      if ((fy / 22) % 3 < 1.4) {
+        rect(ctx, (x0 + 0.03) * w, fy + 6, (x1 - x0 - 0.06) * w, 11, V.K1);
       }
     }
-    x += bw + 26 + rnd() * 56;
+    // One vertical structure per wall so the bands are not the only grid.
+    const vx = (x0 + (x1 - x0) * 0.42) * w;
+    rect(ctx, vx, sky, 22, H - sky, V.L3);
+    rim(ctx, vx + 22, sky, vx + 22, H * 0.94, x0 === 0 ? N.magenta : N.cyan, 2);
   }
 
-  // A front row crossing the bottom of the frame: the near masses that make a
-  // frame of one value into a frame of three.
-  let fx = -120;
-  while (fx < w + 120) {
-    const fw = 220 + rnd() * 260;
-    const fh = H * (0.18 + rnd() * 0.16);
-    rect(ctx, fx, H - fh, fw, fh, V.K0);
-    rect(ctx, fx, H - fh, fw, 6, V.L3);
-    rim(ctx, fx + fw - 3, H - fh, fx + fw - 3, H, hueAt(fx, w), 3);
-    fx += fw + 40 + rnd() * 90;
+  // The street plane: two hard bands, a kerb, pools and dashes. Near-black,
+  // because the ground is the closest thing in frame.
+  rect(ctx, 0, street, w, H, V.K1);
+  rect(ctx, 0, street, w, 4, V.L4);
+  rect(ctx, 0, street + (H - street) * 0.42, w, 3, V.L4);
+  rect(ctx, 0, street + (H - street) * 0.62, w, (H - street) * 0.38, V.K0);
+  rect(ctx, 0, street + (H - street) * 0.62, w, 3, V.L4);
+  for (const [px, py, rx, ry] of [
+    [0.24, 0.8, 0.1, 0.014],
+    [0.52, 0.86, 0.13, 0.016],
+    [0.78, 0.93, 0.11, 0.015]
+  ]) {
+    ctx.fillStyle = "#020106";
+    ctx.beginPath();
+    ctx.ellipse(px * w, py * H, rx * w, ry * H, 0, 0, Math.PI * 2);
+    ctx.fill();
+    rim(ctx, (px - rx) * w, py * H, (px + rx) * w, py * H, V.L3, 2);
+  }
+  for (let i = 0; i < 5; i += 1) {
+    rect(ctx, 0.04 * w + i * 0.2 * w, street + (H - street) * (0.12 + i * 0.1), 0.1 * w, 5, V.L4);
   }
 
-  const sw = w * 0.25;
-  const sx = w * 0.6;
-  const sy = H * 0.16;
-  rect(ctx, sx, sy, sw, sw * 0.21, V.K0);
+  // The shop sign: one oversized lit block, the scale anchor.
+  const sw = w * 0.2;
+  const sx = w * 0.06;
+  const sy = sky + H * 0.1;
+  rect(ctx, sx, sy, sw, sw * 0.24, V.K1);
   rect(ctx, sx, sy, sw, 4, N.acid);
-  label(ctx, "CAMPUSCOMPASS", sx + sw * 0.04, sy + sw * 0.11, sw * 0.1, sw * 0.92);
 }
 
 /**
@@ -483,9 +518,9 @@ function plateStreetFloor(ctx, w) {
  * buildings, because the ground is the closest thing in frame.
  */
 function plateStreet(ctx, w) {
-  const wallX = 0.56 * w;
-  const leftX = 0.22 * w;
-  const skyFloor = 0.19 * H;
+  const wallX = 0.62 * w;
+  const leftX = 0.16 * w;
+  const skyFloor = 0.3 * H;
 
   // Two masses to every edge; the sky is a strip at the top, never a horizon.
   rect(ctx, 0, 0, w, H, V.K1);
