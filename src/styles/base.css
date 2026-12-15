@@ -150,7 +150,6 @@ html[data-mode="descent"] .poster img {
   aspect-ratio: auto;
   object-fit: cover;
   border: 0;
-  filter: brightness(0.82) contrast(1.05);
 }
 
 html[data-mode="descent"] .poster figcaption {

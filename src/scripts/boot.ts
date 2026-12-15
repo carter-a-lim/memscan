@@ -19,7 +19,13 @@ if (root.dataset.mode === "descent") {
   // The panels and the poster are the first paint. The canvas mounts once the
   // load event has fired and a frame has been handed to the compositor, so it
   // can never be the largest contentful paint.
-  const afterLoad = () => requestAnimationFrame(() => requestAnimationFrame(start));
+  const afterLoad = () => {
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(() => requestAnimationFrame(start), { timeout: 3200 });
+    } else {
+      window.setTimeout(() => requestAnimationFrame(start), 900);
+    }
+  };
   if (document.readyState === "complete") afterLoad();
   else window.addEventListener("load", afterLoad, { once: true });
 
