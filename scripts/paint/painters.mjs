@@ -413,6 +413,17 @@ function plateMid(ctx, w) {
       rect(ctx, px - 3, y - 34, 6, 6, V.L4);
     }
 
+    // Roof props, placed irregularly and clustered: one water tower in six, two
+    // dishes on adjacent roofs then none for a while, a crane, an AC bank. Even
+    // spacing is what makes a row of modules; the eye must not be able to guess
+    // where the next one is.
+    if (tower.length % 6 === 2) propAt(ctx, "water-tower", x + bw * 0.4, y + 8, Math.min(120, bw * 0.55));
+    if (tower.length === 4 || tower.length === 5) propAt(ctx, "satellite-dish", x + bw * 0.62, y + 6, Math.min(54, bw * 0.26));
+    if (tower.length === 9) propAt(ctx, "small-crane", x + bw * 0.5, y + 6, Math.min(150, bw * 0.7));
+    if (tower.length === 12) propAt(ctx, "ac-bank", x + bw * 0.3, y + 6, Math.min(44, bw * 0.2));
+    if (tower.length === 14) propAt(ctx, "billboard-frame", x + bw * 0.55, y + 4, Math.min(96, bw * 0.5));
+    if (tower.length === 17) propAt(ctx, "stair-bulkhead", x + bw * 0.35, y + 6, Math.min(58, bw * 0.3));
+
     tower.push([x, y, bw, bh]);
     x += bw + 4 + rnd() * 20;
   }
@@ -509,6 +520,34 @@ const CEL = {
   L4: { light: "#404A7E", base: "#2B3050", shade: "#18192A", ao: "#101020" },
   S0: { light: "#3B4CB8", base: "#2F3D93", shade: "#253073", ao: "#1C2456" }
 };
+
+
+/**
+ * Place one prop from the painted atlas. `pivot` is normalised inside the
+ * prop's rect, so the anchor lands where the prop meets its surface: a roof
+ * prop pivots on its base, a wall prop on its lower centre.
+ */
+function propAt(ctx, name, x, y, hpx) {
+  const atlas = window.__atlas;
+  const meta = window.__props;
+  if (!atlas || !meta) return;
+  const p = meta.props.find((q) => q.name === name);
+  if (!p) return;
+  const scale = hpx / p.rect.h;
+  const w = p.rect.w * scale;
+  const h = p.rect.h * scale;
+  ctx.drawImage(
+    atlas,
+    p.rect.x,
+    p.rect.y,
+    p.rect.w,
+    p.rect.h,
+    x - p.pivot.x * w,
+    y - p.pivot.y * h,
+    w,
+    h
+  );
+}
 
 function celMass(ctx, x, y, w, h, tone) {
   const t = CEL[tone];

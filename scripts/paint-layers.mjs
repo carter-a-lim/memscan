@@ -59,6 +59,21 @@ const fontOk = await page.evaluate(async () => {
 });
 console.log(`font  ${fontOk}`);
 
+const atlasUrl = pathToFileURL(join(root, "public", "art", "props-atlas.webp")).href;
+const propsUrl = pathToFileURL(join(root, "public", "art", "props.json")).href;
+const atlasOk = await page.evaluate(
+  async ({ atlas, props }) => {
+    const img = new Image();
+    img.src = atlas;
+    await img.decode();
+    window.__atlas = img;
+    window.__props = await (await fetch(props)).json();
+    return `${window.__atlas.naturalWidth}x${window.__atlas.naturalHeight} ${window.__props.props.length} props`;
+  },
+  { atlas: atlasUrl, props: propsUrl }
+);
+console.log(`atlas ${atlasOk}`);
+
 const results = await page.evaluate(async (keep) => {
   const all = await window.__paintAll();
   return all
