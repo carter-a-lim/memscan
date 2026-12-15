@@ -502,15 +502,15 @@ function plateStreetFloor(ctx, w) {
 
   // The lit cross-street slot at the end: its own depth, brightest at the
   // point, occluded by both walls so it never runs edge to edge.
-  rect(ctx, vpX - w * 0.05, H * 0.2, w * 0.1, H * 0.8, V.S0);
-  rect(ctx, vpX - w * 0.05, H * 0.42, w * 0.1, H * 0.16, V.S2);
-  rect(ctx, vpX - w * 0.05, H * 0.58, w * 0.1, H * 0.05, V.L3);
+  rect(ctx, vpX - w * 0.035, vpY - H * 0.11, w * 0.07, H * 0.22, V.S0);
+  rect(ctx, vpX - w * 0.035, vpY - H * 0.055, w * 0.07, H * 0.11, V.S2);
+  rect(ctx, vpX - w * 0.035, vpY + H * 0.055, w * 0.07, H * 0.055, V.L3);
   // A traffic light and a figure in the slot: something alive at the end.
-  rect(ctx, vpX - w * 0.012, H * 0.3, 4, H * 0.28, V.K0);
-  rect(ctx, vpX - w * 0.018, H * 0.3, 14, 10, V.K0);
-  rect(ctx, vpX - w * 0.015, H * 0.303, 6, 5, N.acid);
-  rect(ctx, vpX + w * 0.012, H * 0.53, 7, H * 0.045, V.K0);
-  rect(ctx, vpX + w * 0.007, H * 0.575, 17, H * 0.05, V.K0);
+  rect(ctx, vpX - w * 0.03, vpY - H * 0.02, 3, H * 0.06, V.K0);
+  rect(ctx, vpX - w * 0.034, vpY - H * 0.025, 11, 7, V.K0);
+  rect(ctx, vpX - w * 0.032, vpY - H * 0.023, 5, 4, N.acid);
+  rect(ctx, vpX + w * 0.012, vpY + H * 0.06, 5, H * 0.03, V.K0);
+  rect(ctx, vpX + w * 0.008, vpY + H * 0.087, 12, H * 0.032, V.K0);
 
   // The two walls, in perspective. `far` walls get smaller, tighter floors.
   for (const side of [-1, 1]) {
@@ -620,11 +620,16 @@ function plateStreetFloor(ctx, w) {
   }
   poly(ctx, [[w * 0.3, H * 0.3], [w * 0.44, H * 0.24], [w * 0.5, H * 0.34], [w * 0.34, H * 0.4]], V.K1);
 
-  // The road, in perspective: two hard bands to the bottom edge.
-  poly(ctx, [[0, H], [w, H], [vpX + w * 0.05, H * 0.82], [vpX - w * 0.05, H * 0.82]], V.K1);
-  line(ctx, vpX - w * 0.05, H * 0.82, 0, H, V.L4, 3);
-  line(ctx, vpX + w * 0.05, H * 0.82, w, H, V.L4, 3);
-  rect(ctx, 0, H * 0.95, w, H, V.K0);
+  // The ground is one plane from the vanishing point to the bottom edge, with
+  // its own lines converging on the same point the walls do. Three stacked
+  // rectangles was the void band and the stray wedge in one.
+  poly(ctx, [[vpX - w * 0.035, vpY], [vpX + w * 0.035, vpY], [w, H], [0, H]], V.K0);
+  for (let i = 1; i < 6; i += 1) {
+    const bx = w * (i / 6);
+    line(ctx, vpX, vpY, bx, H, V.K1, 2);
+  }
+  line(ctx, vpX - w * 0.035, vpY, 0, H, V.L4, 3);
+  line(ctx, vpX + w * 0.035, vpY, w, H, V.L4, 3);
 }
 
 /**
