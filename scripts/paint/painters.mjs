@@ -464,9 +464,13 @@ function plateStreetFloor(ctx, w) {
   rect(ctx, 0.46 * w, 0, 0.12 * w, H, V.S0);
   rect(ctx, 0.46 * w, H * 0.62, 0.12 * w, 4, V.S1);
 
-  // Left mass and right mass, one value each, with a rim on the gap side.
-  rect(ctx, 0, 0, 0.46 * w, H, V.K1);
-  rect(ctx, 0.58 * w, 0, 0.42 * w, H, V.K1);
+  // Left mass and right mass at L4, with an L3 shadow face on the gap side:
+  // the two nearest planes are the only places K0 belongs, and a facade built
+  // from K1 is a void with bands drawn on it.
+  rect(ctx, 0, 0, 0.46 * w, H, V.L4);
+  rect(ctx, 0.58 * w, 0, 0.42 * w, H, V.L4);
+  rect(ctx, 0.46 * w - 46, 0, 46, H, V.L3);
+  rect(ctx, 0.58 * w, 0, 46, H, V.L3);
   rim(ctx, 0.46 * w, 0, 0.46 * w, H, N.magenta, 3);
   rim(ctx, 0.58 * w, 0, 0.58 * w, H, N.cyan, 3);
 
@@ -488,8 +492,8 @@ function plateStreetFloor(ctx, w) {
     for (let i = 0; i < 3; i += 1) {
       const by = i * floor + floor * 0.3;
       const bh = floor * 0.34;
-      rect(ctx, x0 * w, by, (x1 - x0) * w, bh, V.K0);
-      rect(ctx, x0 * w, by + 4, (x1 - x0) * w, 9, V.L3);
+      rect(ctx, x0 * w, by, (x1 - x0) * w, bh, V.L3);
+      rect(ctx, x0 * w, by + 4, (x1 - x0) * w, 9, V.K1);
       rect(ctx, x0 * w, by + bh - 7, (x1 - x0) * w, 7, V.L4);
     }
     const jx = ((x0 + x1) / 2) * w;
