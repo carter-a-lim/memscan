@@ -72,9 +72,12 @@ for (const r of results) {
   const webp = Buffer.from(r.webp.split(",")[1], "base64");
   // Flat art compresses well losslessly; take whichever is smaller so the
   // value blocks stay exact wherever PNG wins.
-  const useWebp = webp.length <= png.length;
-  const bytes = useWebp ? webp : png;
-  const name = `${r.id}.${useWebp ? "webp" : "png"}`;
+  // Always lossless. A lossy encode drifts a ramp step by a few units, which is
+  // enough for the posterise on decode to snap a lit face back onto its base:
+  // that is exactly how the first cel pass disappeared. PNG keeps the hexes
+  // exact, and flat art compresses well enough to stay inside the budget.
+  const bytes = png.length <= 400 * 1024 ? png : webp;
+  const name = `${r.id}.${png.length <= 400 * 1024 ? "png" : "webp"}`;
   await writeFile(join(outDir, name), bytes);
   total += bytes.length;
   console.log(

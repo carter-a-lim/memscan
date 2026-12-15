@@ -363,6 +363,23 @@ function plateMid(ctx, w) {
     rect(ctx, x, y, bw, 10, V.L4);
     rect(ctx, x, y + 10, bw, 3, V.K1);
 
+    // Lit windows: a night city with none of them reads dead however well it
+    // is modelled. Cluster by floor, keep it irregular, and use the far
+    // skyline's own tones so near and far agree.
+    const gridRows = Math.floor((H - y) / 22);
+    const gridCols = Math.max(2, Math.floor(bw / 26));
+    for (let r = 0; r < gridRows; r += 1) {
+      const wholeFloor = rnd() < 0.14;
+      for (let c = 0; c < gridCols; c += 1) {
+        const on = wholeFloor || rnd() < 0.09;
+        if (!on) continue;
+        const wx = x + 8 + c * ((bw - 16) / gridCols);
+        const wy = y + 24 + r * 22;
+        if (wy > H - 24) continue;
+        rect(ctx, wx, wy, Math.max(5, (bw - 16) / gridCols - 7), 9, rnd() < 0.72 ? N.sodium : N.paper);
+      }
+    }
+
     // Floors: bands that break at the upper setback and vary per mass; some
     // floors go dark, and a dark floor is the wall, not a black rectangle.
     const step = 14 + Math.floor(rnd() * 8);
@@ -488,8 +505,8 @@ function plateNear(ctx, w) {
  */
 const CEL = {
   K1: { light: "#120C1F", base: "#0B0714", shade: "#06040A", ao: "#030108" },
-  L3: { light: "#452244", base: "#371B36", shade: "#2B1530", ao: "#211020" },
-  L4: { light: "#363C64", base: "#2B3050", shade: "#22253E", ao: "#1A1C30" },
+  L3: { light: "#542F52", base: "#371B36", shade: "#1E0E1D", ao: "#140810" },
+  L4: { light: "#404A7E", base: "#2B3050", shade: "#18192A", ao: "#101020" },
   S0: { light: "#3B4CB8", base: "#2F3D93", shade: "#253073", ao: "#1C2456" }
 };
 

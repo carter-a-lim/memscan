@@ -6,7 +6,11 @@ import { LAYERS, NEON, RAMP, VALUES, pitchAt } from "./manifest";
 import { CARDS, cardWidth, offsetAt, opacityAt } from "./cards";
 import { world } from "./state";
 
-export const artUrl = (plate: string) => `${withBase("/art")}/${plate}.webp`;
+// Painted plates are lossless PNG so a ramp step cannot drift into its base
+// and get snapped back by the posterise. The sky is the art kit's plate and
+// ships as lossless WebP to stay inside the per-asset budget.
+export const artUrl = (plate: string) =>
+  `${withBase("/art")}/${plate}.${plate === "sky" ? "webp" : "png"}`;
 
 /** The spec's value ladder: eight fills plus the five accents. Nothing else. */
 const LADDER = [
