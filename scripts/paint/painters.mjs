@@ -480,71 +480,151 @@ function plateNear(ctx, w) {
  * carry K0, the glass carries L3 and the sills L4.
  */
 function plateStreetFloor(ctx, w) {
-  // 47 m: inside the canyon, so the frame is two wall planes converging on a
-  // vanishing point with a lit cross-street slot at the end, a near roof edge
-  // cutting across the top with sky above it, and floor lines tightening with
-  // the recession. Two stripe fields crossing at equal weight is a plaid; a
-  // canyon has perspective and that is what separates 47 m from 2 m.
+  // 47 m: a populated street, off centre. The camera is nearer the left wall,
+  // so the left wall is steep and close and the right wall is shallow and far,
+  // and they converge on a point that is not the middle of the frame. Every
+  // value here is a rung of the ladder, because the posterise on decode snaps
+  // anything that is not one to its nearest rung and would otherwise eat the
+  // facade detail the frame needs.
   const rnd = mulberry32(71);
-  const vpX = w * 0.5;
-  const vpY = H * 0.46;
-  const roofTop = H * 0.12;
+  const vpX = w * 0.66;
+  const vpY = H * 0.5;
+  const roofL = H * 0.08;
+  const roofR = H * 0.16;
 
-  // Solid to every edge below the sky strip first: a canyon is a mass, and a
-  // plate with holes in it shows the kit sky through the walls.
-  rect(ctx, 0, roofTop, w, H - roofTop, V.L3);
+  // Where a point on a wall sits at a given depth t (0 at the frame edge, 1 at
+  // the vanishing point). Both axes compress toward the point together.
+  const lerp = (a0, b0, t) => a0 + (b0 - a0) * t;
 
-  // The slot at the end of the street: the brightest thing below the sky.
-  rect(ctx, vpX - w * 0.06, vpY - H * 0.14, w * 0.12, H * 0.6, V.L4);
-  rect(ctx, vpX - w * 0.045, vpY + H * 0.06, w * 0.09, H * 0.1, V.L3);
-  rim(ctx, vpX - w * 0.06, vpY - H * 0.14, vpX - w * 0.06, vpY + H * 0.46, N.magenta, 2);
+  // Nothing below eye level is sky: the street closes the frame from the
+  // vanishing point down, so the canyon cannot open onto the bands.
+  rect(ctx, 0, vpY, w, H - vpY, V.K1);
 
-  // Left wall and right wall: quads from the frame edge to the slot, so every
-  // floor line converges instead of running level.
+  // The lit cross-street slot at the end: its own depth, brightest at the
+  // point, occluded by both walls so it never runs edge to edge.
+  rect(ctx, vpX - w * 0.05, H * 0.2, w * 0.1, H * 0.8, V.S0);
+  rect(ctx, vpX - w * 0.05, H * 0.42, w * 0.1, H * 0.16, V.S2);
+  rect(ctx, vpX - w * 0.05, H * 0.58, w * 0.1, H * 0.05, V.L3);
+  // A traffic light and a figure in the slot: something alive at the end.
+  rect(ctx, vpX - w * 0.012, H * 0.3, 4, H * 0.28, V.K0);
+  rect(ctx, vpX - w * 0.018, H * 0.3, 14, 10, V.K0);
+  rect(ctx, vpX - w * 0.015, H * 0.303, 6, 5, N.acid);
+  rect(ctx, vpX + w * 0.012, H * 0.53, 7, H * 0.045, V.K0);
+  rect(ctx, vpX + w * 0.007, H * 0.575, 17, H * 0.05, V.K0);
+
+  // The two walls, in perspective. `far` walls get smaller, tighter floors.
   for (const side of [-1, 1]) {
     const edgeX = side < 0 ? 0 : w;
-    // Floor lines, spacing tightening toward the vanishing point.
-    for (let i = 1; i < 11; i += 1) {
-      const t = Math.pow(i / 11, 0.62);
-      const yl = roofTop + (vpY - H * 0.14 - roofTop) * t;
-      const yr = H - (H - (vpY + H * 0.46)) * (1 - t);
-      const y = yl + (yr - yl) * (side < 0 ? 1 : 0.6);
-      line(ctx, edgeX, y, vpX + side * w * 0.06, vpY + H * 0.46 * (side < 0 ? 1 : 0), V.L4, 3);
+    const innerX = vpX + side * w * 0.05;
+    const roof = side < 0 ? roofL : roofR;
+    const floors = side < 0 ? 11 : 9;
+
+    for (let i = 0; i < floors; i += 1) {
+      const t0 = Math.pow(i / floors, 0.55);
+      const t1 = Math.pow((i + 1) / floors, 0.55);
+      const y0 = lerp(roof, vpY, t0);
+      const y1 = lerp(roof, vpY, t1);
+      const xIn0 = lerp(edgeX, innerX, t0);
+      const xIn1 = lerp(edgeX, innerX, t1);
+
+      // The wall face: L3, with the floor band at its top edge. The band is a
+      // named rung (L4) so the posterise keeps it.
+      poly(
+        ctx,
+        [
+          [edgeX, y0],
+          [xIn0, y0],
+          [xIn1, y1],
+          [edgeX, y1]
+        ],
+        V.L3
+      );
+      line(ctx, edgeX, y0, xIn0, y0, V.L4, Math.max(2, 5 - i * 0.3));
+
+      // Windows: strips broken into individual panes by mullions. A few floors
+      // are sodium-lit, most are L4, some are dark and stay the wall.
+      const lit = i % 5 === 2;
+      const dark = i % 4 === 1;
+      const panes = side < 0 ? 9 : 6;
+      for (let k = 1; k < panes; k += 1) {
+        const t = Math.pow(k / panes, 0.55);
+        const wx = lerp(edgeX, innerX, t);
+        const wy0 = lerp(y0, y1, 0.18 + rnd() * 0.06);
+        const wy1 = lerp(y0, y1, 0.78);
+        const ww = Math.max(3, (Math.abs(innerX - edgeX) / panes) * (1 - t * 0.8));
+        if (!dark) {
+          rect(ctx, wx - ww / 2, wy0, ww, Math.max(3, wy1 - wy0), lit ? N.sodium : V.L4);
+        }
+        rect(ctx, wx - ww / 2 - 3, wy0, 3, Math.max(3, wy1 - wy0), V.K1);
+      }
     }
-    // One lit band per wall, whole floor, in the light side's value.
-    const t = 0.34;
-    line(
+
+    // Below eye level the wall keeps going: a canyon does not stop at the
+    // horizon, and the floor lines below it rise toward the point.
+    poly(
       ctx,
-      edgeX,
-      roofTop + (vpY - H * 0.14 - roofTop) * t + 40,
-      vpX + side * w * 0.06,
-      vpY - H * 0.14 + 20,
-      V.L4,
-      10
+      [
+        [edgeX, vpY],
+        [innerX, vpY],
+        [innerX, H],
+        [edgeX, H]
+      ],
+      V.L3
     );
+    for (let i = 1; i < 5; i += 1) {
+      const bx = edgeX + (innerX - edgeX) * Math.pow(i / 5, 0.55);
+      line(ctx, innerX, vpY, bx, H, V.L4, 3);
+    }
+
+    // One vertical break per wall, at a different depth, so the walls are not
+    // the same building twice: a fire escape left, a stair core right.
+    if (side < 0) {
+      for (let i = 1; i < 7; i += 1) {
+        const t = Math.pow(i / 8, 0.55);
+        const y = lerp(roof, vpY, t);
+        const x = lerp(0, innerX, t);
+        rect(ctx, x, y - 6, w * 0.09 * (1 - t * 0.7), 6, V.K1);
+        line(ctx, x + w * 0.09 * (1 - t * 0.7), y, x + w * 0.09 * (1 - t * 0.7) + 26, y + 34, V.K1, 4);
+      }
+    } else {
+      const coreX = lerp(edgeX, innerX, 0.34);
+      rect(ctx, coreX, roofR, w * 0.035, H - roofR, V.K1);
+      rim(ctx, coreX, roofR, coreX, H * 0.72, N.cyan, 2);
+    }
   }
 
-  // Depth in the slot, and the cross-street's own colour: a canyon this flat
-  // reports three values, and the ladder is the point.
-  rect(ctx, vpX - w * 0.03, vpY - H * 0.05, w * 0.06, H * 0.34, V.S0);
-  rect(ctx, vpX - w * 0.06, vpY + H * 0.3, w * 0.12, H * 0.05, V.S1);
+  // The near roofs cutting across the top of frame, sky above them.
+  rect(ctx, 0, 0, w * 0.22, roofL, V.L3);
+  rect(ctx, 0, roofL - 8, w * 0.22, 8, V.L4);
+  rect(ctx, w * 0.86, 0, w * 0.14, roofR, V.L3);
+  rect(ctx, w * 0.86, roofR - 8, w * 0.14, 8, V.L4);
 
-  // Joints on the walls, so the bands have structure without a second grid.
-  for (const jx of [w * 0.16, w * 0.34, w * 0.66, w * 0.86]) {
-    rect(ctx, jx, roofTop, 5, H - roofTop, V.K1);
-  }
+  // Ground floor: a lit sign and a doorway spilling light, on the near wall.
+  rect(ctx, w * 0.02, H * 0.72, w * 0.14, H * 0.05, V.K1);
+  rect(ctx, w * 0.03, H * 0.73, w * 0.12, H * 0.03, N.acid);
+  poly(ctx, [[w * 0.17, H * 0.76], [w * 0.26, H * 0.74], [w * 0.3, H], [w * 0.14, H]], V.L4);
+  rect(ctx, w * 0.185, H * 0.78, w * 0.05, H * 0.09, V.K1);
 
-  // The near roof edges: two silhouettes cut across the top, sky above them.
-  for (const [x0, x1, y] of [
-    [-10, w * 0.3, roofTop],
-    [w * 0.72, w + 10, roofTop + H * 0.05]
+  // Cables across the street, and an awning: the street has a ceiling.
+  for (const [x0, y0, sag] of [
+    [0, H * 0.06, 26],
+    [0, H * 0.13, 34],
+    [w * 0.4, H * 0.1, 18]
   ]) {
-    rect(ctx, x0, y, x1 - x0, H - y, V.L3);
-    rect(ctx, x0, y, x1 - x0, 8, V.L4);
-    rect(ctx, x0, y + 8, x1 - x0, 3, V.K1);
-    rim(ctx, x1 - 2, y + 11, x1 - 2, y + 11 + 60, N.cyan, 2);
+    ctx.strokeStyle = V.K0;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(w * 0.55, y0 + sag, w, y0 - 6);
+    ctx.stroke();
   }
-  void rnd;
+  poly(ctx, [[w * 0.3, H * 0.3], [w * 0.44, H * 0.24], [w * 0.5, H * 0.34], [w * 0.34, H * 0.4]], V.K1);
+
+  // The road, in perspective: two hard bands to the bottom edge.
+  poly(ctx, [[0, H], [w, H], [vpX + w * 0.05, H * 0.82], [vpX - w * 0.05, H * 0.82]], V.K1);
+  line(ctx, vpX - w * 0.05, H * 0.82, 0, H, V.L4, 3);
+  line(ctx, vpX + w * 0.05, H * 0.82, w, H, V.L4, 3);
+  rect(ctx, 0, H * 0.95, w, H, V.K0);
 }
 
 /**
