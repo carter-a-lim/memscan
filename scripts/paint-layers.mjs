@@ -75,42 +75,37 @@ const atlasOk = await page.evaluate(
 console.log(`atlas ${atlasOk}`);
 
 const results = await page.evaluate(async (keep) => {
-  const all = await window.__paintAll();
-  return all
-    .filter((p) => keep.length === 0 || keep.includes(p.id))
-    .map((p) => ({ id: p.id, png: p.png, webp: p.webp }));
+  const all = await window.__paintAll(keep);
+  return all.map((p) => ({
+    id: p.id,
+    png: p.png,
+    size: p.size,
+    subpaths: p.subpaths,
+    capped: p.capped
+  }));
 }, only);
 
 let total = 0;
 for (const r of results) {
-  const png = Buffer.from(r.png.split(",")[1], "base64");
-  const webp = Buffer.from(r.webp.split(",")[1], "base64");
-  // Flat art compresses well losslessly; take whichever is smaller so the
-  // value blocks stay exact wherever PNG wins.
-  // Always lossless. A lossy encode drifts a ramp step by a few units, which is
-  // enough for the posterise on decode to snap a lit face back onto its base:
-  // that is exactly how the first cel pass disappeared. PNG keeps the hexes
-  // exact, and flat art compresses well enough to stay inside the budget.
-  // Always .png, because the runtime asks for .png: choosing the extension by
-  // size wrote mega.webp while artUrl requested mega.png, so the plate the
-  // camera was looking at never changed and every art pass looked like a no-op.
-  const bytes = png.length <= 400 * 1024 ? png : webp;
+  const bytes = Buffer.from(r.png.split(",")[1], "base64");
+  // Always lossless PNG, always .png. A lossy encode drifts a ramp step by a
+  // few units, which is enough for the posterise on decode to snap a lit face
+  // back onto its base, and the runtime asks for .png by name.
   const name = `${r.id}.png`;
   await writeFile(join(outDir, name), bytes);
   total += bytes.length;
   console.log(
-    `${r.id.padEnd(12)} ${name.padEnd(20)} ${(bytes.length / 1024).toFixed(0).padStart(4)} KB` +
-      `   (png ${(png.length / 1024).toFixed(0)}, webp ${(webp.length / 1024).toFixed(0)})`
+    `${r.id.padEnd(12)} ${name.padEnd(20)} ${(bytes.length / 1024).toFixed(1).padStart(6)} KB` +
+      `   ${r.size[0]}x${r.size[1]}  dots ${r.subpaths}${r.capped ? " (CAPPED)" : ""}`
   );
 }
 
-// Review montage: every plate on one sheet, at half size, in depth order.
-const montage = await page.evaluate(async (keep) => {
-  const ids = ["sky", "far", "mega", "mid", "near", "street-wall", "street-road", "fg"].filter(
-    (id) => keep.length === 0 || keep.includes(id)
-  );
-  const all = await window.__paintAll();
-  const list = ids.map((id) => all.find((p) => p.id === id)).filter(Boolean);
+// Review montage: the plates painted in this run on one sheet, in depth order.
+const montage = await page.evaluate(async () => {
+  const ids = ["sky", "far", "mega", "mid", "near", "street", "street-floor", "fg"];
+  const painted = window.__lastPainted ?? [];
+  const list = ids.map((id) => painted.find((p) => p.id === id)).filter(Boolean);
+  if (list.length === 0) return null;
   const cellW = 512;
   const cellH = 320;
   const cols = 4;
@@ -133,9 +128,9 @@ const montage = await page.evaluate(async (keep) => {
     x.fillText(list[i].id, px + 10, py + 24);
   }
   return c.toDataURL("image/png");
-}, only);
+});
 
-await writeFile(join(reviewDir, "layers.png"), Buffer.from(montage.split(",")[1], "base64"));
+if (montage) await writeFile(join(reviewDir, "layers.png"), Buffer.from(montage.split(",")[1], "base64"));
 await browser.close();
 
 console.log(`\n${results.length} plate(s), ${(total / 1024).toFixed(0)} KB total; review at renders/layers.png`);

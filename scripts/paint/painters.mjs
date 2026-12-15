@@ -77,13 +77,25 @@ function rnd2() {
 }
 
 /**
- * Ben-Day screen on a 45 degree lattice, clipped to one face. Dot radius grows
- * with how much ink the face wants: a shadow is mostly ink, a lit face almost
- * none. Applied to mass faces only — sky, windows and signage stay clean.
+ * Ben-Day screen on a 45 degree lattice, clipped to one face.
+ *
+ * `tone` is a paper-tone: 0 is solid ink, 1 is bare face. Dot radius follows
+ * r = 0.68 * cell * sqrt(1 - tone), with the cell measured at 1440 final px
+ * (2.9 px, x1.25 on the nearest masses).
+ *
+ * The lattice is authored at 2x and bounded by the face's own width and
+ * height — never its diagonal — and each face is one path with one fill().
  */
-function benDay(ctx, x, y, w, h, darkness) {
-  if (darkness <= 0.02 || w < 6 || h < 6) return;
-  const cell = 2.9;
+function benDay(ctx, x, y, w, h, tone = 0.76, cellScale = 1) {
+  if (w * PX < 8 || h * PX < 8) return;
+  const t = Math.max(0, Math.min(1, tone));
+  const cell = u(CELL_FINAL * cellScale);
+  const r = 0.68 * cell * Math.sqrt(1 - t);
+  if (r < u(0.2)) return;
+  if (__plateSubpaths >= MAX_SUBPATHS) {
+    __plateCapped = true;
+    return;
+  }
   ctx.save();
   ctx.beginPath();
   ctx.rect(x, y, w, h);
@@ -91,23 +103,45 @@ function benDay(ctx, x, y, w, h, darkness) {
   ctx.translate(x + w / 2, y + h / 2);
   ctx.rotate(Math.PI / 4);
   ctx.fillStyle = INK;
-  const R = Math.ceil(Math.hypot(w, h) / 2 / cell);
-  for (let i = -R; i <= R; i += 1) {
-    for (let j = -R; j <= R; j += 1) {
+  // In the rotated frame a face of w x h projects to |i-j| <= A, |i+j| <= B.
+  const A = Math.ceil(((w / 2 + r) * Math.SQRT2) / cell);
+  const B = Math.ceil(((h / 2 + r) * Math.SQRT2) / cell);
+  const iMax = Math.ceil((A + B) / 2);
+  ctx.beginPath();
+  let n = 0;
+  outer: for (let i = -iMax; i <= iMax; i += 1) {
+    const jLo = Math.max(i - A, -i - B);
+    const jHi = Math.min(i + A, -i + B);
+    for (let j = jLo; j <= jHi; j += 1) {
+      if (__plateSubpaths >= MAX_SUBPATHS) {
+        __plateCapped = true;
+        break outer;
+      }
       const cx = i * cell;
       const cy = j * cell;
-      const r = cell * 0.52 * Math.min(1, darkness);
-      if (r < 0.35) continue;
-      ctx.beginPath();
+      ctx.moveTo(cx + r, cy);
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fill();
+      __plateSubpaths += 1;
+      n += 1;
     }
   }
+  if (n > 0) ctx.fill();
   ctx.restore();
 }
 
 const W = 1536;
 const H = 960;
+const OUT_W = 1440;
+const OUT_H = 900;
+const AUTHOR_SCALE = 2;
+/** Final plate pixels per logical design unit (1440 / 1536). */
+const PX = OUT_W / W;
+/** Convert a measurement in final 1440 px to logical design units. */
+const u = (finalPx) => finalPx / PX;
+const CELL_FINAL = 2.9;
+const MAX_SUBPATHS = 160000;
+let __plateSubpaths = 0;
+let __plateCapped = false;
 const HORIZON = 0.62 * H;
 const LIGHT = { x: 0.72 * W, y: 0.055 * H };
 
@@ -243,6 +277,142 @@ function windows(ctx, rnd, x, y, w, h, colW, rowH, fill, litFill, density) {
   }
 }
 
+/** Trace the silhouette of one mass kind into an array of polygons. */
+function massGeometry(shape, x, y, w, h) {
+  const bottom = y + h;
+  let top = y;
+  const polys = [];
+  if (shape === "ziggurat") {
+    const s = Math.min(w * 0.24, h * 0.18);
+    top = y - s * 1.2;
+    polys.push([
+      [x, bottom], [x, y], [x + s, y], [x + s, y - s * 0.6],
+      [x + s * 1.8, y - s * 0.6], [x + s * 1.8, top],
+      [x + w - s * 1.8, top], [x + w - s * 1.8, y - s * 0.6],
+      [x + w - s, y - s * 0.6], [x + w - s, y], [x + w, y], [x + w, bottom]
+    ]);
+  } else if (shape === "capped") {
+    top = y - 22;
+    polys.push([
+      [x, bottom], [x, y], [x - 2, y], [x - 2, y - 8],
+      [x + w * 0.32, y - 8], [x + w * 0.32, top],
+      [x + w * 0.68, top], [x + w * 0.68, y - 8],
+      [x + w + 2, y - 8], [x + w + 2, y], [x + w, y], [x + w, bottom]
+    ]);
+  } else if (shape === "shed") {
+    top = y - h * 0.12;
+    polys.push([[x, bottom], [x, y], [x + w * 0.5, top], [x + w, y], [x + w, bottom]]);
+  } else if (shape === "crane") {
+    top = y - h * 0.3;
+    polys.push([[x, y], [x + w, y], [x + w, bottom], [x, bottom]]);
+    polys.push([[x + w * 0.66, y], [x + w * 0.66, top], [x + w * 0.66 + 5, top], [x + w * 0.66 + 5, y]]);
+    const ax = x + w * 0.68;
+    const ay = y - h * 0.18;
+    const bx = x + w * 1.12;
+    const by = y - h * 0.22;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = (-dy / len) * 2;
+    const ny = (dx / len) * 2;
+    polys.push([[ax + nx, ay + ny], [bx + nx, by + ny], [bx - nx, by - ny], [ax - nx, ay - ny]]);
+  } else {
+    polys.push([[x, y], [x + w, y], [x + w, bottom], [x, bottom]]);
+  }
+  return { polys, top, bottom };
+}
+
+/** Stroke a polyline with the hand wobble: +-0.4 final px at ~10 px wavelength. */
+function strokeWobble(ctx, pts, weight, close = false) {
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = weight;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  const step = u(10);
+  const amp = u(0.5);
+  const edges = close ? pts.length : pts.length - 1;
+  for (let e = 0; e < edges; e += 1) {
+    const [x0, y0] = pts[e];
+    const [x1, y1] = pts[(e + 1) % pts.length];
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-3) continue;
+    const n = Math.max(1, Math.round(len / step));
+    const nx = -dy / len;
+    const ny = dx / len;
+    for (let i = 1; i < n; i += 1) {
+      const t = i / n;
+      const off = rnd2() * amp;
+      ctx.lineTo(x0 + dx * t + nx * off, y0 + dy * t + ny * off);
+    }
+    ctx.lineTo(x1, y1);
+  }
+  if (close) ctx.closePath();
+  ctx.stroke();
+}
+
+/**
+ * The one primitive a mass can be painted with: it fills the silhouette,
+ * screens the shadow and base faces, leaves the lit face clean, and strokes
+ * the silhouette plus one interior break. A mass cannot be painted without ink.
+ */
+function massBlock(ctx, x, y, w, h, fam, opts = {}) {
+  const t = REG[fam] || fam;
+  const geom = massGeometry(opts.shape || "rect", x, y, w, h);
+  const weight = u(opts.weight ?? 2);
+  const shadowTone = opts.shadowTone ?? 0.76;
+  const baseTone = opts.baseTone ?? 0.9;
+  const cellScale = opts.cellScale ?? 1;
+  const trace = () => {
+    ctx.beginPath();
+    for (const poly of geom.polys) {
+      ctx.moveTo(poly[0][0], poly[0][1]);
+      for (let i = 1; i < poly.length; i += 1) ctx.lineTo(poly[i][0], poly[i][1]);
+      ctx.closePath();
+    }
+  };
+
+  trace();
+  ctx.fillStyle = t.base;
+  ctx.fill();
+
+  const fy = geom.top;
+  const fh = geom.bottom - geom.top;
+  const aoH = Math.max(u(3), Math.min(fh * 0.06, u(10)));
+  ctx.save();
+  trace();
+  ctx.clip();
+  ctx.fillStyle = t.light;
+  ctx.fillRect(x, fy, w * 0.26, fh);
+  ctx.fillStyle = t.shade;
+  ctx.fillRect(x + w * 0.68, fy, w * 0.32, fh);
+  ctx.fillStyle = t.ao;
+  ctx.fillRect(x, geom.bottom - aoH, w, aoH);
+  benDay(ctx, x + w * 0.68, fy, w * 0.32, fh - aoH, shadowTone, cellScale);
+  benDay(ctx, x + w * 0.26, fy, w * 0.42, fh - aoH, baseTone, cellScale);
+  ctx.restore();
+
+  for (const poly of geom.polys) strokeWobble(ctx, poly, weight, true);
+
+  ctx.save();
+  trace();
+  ctx.clip();
+  const breakY = opts.breakY ?? fy + Math.min(fh * 0.22, u(22));
+  strokeWobble(ctx, [[x, breakY], [x + w, breakY]], Math.max(u(0.9), weight * 0.62));
+  if (opts.terminator) {
+    strokeWobble(
+      ctx,
+      [[x + w * 0.68, fy], [x + w * 0.68, geom.bottom]],
+      Math.max(u(0.9), weight * 0.55)
+    );
+  }
+  ctx.restore();
+  return t;
+}
+
 /**
  * The city carpet: blocks with lit streets between them, each row a step darker
  * as it comes nearer camera. Streets are the drawing and the blocks are the
@@ -260,18 +430,34 @@ function carpet(ctx, w, rows, streetValues, blockValues) {
     const y0 = top + Math.pow(t, 1.5) * span;
     const y1 = top + Math.pow((r + 1) / (rows - 1), 1.5) * span;
     const street = streetValues[Math.min(streetValues.length - 1, Math.round(t * (streetValues.length - 1)))];
-    const block = blockValues[Math.min(blockValues.length - 1, Math.round(t * (blockValues.length - 1)))];
+    const blockColor = blockValues[Math.min(blockValues.length - 1, Math.round(t * (blockValues.length - 1)))];
 
     rect(ctx, 0, y0, w, y1 - y0 + 1, street);
     let x = -80 + (r % 2) * 40;
+    let k = 0;
     while (x < w + 80) {
       const bw = (0.8 + rnd() * 1.7) * (14 + t * 92);
       const bh = (y1 - y0) * (0.35 + rnd() * 0.6);
       const off = (rnd() - 0.5) * (y1 - y0) * 0.3;
-      rect(ctx, x, y0 + 2 + off, bw, bh, block);
-      rect(ctx, x, y0 + 2 + off, bw, 2, street);
+      const fam =
+        blockColor === V.L3
+          ? k % 4 === 3
+            ? "violet"
+            : "rust"
+          : blockColor === V.L4
+            ? "violet"
+            : (k + r) % 2 === 0
+              ? "violet"
+              : "rust";
+      const weight = 1.5 + Math.min(1, t) * 0.8;
+      massBlock(ctx, x, y0 + 2 + off, bw, bh, fam, {
+        weight,
+        shadowTone: 0.76,
+        baseTone: 0.9
+      });
       if (rnd() < 0.22) roofRims.push([x + bw - 18, y0 + 2 + off, Math.min(18, bw * 0.5)]);
       x += bw + 3 + rnd() * (5 + t * 30);
+      k += 1;
     }
   }
 
@@ -380,10 +566,28 @@ function plateMega(ctx, w) {
   carpet(ctx, w, 6, [V.L4, V.L4, V.L3, V.L3, V.K1], [V.L3, V.L3, V.K1, V.K1, V.K0]);
 
   const rnd = mulberry32(23);
-  building(ctx, rnd, w * 0.02, H * 0.2, w * 0.21, H * 0.62, "ziggurat", V.L3, V.K1, N.cyan, 2);
-  building(ctx, rnd, w * 0.28, H * 0.08, w * 0.18, H * 0.74, "capped", V.L3, V.K1, N.cyan, 2);
-  building(ctx, rnd, w * 0.52, H * 0.32, w * 0.28, H * 0.52, "shed", V.L3, V.K1, null, 1);
-  building(ctx, rnd, w * 0.82, H * 0.16, w * 0.15, H * 0.68, "crane", V.L3, V.K1, N.magenta, 2);
+  massBlock(ctx, w * 0.02, H * 0.2, w * 0.21, H * 0.62, "rust", {
+    shape: "ziggurat",
+    weight: 2.2,
+    breakY: H * 0.29,
+    terminator: true
+  });
+  massBlock(ctx, w * 0.28, H * 0.08, w * 0.18, H * 0.74, "violet", {
+    shape: "capped",
+    weight: 2.2,
+    breakY: H * 0.17,
+    terminator: true
+  });
+  massBlock(ctx, w * 0.52, H * 0.32, w * 0.28, H * 0.52, "rust", {
+    shape: "shed",
+    weight: 2.0,
+    breakY: H * 0.4
+  });
+  massBlock(ctx, w * 0.82, H * 0.16, w * 0.15, H * 0.68, "violet", {
+    shape: "crane",
+    weight: 2.2,
+    breakY: H * 0.25
+  });
 
   line(ctx, w * 0.06, H * 0.62, w * 0.2, H * 0.26, V.K1, 7);
   line(ctx, w * 0.3, H * 0.24, w * 0.44, H * 0.12, V.K1, 5);
@@ -451,7 +655,7 @@ function plateMid(ctx, w) {
 
   // The ground: a band of ink and screen, not a void.
   rect(ctx, 0, H * 0.94, w, H, REG.violet.shade);
-  benDay(ctx, 0, H * 0.94, w, H * 0.06, 0.5);
+  benDay(ctx, 0, H * 0.94, w, H * 0.06, 0.82);
   line(ctx, 0, H * 0.94, w, H * 0.94, INK, 2);
 }
 
@@ -590,8 +794,8 @@ function mass(ctx, x, y, w, h, fam, kind) {
   ctx.fillStyle = t.shade;
   ctx.fillRect(x + w * 0.68, y, w * 0.32, h);
   // Print screen: heaviest in the shadow, light in the base, none on the lit face.
-  benDay(ctx, x + w * 0.68, y, w * 0.32, h, 0.55);
-  benDay(ctx, x + w * 0.26, y, w * 0.42, h, 0.16);
+  benDay(ctx, x + w * 0.68, y, w * 0.32, h, 0.76);
+  benDay(ctx, x + w * 0.26, y, w * 0.42, h, 0.9);
   // Chroma split on the internal terminator: red one way, cyan the other.
   ctx.fillStyle = REG.red;
   ctx.fillRect(x + w * 0.26 - 1, y, 2, h);
@@ -996,8 +1200,8 @@ function plateSkyNew(ctx, w) {
   rect(ctx, 0, 0, w, H * 0.5, REG.skyHigh);
   rect(ctx, 0, H * 0.5, w, H * 0.14, REG.skyMid);
   rect(ctx, 0, H * 0.64, w, H * 0.36, REG.skyHorizon);
-  benDay(ctx, 0, H * 0.46, w, H * 0.08, 0.18);
-  benDay(ctx, 0, H * 0.6, w, H * 0.08, 0.14);
+  benDay(ctx, 0, H * 0.46, w, H * 0.08, 0.96);
+  benDay(ctx, 0, H * 0.6, w, H * 0.08, 0.97);
   const rnd = mulberry32(11);
   for (let i = 0; i < 7; i += 1) {
     const cy = H * (0.5 + rnd() * 0.14);
@@ -1023,23 +1227,84 @@ const PLATES = {
   fg: plateForeground
 };
 
+function downsample2(src) {
+  const sw = src.width;
+  const sh = src.height;
+  const ow = sw / 2;
+  const oh = sh / 2;
+  const sctx = src.getContext("2d", { willReadFrequently: true });
+  const sd = sctx.getImageData(0, 0, sw, sh).data;
+  const out = document.createElement("canvas");
+  out.width = ow;
+  out.height = oh;
+  const octx = out.getContext("2d");
+  const od = octx.createImageData(ow, oh);
+  const dst = od.data;
+  for (let y = 0; y < oh; y += 1) {
+    for (let x = 0; x < ow; x += 1) {
+      let sa = 0;
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      const sx = x * 2;
+      const sy = y * 2;
+      let idx = (sy * sw + sx) * 4;
+      for (let dy = 0; dy < 2; dy += 1) {
+        for (let dx = 0; dx < 2; dx += 1) {
+          const a = sd[idx + 3];
+          sa += a;
+          sr += sd[idx] * a;
+          sg += sd[idx + 1] * a;
+          sb += sd[idx + 2] * a;
+          idx += 4;
+        }
+        idx += (sw - 2) * 4;
+      }
+      const o = (y * ow + x) * 4;
+      if (sa > 0) {
+        dst[o] = Math.round(sr / sa);
+        dst[o + 1] = Math.round(sg / sa);
+        dst[o + 2] = Math.round(sb / sa);
+        dst[o + 3] = Math.round(sa / 4);
+      }
+    }
+  }
+  octx.putImageData(od, 0, 0);
+  return out;
+}
+
 async function paint(id) {
   const plate = PLATES[id];
   if (!plate) throw new Error(`no plate ${id}`);
+  const sw = OUT_W * AUTHOR_SCALE;
+  const sh = OUT_H * AUTHOR_SCALE;
   const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = sw;
+  canvas.height = sh;
   const ctx = canvas.getContext("2d");
+  ctx.setTransform(sw / W, 0, 0, sh / H, 0, 0);
+  __seed = 7;
+  __plateSubpaths = 0;
+  __plateCapped = false;
   plate(ctx, W, H);
-  return { id, png: canvas.toDataURL("image/png"), webp: canvas.toDataURL("image/webp", 0.95) };
+  const out = downsample2(canvas);
+  return {
+    id,
+    png: out.toDataURL("image/png"),
+    size: [out.width, out.height],
+    subpaths: __plateSubpaths,
+    capped: __plateCapped
+  };
 }
 
-window.__paintAll = async () => {
+window.__paintAll = async (only = []) => {
   await document.fonts.load("700 40px CP");
   await document.fonts.ready;
+  const ids = only && only.length ? only : Object.keys(PLATES);
   const out = [];
-  for (const id of Object.keys(PLATES)) out.push(await paint(id));
+  for (const id of ids) out.push(await paint(id));
+  window.__lastPainted = out.map(({ id, png }) => ({ id, png }));
   return out;
 };
 
-window.__plateSize = { W, H };
+window.__plateSize = { W, H, OUT_W, OUT_H, AUTHOR_SCALE };
