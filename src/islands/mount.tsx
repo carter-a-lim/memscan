@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import CityStage from "./CityStage";
+import WorldStage from "./world/Stage";
 import { stackFallback } from "../lib/mode";
 
 export function mountCity(host: HTMLElement | null) {
@@ -8,7 +8,7 @@ export function mountCity(host: HTMLElement | null) {
     return;
   }
   try {
-    createRoot(host).render(<CityStage />);
+    createRoot(host).render(<WorldStage />);
   } catch (error) {
     stackFallback(error);
   }

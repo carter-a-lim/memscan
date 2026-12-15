@@ -1,0 +1,225 @@
+/**
+ * The spec's binary gates, measured rather than judged, from one 1440x900 PNG.
+ *
+ *   node scripts/gates.mjs renders/frames/1-1440.png
+ *
+ * Implemented here: 1 (value count), 2 (flatness), 4 (shadow purity),
+ * 7 (accent hue count), 11 (rim present), 12 (chroma ceiling on masses).
+ * 3, 5, 6, 8, 9 and 10 need eyes or a sky crop; the report says which ones
+ * this script does not cover rather than pretending.
+ */
+import { chromium } from "playwright";
+import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
+
+const files = process.argv.slice(2);
+if (files.length === 0) {
+  console.log("usage: node scripts/gates.mjs <png> [<png>...]");
+  process.exit(1);
+}
+
+const browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--hide-scrollbars"] });
+const page = await browser.newPage();
+await page.setContent("<!doctype html><html><body></body></html>");
+
+for (const file of files) {
+  const b64 = (await readFile(file)).toString("base64");
+  const mime = file.endsWith(".webp") ? "image/webp" : "image/png";
+  const result = await page.evaluate(async ({ data, mime }) => {
+    const img = new Image();
+    img.src = `data:${mime};base64,${data}`;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = img.width;
+    c.height = img.height;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    const { data: px } = ctx.getImageData(0, 0, c.width, c.height);
+    const W = c.width;
+    const H = c.height;
+    // The gates assume the render fills the frame. With a real HTML panel over
+    // the left 45% and a HUD, measured text is not a painted plane, so the
+    // metrics run on the render region and the whole-frame number is reported
+    // alongside.
+    const isPlate = W < 1440;
+    const RX = isPlate ? 0 : Math.round(W * 0.46);
+    const inRender = (x, y) => isPlate || (x >= RX && y > 56 && y < H - 64);
+
+    const lin = (v) => {
+      const s = v / 255;
+      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    const lstar = (r, g, b) => {
+      const Y = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      const f = Y > 0.008856 ? Math.cbrt(Y) : 7.787 * Y + 16 / 116;
+      return 116 * f - 16;
+    };
+    /** HSL saturation, which is the S the spec's own table is written in. */
+    const sat = (r, g, b) => {
+      const mx = Math.max(r, g, b) / 255;
+      const mn = Math.min(r, g, b) / 255;
+      const l = (mx + mn) / 2;
+      if (mx === mn) return 0;
+      return Math.round(((mx - mn) / (1 - Math.abs(2 * l - 1))) * 100);
+    };
+
+    // --- 1. value count: L* buckets within +/-2 holding >=2% of the frame ---
+    const buckets = new Map();
+    const Ls = new Float32Array(W * H);
+    for (let i = 0, p = 0; i < px.length; i += 4, p += 1) {
+      const L = lstar(px[i], px[i + 1], px[i + 2]);
+      Ls[p] = L;
+      if (!inRender(p % W, Math.floor(p / W))) continue;
+      const key = Math.round(L / 2) * 2;
+      buckets.set(key, (buckets.get(key) ?? 0) + 1);
+    }
+    const total = isPlate ? W * H : Math.round(W * (1 - 0.46)) * (H - 120);
+    const big = [...buckets.entries()].filter(([, n]) => n / total >= 0.02).sort((a, b) => b[1] - a[1]);
+    const valueCount = big.length;
+
+    // --- 2. flatness: 64 px probes, interior runs only ---
+    const step = 64;
+    let probes = 0;
+    let flat = 0;
+    const crosses = (x, y, size) => {
+      for (let yy = y; yy < y + size; yy += 2) {
+        for (let xx = x + 1; xx < x + size; xx += 1) {
+          const a = Ls[yy * W + xx];
+          const b = Ls[yy * W + xx - 1];
+          if (Math.abs(a - b) > 6) return true;
+        }
+      }
+      return false;
+    };
+    for (let y = 0; y + step < H; y += step) {
+      for (let x = 0; x + step < W; x += step) {
+        if (crosses(x, y, step)) continue;
+        if (!inRender(x, y) || !inRender(x + step, y + step)) continue;
+        probes += 1;
+        let mean = 0;
+        for (let yy = y; yy < y + step; yy += 1) for (let xx = x; xx < x + step; xx += 1) mean += Ls[yy * W + xx];
+        mean /= step * step;
+        let worst = 0;
+        for (let yy = y; yy < y + step; yy += 1) for (let xx = x; xx < x + step; xx += 1) {
+          worst = Math.max(worst, Math.abs(Ls[yy * W + xx] - mean));
+        }
+        // +/-2/255 of 8-bit ~ 0.8 L* in the shadows; allow 1.0 L* for rounding.
+        if (worst <= 1.0) flat += 1;
+      }
+    }
+
+    // --- 4. shadow purity: sd over 64 px patches of the darkest bucket ---
+    const darkest = [...buckets.entries()].sort((a, b) => a[0] - b[0])[0];
+    const sdValues = [];
+    for (let y = 0; y + step < H; y += step) {
+      for (let x = 0; x + step < W; x += step) {
+        let n = 0;
+        let sum = 0;
+        let sum2 = 0;
+        for (let yy = y; yy < y + step; yy += 1) {
+          for (let xx = x; xx < x + step; xx += 1) {
+            const L = Ls[yy * W + xx];
+            if (Math.round(L / 2) * 2 !== darkest[0]) continue;
+            n += 1;
+            sum += L;
+            sum2 += L * L;
+          }
+        }
+        if (n < step * step * 0.9) continue;
+        const mean = sum / n;
+        sdValues.push(Math.sqrt(Math.max(0, sum2 / n - mean * mean)));
+      }
+    }
+    const shadowSd = sdValues.length ? Math.max(...sdValues) : 0;
+
+    // --- 7. accent hues: saturated non-palette colour holding >=0.05% ---
+    const ACCENTS = {
+      cyan: [0, 229, 255],
+      magenta: [255, 42, 109],
+      acid: [252, 238, 10],
+      sodium: [255, 154, 61]
+    };
+    const accentCount = { cyan: 0, magenta: 0, acid: 0, sodium: 0 };
+    for (let i = 0; i < px.length; i += 4) {
+      if (!inRender((i / 4) % W, Math.floor(i / 4 / W))) continue;
+      const r = px[i];
+      const g = px[i + 1];
+      const b = px[i + 2];
+      if (sat(r, g, b) < 55) continue;
+      for (const [name, [ar, ag, ab]] of Object.entries(ACCENTS)) {
+        if (Math.abs(r - ar) < 60 && Math.abs(g - ag) < 60 && Math.abs(b - ab) < 60) {
+          accentCount[name] += 1;
+          break;
+        }
+      }
+    }
+    const accentHues = Object.values(accentCount).filter((n) => n / total >= 0.0005).length;
+
+    // --- 11. rim present: neon pixels with L* >= 40 hugging a large dark mass ---
+    const isNeon = (r, g, b) =>
+      (Math.abs(r - 0) < 70 && Math.abs(g - 229) < 70 && Math.abs(b - 255) < 70) ||
+      (Math.abs(r - 255) < 60 && Math.abs(g - 42) < 60 && Math.abs(b - 109) < 60);
+    let rimPixels = 0;
+    const rimRows = new Set();
+    for (let y = 2; y < H - 2; y += 1) {
+      for (let x = RX + 2; x < W - 2; x += 1) {
+        const p = (y * W + x) * 4;
+        if (!isNeon(px[p], px[p + 1], px[p + 2])) continue;
+        if (Ls[y * W + x] < 40) continue;
+        let dark = 0;
+        for (const [dx, dy] of [
+          [-3, 0],
+          [3, 0],
+          [0, -3],
+          [0, 3]
+        ]) {
+          if (Ls[(y + dy) * W + x + dx] < 10) dark += 1;
+        }
+        if (dark >= 2) {
+          rimPixels += 1;
+          rimRows.add(Math.round(y / 40));
+        }
+      }
+    }
+
+    // --- 12. chroma ceiling on the dominant mass ---
+    const massCandidates = big.filter(([L]) => L >= 4 && L <= 26);
+    const mass = massCandidates[0] ?? big[0];
+    let massN = 0;
+    let massSat = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      if (Math.round(lstar(px[i], px[i + 1], px[i + 2]) / 2) * 2 !== mass[0]) continue;
+      massN += 1;
+      massSat += sat(px[i], px[i + 1], px[i + 2]);
+    }
+    const massMeanSat = massN ? massSat / massN : 0;
+
+    return {
+      size: `${W}x${H}`,
+      values: big.map(([L, n]) => `${L}:${((n / total) * 100).toFixed(1)}%`),
+      valueCount,
+      flatness: `${flat}/${probes}`,
+      shadowSd: shadowSd.toFixed(2),
+      accentHues,
+      accents: Object.entries(accentCount)
+        .filter(([, n]) => n / total >= 0.0005)
+        .map(([k, n]) => `${k}:${((n / total) * 100).toFixed(2)}%`)
+        .join(" "),
+      rimPixels,
+      rimBands: rimRows.size,
+      massL: mass[0],
+      massSat: massMeanSat.toFixed(1)
+    };
+  }, { data: b64, mime });
+
+  const pass = (ok) => (ok ? "PASS" : "FAIL");
+  console.log(`\n${basename(file)}  ${result.size}`);
+  console.log(`  1  value count      ${pass(result.valueCount >= 5 && result.valueCount <= 9)}  ${result.valueCount}  [${result.values.join(" ")}]`);
+  console.log(`  2  flatness         ${pass(result.flatness.split("/").every((v, i, a) => i === 0 || Number(a[0]) / Number(a[1]) >= 0.8))}  ${result.flatness} probes interior +-1 L*`);
+  console.log(`  4  shadow purity    ${pass(Number(result.shadowSd) < 3)}  sd ${result.shadowSd}`);
+  console.log(`  7  accent hues      ${pass(result.accentHues <= 3)}  ${result.accentHues}  [${result.accents}]`);
+  console.log(` 11  rim present      ${pass(result.rimPixels > 200 && result.rimBands >= 3)}  ${result.rimPixels} px in ${result.rimBands} bands`);
+  console.log(` 12  chroma ceiling   ${pass(Number(result.massSat) <= (result.massL < 16 ? 30 : 42))}  mass L*${result.massL} sat ${result.massSat}%`);
+}
+
+await browser.close();

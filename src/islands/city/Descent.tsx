@@ -1,23 +1,14 @@
-import { useEffect, useMemo, useRef } from "react";
+// The rig lives at this path because the build thread owns this file: the
+// panel lift doors, the HUD binding and the live frame counter below are
+// theirs, carried across unchanged. Only the camera drive and the in-world
+// billboard changed, because the city was replaced by the layer stack.
+import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import Lenis from "lenis";
-import { Color, FogExp2, PerspectiveCamera, Vector3 } from "three";
-import {
-  APPROACH_Z,
-  FOG_ORBIT,
-  FOG_COLOR,
-  LOOK_END,
-  ORBIT_ALT,
-  STREET_ALT,
-  STREET_X,
-  STREET_Z,
-  altitudeAt,
-  clamp,
-  fogAt,
-  fovAt,
-  smoothstep
-} from "./config";
-import { sceneState } from "./state";
+import { altitudeAt, clamp, smoothstep } from "../world/descent";
+import { offsetAt } from "../world/cards";
+import { LANDING, LAYERS, RAIN_ALT, TIMING } from "../world/manifest";
+import { world } from "../world/state";
 
 interface RigDom {
   stations: HTMLElement[];
@@ -34,9 +25,15 @@ const PANEL_GAP = 0.09;
 
 const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
+const U = 2 / LANDING.frameHeightM;
+const KERB = LANDING.kerbY;
+const STREET = LAYERS.findIndex((layer) => layer.id === "street");
+
 export function Descent() {
   const camera = useThree((state) => state.camera);
-  const scene = useThree((state) => state.scene);
+  const size = useThree((state) => state.size);
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
 
   const lenis = useRef<Lenis | null>(null);
   const dom = useRef<RigDom | null>(null);
@@ -46,12 +43,7 @@ export function Descent() {
   const lastPanel = useRef<number[]>([9, 9, 9]);
   const ready = useRef(false);
   const frames = useRef(0);
-  const forward = useRef(new Vector3());
-  const fogColor = useMemo(() => new Color(FOG_COLOR), []);
-  const FOG_STREET = useMemo(() => new Color(FOG_COLOR), []);
-  const FOG_HIGH = useMemo(() => new Color(FOG_ORBIT), []);
-  const toWindow = useRef(new Vector3());
-  const projected = useRef(new Vector3());
+  const velocity = useRef(0);
 
   useEffect(() => {
     const stations = Array.from(document.querySelectorAll<HTMLElement>(".station"));
@@ -71,13 +63,13 @@ export function Descent() {
     };
 
     const smooth = new Lenis({
-      lerp: 0.1,
+      lerp: 0.4,
       wheelMultiplier: 1,
       touchMultiplier: 1.5,
       smoothWheel: true
     });
     lenis.current = smooth;
-    sceneState.k = clamp(window.scrollY / maxScroll());
+    world.k = clamp(window.scrollY / maxScroll());
 
     const onNavClick = (event: Event) => {
       event.preventDefault();
@@ -89,7 +81,7 @@ export function Descent() {
 
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const index = sceneState.station;
+      const index = world.station;
       if (event.key === "ArrowDown" || event.key === "PageDown") {
         event.preventDefault();
         jump(clamp(index + 1, 0, 2));
@@ -130,70 +122,52 @@ export function Descent() {
 
     const max = document.documentElement.scrollHeight - window.innerHeight;
     const target = max > 0 ? clamp(window.scrollY / max) : 0;
-    const ease = 1 - Math.pow(0.94, delta * 60);
-    sceneState.k += (target - sceneState.k) * ease;
 
-    const k = sceneState.k;
-    const time = state.clock.elapsedTime;
+    // Snap-settle (spec 4.2): a spring at omega 13 / zeta 0.72 reaches its mark
+    // in about 420 ms with one overshoot near 3%, then it pins. The old
+    // exponential ease is gone; the camera accelerates and stops.
+    const acc =
+      TIMING.omega * TIMING.omega * (target - world.k) -
+      2 * TIMING.zeta * TIMING.omega * velocity.current;
+    velocity.current += acc * delta;
+    let k = world.k + velocity.current * delta;
+    const pinned = clamp(k);
+    if (pinned !== k) {
+      k = pinned;
+      velocity.current = 0;
+    } else if (Math.abs(target - k) < 2e-4 && Math.abs(velocity.current) < 2e-2) {
+      k = target;
+      velocity.current = 0;
+    }
+    world.k = k;
 
-    // Position: orbit over the grid, slide to the street, drop, step to the window.
-    const orbitAngle = 0.8 + time * 0.006;
-    const orbitX = Math.cos(orbitAngle) * 55;
-    const orbitZ = Math.sin(orbitAngle) * 55;
-    const slide = smoothstep(0.03, 0.42, k);
-    const approach = smoothstep(0.82, 1, k);
-
-    const narrow = window.innerWidth < 720 ? -0.3 : 0;
-    const x = orbitX + (STREET_X + narrow - orbitX) * slide;
-    const z = orbitZ + (STREET_Z - orbitZ) * slide + (APPROACH_Z - STREET_Z) * approach;
     const y = altitudeAt(k);
+    world.alt = y;
+    world.rain = 1 - smoothstep(RAIN_ALT.full, RAIN_ALT.none, y);
 
-    camera.position.set(x, y, z);
-
-    // Direction: near vertical at orbit, opening to the street, then the window.
-    const yaw = (10 * smoothstep(0.1, 0.9, k) * Math.PI) / 180;
-    const pitch = ((-88 + 86 * smoothstep(0.1, 0.95, k)) * Math.PI) / 180;
-    forward.current.set(
-      Math.sin(yaw) * Math.cos(pitch),
-      Math.sin(pitch),
-      -Math.cos(yaw) * Math.cos(pitch)
-    );
-    toWindow.current.set(
-      LOOK_END.x - camera.position.x,
-      LOOK_END.y - camera.position.y,
-      LOOK_END.z - camera.position.z
-    );
-    toWindow.current.normalize();
-    forward.current.lerp(toWindow.current, smoothstep(0.9, 1, k)).normalize();
-
-    camera.lookAt(
-      camera.position.x + forward.current.x,
-      camera.position.y + forward.current.y,
-      camera.position.z + forward.current.z
-    );
-
-    const fov = fovAt(k);
-    if (camera instanceof PerspectiveCamera && Math.abs(camera.fov - fov) > 0.01) {
-      camera.fov = fov;
-      camera.updateProjectionMatrix();
+    // Per-layer damping: 40 / 70 / 110 / 160 ms. That stagger is what reads as
+    // depth when the camera stops.
+    for (let i = 0; i < LAYERS.length; i += 1) {
+      const alpha = 1 - Math.exp(-delta / (LAYERS[i].lag / 1000));
+      world.lagAlt[i] += (y - world.lagAlt[i]) * alpha;
     }
 
-    const fog = fogAt(y);
-    sceneState.fog = fog;
-    sceneState.lift = Math.pow(clamp(y / ORBIT_ALT), 1.6);
-    sceneState.alt = y;
-    if (scene.fog instanceof FogExp2) {
-      scene.fog.density = fog;
-      fogColor.lerpColors(FOG_STREET, FOG_HIGH, Math.pow(clamp(y / ORBIT_ALT), 0.6));
-      scene.fog.color.copy(fogColor);
+    camera.position.set(0, y, 0);
+    if (world.rig) {
+      world.rig.position.y = y;
+      // Portrait frames see the middle 29% of a 1.6 card, which is the road,
+      // not the window the descent lands on. On a narrow frame the whole
+      // multiplane is composed to the right of centre, so the window is in it.
+      const aspect = sizeRef.current.width / sizeRef.current.height;
+      world.rig.position.x = -0.9 * Math.min(1, Math.max(0, (1.2 - aspect) / 0.7));
     }
 
     const station = Math.round(clamp(k) * 2);
     if (lastStation.current !== station) {
       const first = lastStation.current < 0;
       lastStation.current = station;
-      sceneState.station = station;
-      if (!first) sceneState.glitch = 0.9;
+      world.station = station;
+      if (!first) world.glitch = 0.9;
 
       dom.current?.navs.forEach((nav, index) => {
         nav.classList.toggle("is-active", index === station);
@@ -209,10 +183,7 @@ export function Descent() {
       document.documentElement.dataset.station = String(station);
     }
 
-    sceneState.glitch = Math.max(0, sceneState.glitch - delta * 2.8);
-    sceneState.fx?.set("uTime", time);
-    sceneState.fx?.set("uGlitch", Math.min(1, sceneState.glitch));
-    sceneState.fx?.set("uAberration", 0.0007);
+    world.glitch = Math.max(0, world.glitch - delta * 2.8);
 
     const rig = dom.current;
     if (rig) {
@@ -260,28 +231,25 @@ export function Descent() {
         root.style.setProperty("--k", k.toFixed(4));
       }
 
+      // The sign is a real door: the DOM link sits exactly over the painted
+      // sign while the street plane is up, so the in-world element is the
+      // function and not decoration.
       if (rig.billboard) {
-        if (sceneState.billboard) {
-          sceneState.billboard.getWorldPosition(projected.current);
-          const distance = camera.position.distanceTo(projected.current);
-          projected.current.project(camera);
-          const visible =
-            projected.current.z < 1 &&
-            Math.abs(projected.current.x) < 0.95 &&
-            Math.abs(projected.current.y) < 0.95 &&
-            distance > 4;
-          if (visible) {
-            const px = (projected.current.x * 0.5 + 0.5) * window.innerWidth;
-            const py = (-projected.current.y * 0.5 + 0.5) * window.innerHeight;
-            const height = Math.min(120, Math.max(44, 1500 / distance));
-            const width = height * 2.35;
-            rig.billboard.style.transform = `translate3d(${(px - width / 2).toFixed(1)}px, ${(py - height / 2).toFixed(1)}px, 0)`;
-            rig.billboard.style.width = `${width.toFixed(1)}px`;
-            rig.billboard.style.height = `${height.toFixed(1)}px`;
-            rig.billboard.style.visibility = "visible";
-          } else {
-            rig.billboard.style.visibility = "hidden";
-          }
+        const viewY = KERB + LANDING.sign.y * U + offsetAt(LAYERS[STREET], world.lagAlt[STREET]);
+        const viewX = LANDING.sign.x * U;
+        const { width, height } = sizeRef.current;
+        const aspect = width / height;
+        const visible =
+          y < 190 && Math.abs(viewY) < 1.35 && viewY > -1.1 && Math.abs(viewX) / aspect < 0.95;
+        if (visible) {
+          const w = ((LANDING.sign.w * U) / aspect) * 0.5 * width;
+          const h = LANDING.sign.h * U * 0.5 * height;
+          const px = ((viewX / aspect) * 0.5 + 0.5) * width;
+          const py = (-viewY * 0.5 + 0.5) * height;
+          rig.billboard.style.transform = `translate3d(${(px - w / 2).toFixed(1)}px, ${(py - h / 2).toFixed(1)}px, 0)`;
+          rig.billboard.style.width = `${w.toFixed(1)}px`;
+          rig.billboard.style.height = `${h.toFixed(1)}px`;
+          rig.billboard.style.visibility = "visible";
         } else {
           rig.billboard.style.visibility = "hidden";
         }
