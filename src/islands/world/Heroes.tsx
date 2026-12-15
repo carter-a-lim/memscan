@@ -71,7 +71,18 @@ function Window() {
         <planeGeometry args={[m(w), m(h)]} />
         <meshBasicMaterial color={NEON.paper} toneMapped={false} transparent />
       </mesh>
+      {/* the warm core: the lamp is low and centre, so the window steps paper
+          outside to sodium inside instead of being one flat card */}
+      <mesh position={[0, m(-h * 0.16), m(-recess + 0.03)]} renderOrder={6.05}>
+        <planeGeometry args={[m(w * 0.5), m(h * 0.42)]} />
+        <meshBasicMaterial color={NEON.sodium} toneMapped={false} transparent />
+      </mesh>
+      {/* muntins: two bars so it is a window with panes, not a rectangle */}
       <Solid w={0.05} h={h} d={0.04} pos={[0, 0, m(-recess + 0.05)]} bands={HERO_BANDS.frame} rim={null} order={5.62} />
+      <Solid w={w} h={0.05} d={0.04} pos={[0, m(-h * 0.34), m(-recess + 0.05)]} bands={HERO_BANDS.frame} rim={null} order={5.63} />
+      {/* something in front of the lower edge: the window is behind the street,
+          not pasted onto it */}
+      <Solid w={w + 0.62} h={0.06} d={0.05} pos={[0, m(-h / 2 + 0.04), m(0.46)]} bands={HERO_BANDS.frame} rim={RIM.frame} order={6.4} />
       {/* the sill, with the sodium line that reads as the halo in flat terms */}
       <Solid w={w + 0.24} h={0.08} d={0.18} pos={[0, m(-h / 2 - 0.14), m(0.06)]} bands={HERO_BANDS.sill} rim={RIM.sill} order={5.64} />
       <mesh position={[0, m(-h / 2 - 0.18), m(0.16)]} renderOrder={6.3}>

@@ -496,9 +496,14 @@ function plateStreetFloor(ctx, w) {
       rect(ctx, x0 * w, by + 4, (x1 - x0) * w, 9, V.K1);
       rect(ctx, x0 * w, by + bh - 7, (x1 - x0) * w, 7, V.L4);
     }
+    // The floor bands are the dominant rhythm; the vertical is a near-face
+    // element that stops at a setback instead of crossing every band. When both
+    // axes run the full frame at equal weight the eye reads a plaid, not walls.
     const jx = ((x0 + x1) / 2) * w;
-    rect(ctx, jx - 7, 0, 14, H, V.K0);
-    rim(ctx, jx + 7, 0, jx + 7, H, N.cyan, 1);
+    const jh = H * (0.42 + (x0 === 0 ? 0.2 : 0.35));
+    rect(ctx, jx - 9, H - jh, 18, jh, V.L3);
+    rect(ctx, jx - 26, H - jh, 52, H * 0.05, V.L4);
+    rim(ctx, jx + 9, H - jh, jx + 9, H * 0.94, N.cyan, 1);
   }
 
   // A fire escape crossing the left mass: one diagonal, the scale anchor.
@@ -526,12 +531,34 @@ function plateStreet(ctx, w) {
   const leftX = 0.16 * w;
   const skyFloor = 0.3 * H;
 
-  // Two masses to every edge; the sky is a strip at the top, never a horizon.
-  rect(ctx, 0, 0, w, H, V.K1);
-  rect(ctx, leftX, 0, wallX - leftX, skyFloor, V.S0);
-  rect(ctx, leftX, skyFloor - 0.03 * H, wallX - leftX, 0.03 * H, V.S1);
-  rim(ctx, leftX, 0, leftX, skyFloor, N.magenta, 2);
-  rim(ctx, wallX, 0, wallX, skyFloor, N.cyan, 2);
+  // Two walls to every edge and nothing between them above the sky floor, so
+  // the kit sky carries the strip. The faces are L4 with an L3 shadow side:
+  // a canyon built from K1 is a black room with a blue slab in it, which is
+  // what this frame was at 72% under L*3.
+  rect(ctx, 0, 0, leftX, H, V.L4);
+  rect(ctx, wallX, 0, w - wallX, H, V.L4);
+  rect(ctx, Math.max(0, leftX - 70), 0, 70, H, V.L3);
+  rect(ctx, wallX, 0, 70, H, V.L3);
+  rim(ctx, leftX, 0, leftX, skyFloor - 0.04 * H, N.magenta, 2);
+  rim(ctx, wallX, 0, wallX, skyFloor - 0.04 * H, N.cyan, 2);
+
+  // The dominant rhythm is the floor slab, on both walls, all the way down.
+  for (let fy = 0.02 * H; fy < H; fy += 0.055 * H) {
+    rect(ctx, 0, fy, leftX, 4, V.L3);
+    rect(ctx, wallX, fy, w - wallX, 4, V.L3);
+    if ((fy / (0.055 * H)) % 3 < 1.5) {
+      rect(ctx, 0, fy + 6, leftX - 90, 14, V.L3);
+      rect(ctx, wallX + 90, fy + 6, w - wallX - 90, 14, V.L3);
+    }
+  }
+
+  // Verticals break rather than run: one per wall, on the near face only, and
+  // it stops at a setback instead of crossing every band.
+  const vxL = leftX * 0.55;
+  rect(ctx, vxL, 0, 26, H * 0.58, V.L3);
+  rect(ctx, vxL - 10, H * 0.58, 46, H * 0.42, V.L4);
+  const vxR = wallX + (w - wallX) * 0.45;
+  rect(ctx, vxR, H * 0.12, 26, H * 0.88, V.L3);
 
   // The road: one value darker than the walls, running off both bottom corners.
   const vpy = 0.42 * H;
@@ -568,16 +595,16 @@ function plateStreet(ctx, w) {
   }
 
   // The near wall on the right: frontal, so a real window can be cut into it.
-  rect(ctx, wallX, 0.7 * H, w - wallX, H, V.K0);
-  rim(ctx, wallX, 0.03 * H, wallX, 0.7 * H, N.cyan, 3);
-  rect(ctx, wallX, 0, w - wallX, 0.035 * H, V.K0);
+  rect(ctx, wallX, 0.7 * H, w - wallX, H, V.L4);
+  rim(ctx, wallX, 0.03 * H, wallX, 0.62 * H, N.cyan, 3);
+  rect(ctx, wallX, 0, w - wallX, 0.035 * H, V.L3);
 
   for (const [rx, ry, rw, rh] of [
-    [0.62, 0.07, 0.18, 0.12],
-    [0.62, 0.24, 0.18, 0.12]
+    [0.66, 0.07, 0.16, 0.11],
+    [0.66, 0.23, 0.16, 0.11]
   ]) {
-    rect(ctx, rx * w, ry * H, rw * w, rh * H, V.K0);
-    rect(ctx, rx * w, (ry + rh) * H - 4, rw * w, 4, V.L4);
+    rect(ctx, rx * w, ry * H, rw * w, rh * H, V.K1);
+    rect(ctx, rx * w, (ry + rh) * H - 5, rw * w, 5, V.L4);
   }
 
   // A ledge and a pipe: the 1 m and 6 m anchors.
