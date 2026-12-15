@@ -90,9 +90,12 @@ void main() {
 
   if (!roof) {
     bool xFace = abs(n.x) > 0.5;
+    // Metres measured up from the pavement, not from the middle of the box:
+    // vLocal runs -0.5..0.5, so the height needs its half added back.
+    float metersUp = (vLocal.y + 0.5) * vScale.y;
     vec2 metres = xFace
-      ? vec2(vLocal.z * vScale.z, vLocal.y * vScale.y)
-      : vec2(vLocal.x * vScale.x, vLocal.y * vScale.y);
+      ? vec2(vLocal.z * vScale.z, metersUp)
+      : vec2(vLocal.x * vScale.x, metersUp);
 
     // Floors every 3.5 m and mullions every 6 m, so the mass has structure
     // even where no window is lit.
@@ -111,12 +114,15 @@ void main() {
 
       float bays = (metres.x + vSeed * 7.0) / 3.2;
       float mullionMask = smoothstep(0.05, 0.0, abs(fract(bays) - 0.5) - 0.45);
-      float litBay = step(0.7, fract(vSeed * 13.7 + floor(bays) * 0.617));
+      float litBay = step(0.78, fract(vSeed * 13.7 + floor(bays) * 0.617));
       float band = smoothstep(0.5, 1.0, metres.y) * (1.0 - smoothstep(2.9, 3.2, metres.y));
-      float shopGlass = band * litBay * (1.0 - mullionMask);
+      // Fade the bays with distance, or forty of them average into one flat
+      // grey band across the plinth — which is what they were doing.
+      float nearFade = 1.0 - smoothstep(38.0, 110.0, vDepth);
+      float shopGlass = band * litBay * (1.0 - mullionMask) * nearFade;
 
       vec3 shop = mix(vec3(1.0, 0.62, 0.26), vec3(1.0, 0.3, 0.45), step(0.8, fract(vSeed * 5.1)));
-      col += shop * shopGlass * base * 0.3;
+      col += shop * shopGlass * base * 0.5;
       // Awning: a 2 cm line, not a band.
       col += vec3(1.0, 0.6, 0.24) * smoothstep(0.02, 0.0, abs(metres.y - 3.36)) * base * 0.3;
       col += vec3(0.02, 0.017, 0.02) * smoothstep(0.02, 0.0, metres.y) * base;

@@ -287,11 +287,29 @@ function parkedCar() {
   group.add(box(CAR_BODY, 1.7, 0.16, 0.5, x, 0.72, z + 2.0));
   group.add(box(CAR_BODY, 1.7, 0.16, 0.5, x, 0.72, z - 2.0));
 
-  // Head and tail lights as strips.
-  group.add(box(CAR_LAMP, 0.42, 0.07, 0.05, x - 0.55, 0.72, z + 2.11));
-  group.add(box(CAR_LAMP, 0.42, 0.07, 0.05, x + 0.55, 0.72, z + 2.11));
-  group.add(box(CAR_TAIL, 0.4, 0.06, 0.04, x - 0.55, 0.74, z - 2.11));
-  group.add(box(CAR_TAIL, 0.4, 0.06, 0.04, x + 0.55, 0.74, z - 2.11));
+  // Head and tail lights as strips, each with a glow so it carries at street
+  // level instead of disappearing into the body.
+  const lamp = (px: number, py: number, pz: number, color: number, w: number) => {
+    group.add(box(CAR_LAMP, w, 0.13, 0.07, px, py, pz));
+    const halo = new Mesh(
+      new PlaneGeometry(0.9, 0.5),
+      new MeshBasicMaterial({
+        map: glowTexture(),
+        color,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        blending: AdditiveBlending,
+        toneMapped: false
+      })
+    );
+    halo.position.set(px, py, pz + 0.06);
+    group.add(halo);
+  };
+  lamp(x - 0.55, 0.74, z + 2.12, 0xfff0d4, 0.46);
+  lamp(x + 0.55, 0.74, z + 2.12, 0xfff0d4, 0.46);
+  lamp(x - 0.55, 0.76, z - 2.12, 0xff2233, 0.42);
+  lamp(x + 0.55, 0.76, z - 2.12, 0xff2233, 0.42);
 
   // A short cone of light on the asphalt ahead of the car.
   const beam = new Mesh(
@@ -300,7 +318,7 @@ function parkedCar() {
       map: glowTexture(),
       color: 0xffd9a8,
       transparent: true,
-      opacity: 0.13,
+      opacity: 0.22,
       depthWrite: false,
       blending: AdditiveBlending,
       toneMapped: false
