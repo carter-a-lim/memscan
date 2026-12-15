@@ -45,6 +45,7 @@ export function Descent() {
   const lastK = useRef(-1);
   const lastPanel = useRef<number[]>([9, 9, 9]);
   const ready = useRef(false);
+  const frames = useRef(0);
   const forward = useRef(new Vector3());
   const fogColor = useMemo(() => new Color(FOG_COLOR), []);
   const FOG_STREET = useMemo(() => new Color(FOG_COLOR), []);
@@ -284,6 +285,14 @@ export function Descent() {
         } else {
           rig.billboard.style.visibility = "hidden";
         }
+      }
+
+      // A live frame counter, so a capture harness can tell a running descent
+      // from a canvas that quietly failed: a check that passes on a dead canvas
+      // is worse than no check.
+      frames.current += 1;
+      if (frames.current % 4 === 0) {
+        root.dataset.frames = String(frames.current);
       }
 
       if (!ready.current) {

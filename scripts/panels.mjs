@@ -13,7 +13,36 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 await page.goto(process.env.URL || "http://127.0.0.1:4321/", { waitUntil: "load" });
-await page.waitForTimeout(3500);
+// The descent has to actually be running, or every frame below is a stacked
+// document and the gate passes vacuously. Wait for it, then refuse if it never
+// comes: a check that goes green on a dead canvas is worse than no check.
+let mode = "";
+for (let i = 0; i < 30; i += 1) {
+  mode = await page.evaluate(() => document.documentElement.dataset.mode || "");
+  if (mode === "descent") break;
+  await page.waitForTimeout(500);
+}
+if (mode !== "descent") {
+  console.log(`FAIL  panels: page is in "${mode || "unknown"}" mode, not the descent — nothing was measured`);
+  await browser.close();
+  process.exit(1);
+}
+// The descent can be in "descent" mode with a dead canvas; only the frame
+// counter proves pixels are moving.
+let first = 0;
+let second = 0;
+for (let i = 0; i < 24; i += 1) {
+  first = Number(await page.evaluate(() => document.documentElement.dataset.frames || 0));
+  await page.waitForTimeout(1000);
+  second = Number(await page.evaluate(() => document.documentElement.dataset.frames || 0));
+  if (second > first) break;
+}
+if (second <= first) {
+  console.log(`FAIL  panels: the canvas is not rendering (frames ${first} -> ${second}) — nothing was measured`);
+  await browser.close();
+  process.exit(1);
+}
+await page.waitForTimeout(1500);
 
 const rows = [];
 for (let step = 0; step <= 20; step += 1) {
@@ -33,6 +62,9 @@ for (let step = 0; step <= 20; step += 1) {
     return { panels, alt: Number(document.getElementById("alt-value")?.textContent || 0) };
   });
   rows.push({ k, alt: frame.alt, panels: frame.panels });
+  if (process.env.SHEET !== "0") {
+    await page.screenshot({ path: `renders/sheet/${String(step).padStart(2, "0")}.png` });
+  }
 }
 
 await browser.close();
