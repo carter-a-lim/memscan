@@ -37,6 +37,10 @@ const STONE = new MeshBasicMaterial({ color: 0x6d4b2e });
 const STONE_LIGHT = new MeshBasicMaterial({ color: 0x8a6136 });
 const METAL = new MeshBasicMaterial({ color: 0x1a1220 });
 const LENS = new MeshBasicMaterial({ color: 0xffd9a0, toneMapped: false, side: DoubleSide });
+const CAR_BODY = new MeshBasicMaterial({ color: 0x120c16 });
+const CAR_GLASS = new MeshBasicMaterial({ color: 0x0a1216 });
+const CAR_LAMP = new MeshBasicMaterial({ color: 0xfff0d4, toneMapped: false });
+const CAR_TAIL = new MeshBasicMaterial({ color: 0xff2a3d, toneMapped: false });
 const BRIDGE = new MeshBasicMaterial({ color: 0x0d0912 });
 const HILL = new MeshBasicMaterial({ color: 0x050309, fog: false });
 
@@ -174,13 +178,13 @@ function hills() {
   const group = new Group();
   const geo = new SphereGeometry(1, 20, 10);
   const ridges: Array<[number, number, number, number, number]> = [
-    [0, 560, 420, 96, 150],
-    [260, 500, 320, 84, 130],
-    [-300, 520, 360, 88, 140],
-    [520, 120, 300, 72, 220],
-    [-520, 60, 340, 80, 210],
-    [140, -560, 400, 92, 150],
-    [-220, -520, 340, 80, 130]
+    [0, 980, 520, 120, 180],
+    [340, 900, 400, 104, 160],
+    [-380, 920, 440, 110, 170],
+    [900, 140, 380, 92, 260],
+    [-900, 60, 420, 98, 250],
+    [180, -960, 480, 112, 180],
+    [-280, -900, 420, 100, 160]
   ];
   for (const [x, z, w, h, d] of ridges) {
     const ridge = new Mesh(geo, HILL);
@@ -268,6 +272,41 @@ function lamps() {
   return group;
 }
 
+/** One car at the kerb by the landing, lights on, so the street is alive. */
+function parkedCar() {
+  const group = new Group();
+  group.name = "parked-car";
+  const x = 5.55;
+  const z = -13.5;
+
+  group.add(box(CAR_BODY, 1.9, 0.72, 4.3, x, 0.62, z));
+  group.add(box(CAR_BODY, 1.6, 0.55, 2.1, x, 1.18, z - 0.2));
+  group.add(box(CAR_GLASS, 1.42, 0.34, 1.9, x, 1.24, z - 0.2));
+
+  group.add(box(CAR_LAMP, 0.36, 0.16, 0.06, x - 0.6, 0.66, z + 2.16));
+  group.add(box(CAR_LAMP, 0.36, 0.16, 0.06, x + 0.6, 0.66, z + 2.16));
+  group.add(box(CAR_TAIL, 0.34, 0.14, 0.05, x - 0.6, 0.7, z - 2.16));
+  group.add(box(CAR_TAIL, 0.34, 0.14, 0.05, x + 0.6, 0.7, z - 2.16));
+
+  const pool = new Mesh(
+    new PlaneGeometry(3.2, 6.5),
+    new MeshBasicMaterial({
+      map: glowTexture(),
+      color: 0xff4a5c,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+      blending: AdditiveBlending,
+      toneMapped: false
+    })
+  );
+  pool.rotation.x = -Math.PI / 2;
+  pool.position.set(x, 0.04, z - 2.4);
+  group.add(pool);
+
+  return group;
+}
+
 /** The lit window the descent lands on: wall, frame, room, spill. */
 function litWindow() {
   const group = new Group();
@@ -314,7 +353,7 @@ export function Landmarks() {
   const group = useMemo(() => {
     const root = new Group();
     root.name = "landmarks";
-    root.add(mission(), trestle(), creekBridges(), hills(), lamps(), litWindow());
+    root.add(mission(), trestle(), creekBridges(), hills(), lamps(), litWindow(), parkedCar());
     return root;
   }, []);
 

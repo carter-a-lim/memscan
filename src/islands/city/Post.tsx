@@ -2,11 +2,15 @@ import { useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { BloomEffect, EffectComposer, EffectPass, RenderPass } from "postprocessing";
 import { HalfFloatType, Vector2 } from "three";
-import { isMobile } from "./config";
-import type { MemscanFx } from "./fx";
+import { MemscanFx } from "./fx";
+import { sceneState } from "./state";
 import { stackFallback } from "../../lib/mode";
 
-export function Post({ fx }: { fx: MemscanFx }) {
+/**
+ * The composer is its own chunk. It arrives after the first painted frame, so
+ * bloom and the grade never sit between the visitor and content.
+ */
+export function Post() {
   const gl = useThree((state) => state.gl);
   const scene = useThree((state) => state.scene);
   const camera = useThree((state) => state.camera);
@@ -15,7 +19,10 @@ export function Post({ fx }: { fx: MemscanFx }) {
   const drawing = useMemo(() => new Vector2(), []);
   const bufferKey = useRef("");
 
-  const composer = useMemo(() => {
+  const { composer, fx } = useMemo(() => {
+    const fx = new MemscanFx();
+    sceneState.fx = fx;
+
     const composer = new EffectComposer(gl, {
       frameBufferType: HalfFloatType,
       multisampling: 0
@@ -31,24 +38,11 @@ export function Post({ fx }: { fx: MemscanFx }) {
     });
 
     composer.addPass(new EffectPass(camera, bloom, fx));
-    return composer;
-  }, [gl, scene, camera, fx]);
-
-  // Phones and anything that reports a small screen render the scene straight
-  // to the canvas: the bloom and the grade are an enhancement, never the load.
-  const straight = useMemo(() => isMobile(), []);
+    return { composer, fx };
+  }, [gl, scene, camera]);
 
   useFrame(() => {
     if (document.documentElement.dataset.mode !== "descent") return;
-
-    if (straight) {
-      try {
-        gl.render(scene, camera);
-      } catch (error) {
-        stackFallback(error);
-      }
-      return;
-    }
 
     try {
       gl.getDrawingBufferSize(drawing);

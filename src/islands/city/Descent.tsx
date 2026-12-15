@@ -18,7 +18,6 @@ import {
   smoothstep
 } from "./config";
 import { sceneState } from "./state";
-import type { MemscanFx } from "./fx";
 
 interface RigDom {
   stations: HTMLElement[];
@@ -30,7 +29,7 @@ interface RigDom {
 
 const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
-export function Descent({ fx }: { fx: MemscanFx }) {
+export function Descent() {
   const camera = useThree((state) => state.camera);
   const scene = useThree((state) => state.scene);
 
@@ -131,7 +130,8 @@ export function Descent({ fx }: { fx: MemscanFx }) {
     const slide = smoothstep(0.03, 0.42, k);
     const approach = smoothstep(0.82, 1, k);
 
-    const x = orbitX + (STREET_X - orbitX) * slide;
+    const narrow = window.innerWidth < 720 ? -0.3 : 0;
+    const x = orbitX + (STREET_X + narrow - orbitX) * slide;
     const z = orbitZ + (STREET_Z - orbitZ) * slide + (APPROACH_Z - STREET_Z) * approach;
     const y = altitudeAt(k);
 
@@ -195,9 +195,9 @@ export function Descent({ fx }: { fx: MemscanFx }) {
     }
 
     sceneState.glitch = Math.max(0, sceneState.glitch - delta * 2.8);
-    fx.set("uTime", time);
-    fx.set("uGlitch", Math.min(1, sceneState.glitch));
-    fx.set("uAberration", 0.0007);
+    sceneState.fx?.set("uTime", time);
+    sceneState.fx?.set("uGlitch", Math.min(1, sceneState.glitch));
+    sceneState.fx?.set("uAberration", 0.0007);
 
     const rig = dom.current;
     if (rig) {

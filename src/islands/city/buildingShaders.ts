@@ -100,6 +100,24 @@ void main() {
     float mullion = smoothstep(0.05, 0.0, fract(metres.x / 6.0));
     col *= 1.0 - floorBand * 0.28 - mullion * 0.16;
 
+    // Ground floor: the residential module stops at 4.5 m. Below that every
+    // building is a different object — plinth, shop glass, awning line.
+    float base = 1.0 - smoothstep(4.2, 4.6, metres.y);
+    if (base > 0.001) {
+      // Shopfront: a 2.4 m glass band between mullions, one bay in three lit.
+      float bays = (metres.x + vSeed * 7.0) / 3.2;
+      float mullionMask = smoothstep(0.06, 0.0, abs(fract(bays) - 0.5) - 0.44);
+      float litBay = step(0.62, fract(vSeed * 13.7 + floor(bays) * 0.617));
+      float band = smoothstep(0.35, 0.95, metres.y) * (1.0 - smoothstep(3.0, 3.3, metres.y));
+      float shopGlass = band * litBay * (1.0 - mullionMask);
+
+      col = mix(col, vec3(0.0038, 0.0028, 0.005), base * 0.85);
+      vec3 shop = mix(vec3(1.0, 0.64, 0.28), vec3(1.0, 0.34, 0.5), step(0.78, fract(vSeed * 5.1)));
+      col += shop * shopGlass * base * 0.42;
+      col += vec3(1.0, 0.62, 0.25) * smoothstep(0.05, 0.0, abs(metres.y - 3.42)) * base * 0.14;
+      col += vec3(0.06, 0.05, 0.055) * smoothstep(0.05, 0.0, metres.y) * base;
+    }
+
     // One tile covers 24 x 30 m of facade: windows land at 1.5 x 0.95 m.
     vec2 uv = metres / vec2(24.0, 30.0) + vec2(vSeed * 9.0, vSeed * 5.0);
     float mask = texture2D(uWindows, uv).a;
@@ -125,6 +143,7 @@ void main() {
     col += lampLight(vWorld, n) * (0.32 + 0.68 * lit);
   } else {
     col = vec3(0.008, 0.006, 0.013) + vec3(0.012, 0.008, 0.02) * vSeed;
+    col += toneColor(vSeed * 3.7) * (0.01 + 0.03 * fract(vSeed * 11.3));
   }
 
   float fogF = 1.0 - exp(-uFogDensity * uFogDensity * vDepth * vDepth);

@@ -5,8 +5,6 @@ import { Buildings } from "./city/Buildings";
 import { Beacons } from "./city/Beacons";
 import { Descent } from "./city/Descent";
 import { Ground } from "./city/Ground";
-import { MemscanFx } from "./city/fx";
-import { Post } from "./city/Post";
 import { Rain } from "./city/Rain";
 import { Signs } from "./city/Signs";
 import { Landmarks } from "./city/Landmarks";
@@ -32,10 +30,13 @@ class StageGuard extends Component<{ children: ReactNode }, { failed: boolean }>
   }
 }
 
-/** Sky, ground, lamps and the lit window paint on the first frame; the dense
- *  city follows one frame later, so the canvas has content immediately. */
-function Stage({ fx }: { fx: MemscanFx }) {
+type PostComponent = React.ComponentType | null;
+
+/** Sky, ground, lamps and the lit window paint on frame one; the dense city and
+ *  then the composer arrive after it, so nothing heavy sits before content. */
+function Stage() {
   const [full, setFull] = useState(false);
+  const [Post, setPost] = useState<PostComponent>(null);
 
   useEffect(() => {
     let inner = 0;
@@ -45,6 +46,28 @@ function Stage({ fx }: { fx: MemscanFx }) {
     return () => {
       cancelAnimationFrame(outer);
       cancelAnimationFrame(inner);
+    };
+  }, []);
+
+  useEffect(() => {
+    // Phones keep the straight-to-canvas path: bloom and the grade are an
+    // enhancement, and on a small screen they cost more than they show.
+    if (isMobile()) return;
+    let cancelled = false;
+    let timer = 0;
+    const load = () => {
+      void import("./city/Post").then((module) => {
+        if (!cancelled) setPost(() => module.Post);
+      });
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(load, { timeout: 2600 });
+    } else {
+      timer = window.setTimeout(load, 1200);
+    }
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -62,14 +85,13 @@ function Stage({ fx }: { fx: MemscanFx }) {
           <Signs />
         </>
       )}
-      <Descent fx={fx} />
-      <Post fx={fx} />
+      <Descent />
+      {Post ? <Post /> : null}
     </>
   );
 }
 
 export default function CityStage() {
-  const fx = useMemo(() => new MemscanFx(), []);
   const [dpr, setDpr] = useState(() => (isMobile() ? 1.25 : 1.65));
 
   return (
@@ -120,7 +142,7 @@ export default function CityStage() {
           color={0xffb066}
         />
 
-        <Stage fx={fx} />
+        <Stage />
 
         <FrameBudget dpr={dpr} onDecline={() => setDpr(1)} />
       </Canvas>

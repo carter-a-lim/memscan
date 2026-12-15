@@ -42,7 +42,7 @@ float pool(vec3 lamp, vec3 col, vec3 p, float fres) {
 void main() {
   vec2 p = vWorld.xz;
   float cityR = length(p);
-  float city = 1.0 - smoothstep(250.0, 320.0, cityR);
+  float city = 1.0 - smoothstep(230.0, 470.0, cityR);
 
   // Distance from the centre line of the nearest street in each direction.
   float dx = abs(mod(p.x, 22.0) - 3.5);
@@ -114,10 +114,19 @@ void main() {
   float smear = smoothstep(0.55, 0.95, vnoise(vec2(p.x * 0.5, p.y * 0.04)));
   col += neon * smear * wet * (0.2 + fres * 0.8) * 0.22;
 
-  // From orbit the streets are the light and the blocks are the dark.
-  float core = 1.0 - smoothstep(0.15, 1.6, min(dx, dz));
-  col += vec3(1.0, 0.66, 0.26) * uLift * core * city * 1.1;
-  col += vec3(1.0, 0.34, 0.16) * uLift * road * (1.0 - core) * 0.2;
+  // From orbit the streets are the light and the blocks are the dark, with
+  // arterials carrying two to three times a side street.
+  float ix = floor((p.x - 3.5) / 22.0 + 0.5);
+  float iz = floor((p.y - 3.5) / 22.0 + 0.5);
+  float artX = step(0.5, fract(ix / 3.0));
+  float artZ = step(0.5, fract(iz / 3.0));
+  float arterial = max(artX * (1.0 - roadZ), artZ * (1.0 - roadX));
+  float artScale = mix(1.0, 2.6, arterial);
+
+  float coreW = mix(1.6, 3.4, arterial);
+  float core = 1.0 - smoothstep(0.15, coreW, min(dx, dz));
+  col += vec3(1.0, 0.66, 0.26) * uLift * core * city * 0.62 * artScale;
+  col += vec3(1.0, 0.34, 0.16) * uLift * road * (1.0 - core) * 0.2 * artScale;
   col *= mix(1.0, 0.5, uLift * (1.0 - road) * city);
 
   vec3 terrain = vec3(0.0035, 0.0028, 0.006) + vec3(0.004, 0.002, 0.006) * vnoise(p * 0.6);

@@ -204,15 +204,37 @@ export function windowInteriorTexture(): SignTexture {
   g.lineTo(w * 0.79, h * 0.44);
   g.stroke();
 
-  // desk line and monitor
+  // desk line
   g.fillStyle = "#0b0709";
   g.fillRect(0, h * 0.7, w, h * 0.3);
-  g.fillStyle = "#120b0e";
-  g.fillRect(w * 0.12, h * 0.46, w * 0.26, h * 0.2);
-  g.fillStyle = "rgba(0,229,255,0.5)";
-  g.fillRect(w * 0.14, h * 0.5, w * 0.18, 2);
-  g.fillStyle = "rgba(239,235,228,0.35)";
-  g.fillRect(w * 0.14, h * 0.55, w * 0.1, 1);
+
+  // monitor: a lit edge, a few code lines and a cursor glow on the glass
+  g.fillStyle = "#0d090c";
+  g.fillRect(w * 0.1, h * 0.44, w * 0.3, h * 0.24);
+  const screen = g.createLinearGradient(w * 0.1, h * 0.44, w * 0.4, h * 0.68);
+  screen.addColorStop(0, "rgba(0,229,255,0.16)");
+  screen.addColorStop(1, "rgba(0,229,255,0.02)");
+  g.fillStyle = screen;
+  g.fillRect(w * 0.115, h * 0.455, w * 0.27, h * 0.21);
+  g.fillStyle = "rgba(239,235,228,0.42)";
+  for (let i = 0; i < 4; i += 1) {
+    g.fillRect(w * 0.13 + (i % 2) * 8, h * (0.48 + i * 0.038), w * (0.1 + (i % 3) * 0.03), 1.5);
+  }
+  g.fillStyle = "rgba(0,229,255,0.85)";
+  g.fillRect(w * 0.255, h * 0.595, 3, 10);
+  const cursorGlow = g.createRadialGradient(w * 0.256, h * 0.6, 1, w * 0.256, h * 0.6, 26);
+  cursorGlow.addColorStop(0, "rgba(0,229,255,0.35)");
+  cursorGlow.addColorStop(1, "rgba(0,229,255,0)");
+  g.fillStyle = cursorGlow;
+  g.fillRect(w * 0.18, h * 0.48, w * 0.16, h * 0.24);
+
+  // chair back, between the desk and the lamp
+  g.fillStyle = "#0a0609";
+  g.beginPath();
+  g.roundRect(w * 0.63, h * 0.52, w * 0.14, h * 0.3, 8);
+  g.fill();
+  g.fillStyle = "rgba(255,180,96,0.1)";
+  g.fillRect(w * 0.63, h * 0.52, w * 0.015, h * 0.3);
 
   // silhouette: head and shoulders in front of the light
   g.fillStyle = "#08040a";
