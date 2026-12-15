@@ -623,10 +623,10 @@ function plateStreetFloor(ctx, w) {
   // The ground is one plane from the vanishing point to the bottom edge, with
   // its own lines converging on the same point the walls do. Three stacked
   // rectangles was the void band and the stray wedge in one.
-  poly(ctx, [[vpX - w * 0.035, vpY], [vpX + w * 0.035, vpY], [w, H], [0, H]], V.K0);
+  poly(ctx, [[vpX - w * 0.035, vpY], [vpX + w * 0.035, vpY], [w, H], [0, H]], V.K1);
   for (let i = 1; i < 6; i += 1) {
     const bx = w * (i / 6);
-    line(ctx, vpX, vpY, bx, H, V.K1, 2);
+    line(ctx, vpX, vpY, bx, H, V.L3, 3);
   }
   line(ctx, vpX - w * 0.035, vpY, 0, H, V.L4, 3);
   line(ctx, vpX + w * 0.035, vpY, w, H, V.L4, 3);
