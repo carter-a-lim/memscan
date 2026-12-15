@@ -285,6 +285,9 @@ uniform float uAberration;
 uniform vec2 uResolution;
 uniform float uGrain;
 uniform float uScan;
+uniform vec2 uLight;
+uniform float uRay;
+uniform float uGrade;
 
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -314,11 +317,96 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   float n = hash21(uv * uResolution + fract(uTime) * 137.0);
   col += (n - 0.5) * uGrain;
 
+  // God rays: march the frame toward the warm source and keep what is brighter
+  // than the fog. Eight taps, gated to the street where the light is.
+  if (uRay > 0.001) {
+    vec2 step = (uLight - uv) / 8.0;
+    vec2 p2 = uv;
+    float acc = 0.0;
+    for (int i = 0; i < 8; i++) {
+      p2 += step;
+      vec3 s = texture2D(inputBuffer, clamp(p2, 0.001, 0.999)).rgb;
+      acc += max(0.0, dot(s, vec3(0.2126, 0.7152, 0.0722)) - 0.55);
+    }
+    acc /= 8.0;
+    float fall = smoothstep(1.25, 0.1, distance(uv, uLight));
+    col += vec3(1.0, 0.70, 0.38) * acc * uRay * fall * 1.6;
+  }
+
   float v = smoothstep(1.02, 0.3, length(dir * vec2(1.06, 1.0)));
-  col *= mix(1.0, v, 0.86);
+  col *= mix(1.0, v, 0.62);
+
+  if (uGrade > 0.001) {
+    // Filmic curve first: open the mids, keep the toe at black so the street
+    // still has shadows, and roll the highlights off so lights can be hot
+    // without clipping to white.
+    col = max(col, vec3(0.0));
+    col = col / (col + vec3(0.72)) * 1.72;
+    col = pow(col, vec3(0.94));
+
+    float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    float sh = 1.0 - smoothstep(0.02, 0.42, l);
+    float hi = smoothstep(0.38, 1.05, l);
+
+    // Split tone by multiplication, so the shadow end cools without a milk
+    // floor and the warm end only takes the colours that are already bright.
+    col *= mix(vec3(0.86, 0.97, 1.24), vec3(1.0), smoothstep(0.0, 0.35, l));
+    col *= mix(vec3(1.0), vec3(1.10, 0.97, 0.80), hi * 0.9);
+
+    col = mix(col, smoothstep(-0.05, 1.05, col), 0.34);
+    col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, 1.12);
+    // A hair of lift so the darks are black-violet rather than dead, and a
+    // touch more in the blue channel where the fog already is.
+    col += vec3(0.007, 0.008, 0.012);
+  }
 
   outputColor = vec4(col, 1.0);
 }
 `;
 
 export const NOOP = Vector3;
+
+export const MOTES_VERTEX = /* glsl */ `
+uniform float uTime;
+uniform float uSpan;
+
+attribute vec3 aSeed;
+attribute vec3 aDrift;
+
+varying float vLife;
+varying float vWarm;
+
+void main() {
+  float life = fract(aSeed.y + uTime * aDrift.y * 0.06);
+  float rise = life * uSpan;
+  float wobble = sin(uTime * 0.7 + aSeed.x * 1.7) * 0.34 + sin(uTime * 1.9 + aSeed.z * 2.3) * 0.12;
+  vec3 p = vec3(
+    aSeed.x + aDrift.x * rise * 0.4 + wobble,
+    0.12 + rise,
+    aSeed.z + aDrift.z * rise * 0.4 + wobble * 0.6
+  );
+
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  float depth = max(0.5, -mv.z);
+  gl_PointSize = clamp(26.0 / depth, 1.0, 9.0);
+  vLife = life;
+  vWarm = step(0.5, 0.9 - fract(aSeed.x * 3.7));
+  gl_Position = projectionMatrix * mv;
+}
+`;
+
+export const MOTES_FRAGMENT = /* glsl */ `
+varying float vLife;
+varying float vWarm;
+
+void main() {
+  vec2 d = gl_PointCoord - 0.5;
+  float r = length(d);
+  if (r > 0.5) discard;
+  float core = pow(1.0 - r * 2.0, 2.2);
+  // Fade in off the ground and out near the top of the drift.
+  float envelope = smoothstep(0.0, 0.12, vLife) * (1.0 - smoothstep(0.55, 1.0, vLife));
+  vec3 tint = mix(vec3(1.0, 0.55, 0.26), vec3(0.72, 0.86, 1.0), vWarm);
+  gl_FragColor = vec4(tint * core * envelope * 0.11, core * envelope * 0.5);
+}
+`;

@@ -17,7 +17,10 @@ export class MemscanFx extends Effect {
         ["uAberration", new Uniform(0.0016)],
         ["uResolution", new Uniform(new Vector2(1, 1))],
         ["uGrain", new Uniform(0.008)],
-        ["uScan", new Uniform(0.28)]
+        ["uScan", new Uniform(0.28)],
+        ["uLight", new Uniform(new Vector2(0.5, 0.5))],
+        ["uRay", new Uniform(0)],
+        ["uGrade", new Uniform(1)]
       ])
     });
   }

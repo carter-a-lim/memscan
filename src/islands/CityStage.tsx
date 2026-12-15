@@ -6,6 +6,9 @@ import { Beacons } from "./city/Beacons";
 import { Descent } from "./city/Descent";
 import { Ground } from "./city/Ground";
 import { Rain } from "./city/Rain";
+import { Atmosphere } from "./city/Atmosphere";
+import { StreetProps } from "./city/StreetProps";
+import { Steam } from "./city/Steam";
 import { Signs } from "./city/Signs";
 import { Landmarks } from "./city/Landmarks";
 import { Sky } from "./city/Sky";
@@ -81,6 +84,9 @@ function Stage() {
           <Buildings />
           <Traffic />
           <Rain />
+          <Atmosphere />
+          <StreetProps />
+          <Steam />
           <Beacons />
           <Signs />
         </>

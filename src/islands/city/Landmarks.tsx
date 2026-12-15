@@ -5,6 +5,7 @@ import {
   CircleGeometry,
   CylinderGeometry,
   BufferAttribute,
+  Color,
   BufferGeometry,
   DoubleSide,
   Group,
@@ -354,9 +355,11 @@ function litWindow() {
   group.name = "window";
 
   const { texture } = windowInteriorTexture();
+  // Pushed past 1.0 so the interior is the one hot thing in the frame and the
+  // bloom and the rays both have an anchor to work from.
   const glass = new Mesh(
     new PlaneGeometry(7.2, 4.3),
-    new MeshBasicMaterial({ map: texture, toneMapped: false })
+    new MeshBasicMaterial({ map: texture, color: new Color(1.55, 1.42, 1.3), toneMapped: false })
   );
   glass.position.set(WINDOW_X, WINDOW_Y, END_Z + 0.06);
   group.add(glass);
@@ -386,6 +389,38 @@ function litWindow() {
   spill.rotation.x = -Math.PI / 2;
   spill.position.set(WINDOW_X, 0.03, END_Z + 3.2);
   group.add(spill);
+
+  const halo = new Mesh(
+    new PlaneGeometry(16, 13),
+    new MeshBasicMaterial({
+      map: glowTexture(),
+      color: 0xffa458,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+      blending: AdditiveBlending,
+      toneMapped: false
+    })
+  );
+  halo.position.set(WINDOW_X, WINDOW_Y + 0.4, END_Z + 0.05);
+  group.add(halo);
+
+  // A wide, very faint warm field behind the end of the block, so the god-ray
+  // march has a source and the roofline silhouettes against it.
+  const field = new Mesh(
+    new PlaneGeometry(120, 70),
+    new MeshBasicMaterial({
+      map: glowTexture(),
+      color: 0xff9a3d,
+      transparent: true,
+      opacity: 0.075,
+      depthWrite: false,
+      blending: AdditiveBlending,
+      toneMapped: false
+    })
+  );
+  field.position.set(WINDOW_X + 4, 22, END_Z - 26);
+  group.add(field);
 
   return group;
 }

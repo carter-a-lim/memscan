@@ -297,3 +297,43 @@ export function glowTexture(): CanvasTexture {
   glow.colorSpace = SRGBColorSpace;
   return glow;
 }
+
+let poster: CanvasTexture | null = null;
+
+/**
+ * A pasted notice: torn paper, one bar of ink, one block of type. Drawn, not
+ * loaded — it exists so the wall at eye height has something to catch the light.
+ */
+export function posterTexture(): { texture: CanvasTexture } {
+  if (poster) return { texture: poster };
+  const canvas = document.createElement("canvas");
+  canvas.width = 96;
+  canvas.height = 128;
+  const g = canvas.getContext("2d");
+  if (!g) throw new Error("canvas 2d unavailable");
+
+  g.fillStyle = "#cfc6b4";
+  g.fillRect(0, 0, 96, 128);
+  g.fillStyle = "#8d2038";
+  g.fillRect(8, 10, 80, 30);
+  g.fillStyle = "#161218";
+  for (let i = 0; i < 7; i += 1) {
+    const w = 44 + ((i * 37) % 36);
+    g.fillRect(8, 50 + i * 8, w, 3);
+  }
+  g.fillStyle = "rgba(0,0,0,0.32)";
+  g.fillRect(0, 104, 96, 24);
+
+  // Torn bottom edge, cut out of the alpha.
+  g.globalCompositeOperation = "destination-out";
+  for (let x = 0; x < 96; x += 6) {
+    g.beginPath();
+    g.moveTo(x, 128);
+    g.lineTo(x + 3, 104 + ((x * 7) % 20));
+    g.lineTo(x + 6, 128);
+    g.fill();
+  }
+  poster = new CanvasTexture(canvas);
+  poster.colorSpace = SRGBColorSpace;
+  return { texture: poster };
+}

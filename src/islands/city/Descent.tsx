@@ -90,6 +90,13 @@ export function Descent() {
       } else if (event.key === "ArrowUp" || event.key === "PageUp") {
         event.preventDefault();
         jump(clamp(index - 1, 0, 2));
+      } else if (event.key === "e" || event.key === "E") {
+        // The artefact slot advertises E · OPEN, so E has to open it.
+        const active = document.querySelector<HTMLElement>(".artefact-item:not([hidden]) a");
+        if (active) {
+          event.preventDefault();
+          active.click();
+        }
       } else if (event.key === "Home") {
         event.preventDefault();
         jump(0);
@@ -192,6 +199,8 @@ export function Descent() {
         if (index === station) el.removeAttribute("inert");
         else el.setAttribute("inert", "");
       });
+      // The artefact slot follows the station, in CSS.
+      document.documentElement.dataset.station = String(station);
     }
 
     sceneState.glitch = Math.max(0, sceneState.glitch - delta * 2.8);

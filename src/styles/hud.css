@@ -35,6 +35,24 @@ html[data-mode="descent"] .hud a {
   letter-spacing: 0.2em;
   text-transform: uppercase;
   white-space: nowrap;
+  text-shadow: var(--seat);
+}
+
+/* Every label over the render carries the seat; hairlines get a soft shadow so
+   they read as ink on the glass rather than a scratch in the image. */
+html[data-mode="descent"] .hud .nav-item,
+html[data-mode="descent"] .hud .alt-readout,
+html[data-mode="descent"] .hud .hud-link,
+html[data-mode="descent"] .hud .stations-mini,
+html[data-mode="descent"] .hud .brand,
+html[data-mode="descent"] .hud .coords {
+  text-shadow: var(--seat);
+}
+
+html[data-mode="descent"] .hud .hud-top,
+html[data-mode="descent"] .hud .alt-readout,
+html[data-mode="descent"] .hud .nav-item .mark {
+  filter: drop-shadow(var(--seat-hair));
 }
 
 .hud-top .brand {
@@ -139,7 +157,10 @@ html[data-mode="descent"] .hud a {
 .alt-readout {
   padding: 6px 8px 4px;
   border: 1px solid var(--hair);
-  background: rgba(5, 2, 10, 0.72);
+  background: rgba(5, 2, 10, 0.5);
+  /* The one frosted surface in the page. */
+  backdrop-filter: blur(10px) saturate(1.1);
+  -webkit-backdrop-filter: blur(10px) saturate(1.1);
 }
 
 .alt-label {
@@ -291,5 +312,105 @@ html[data-mode="descent"] .hud a {
     min-width: 44px;
     min-height: 44px;
     justify-content: center;
+  }
+}
+
+/* ------------------------------------------------------------- artefact */
+
+/* One real instrument: whichever station you are in, the thing it opens, and
+   the key that opens it. Bound to data-station, written by the descent. */
+.artefact {
+  position: absolute;
+  bottom: 22px;
+  left: var(--gut);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.artefact-item {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  pointer-events: auto;
+  color: var(--paper-70);
+  text-shadow: var(--seat);
+}
+
+html[data-station="0"] .artefact-item[data-station="0"],
+html[data-station="1"] .artefact-item[data-station="1"],
+html[data-station="2"] .artefact-item[data-station="2"] {
+  display: flex;
+}
+
+.artefact-frame {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--hair);
+  background: rgba(5, 2, 10, 0.42);
+  color: var(--paper-70);
+  /* Colour-matched drop shadow is allowed on SVG icons only. */
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 10px rgba(0, 0, 0, 0.6));
+  transition: color 220ms var(--ease),
+    border-color 220ms var(--ease);
+}
+
+.artefact-frame svg {
+  width: 34px;
+  height: 34px;
+}
+
+.artefact-item:hover .artefact-frame,
+.artefact-item:focus-visible .artefact-frame {
+  color: var(--acid);
+  border-color: var(--hair-acid);
+}
+
+.artefact-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.artefact-meta b {
+  color: var(--paper);
+  font-weight: 600;
+  letter-spacing: 0.24em;
+}
+
+.artefact-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--paper-55);
+}
+
+.artefact-key kbd {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--hair);
+  color: var(--acid);
+  font: inherit;
+  font-size: 9px;
+  line-height: 1;
+}
+
+html[data-mode="stacked"] .artefact {
+  display: none;
+}
+
+/* On a phone the panel itself carries CV, code and mail, so the slot would
+   only duplicate them and collide with the panel's own footer. */
+@media (max-width: 560px) {
+  .artefact {
+    display: none;
   }
 }

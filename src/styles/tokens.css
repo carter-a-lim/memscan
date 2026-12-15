@@ -17,6 +17,11 @@
   --hair: rgba(239, 235, 228, 0.13);
   --hair-strong: rgba(239, 235, 228, 0.24);
   --hair-acid: rgba(252, 238, 10, 0.34);
+
+  /* The seat: a contact shadow plus a halo, so HUD type sits on the render
+     instead of floating above it. Dark only — glow on body text stays banned. */
+  --seat: 0 1px 2px rgba(0, 0, 0, 0.8), 0 0 14px rgba(0, 0, 0, 0.65);
+  --seat-hair: 0 0 6px rgba(0, 0, 0, 0.8);
   --hair-magenta: rgba(255, 42, 109, 0.34);
 
   --step: 8px;
