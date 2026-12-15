@@ -101,12 +101,16 @@ html[data-mode="descent"] .hud .nav-item .mark {
 
 .nav-item {
   display: inline-flex;
-  min-height: 32px;
   align-items: center;
   justify-content: flex-end;
   gap: 9px;
   min-height: 22px;
-  color: var(--paper-55);
+  /* A label over the render has to hold 4.5:1 on whatever the plate puts
+     behind it — paper on the horizon band measures 3.4:1 and no seat token
+     rescues that. The label carries its own ground instead. */
+  padding: 3px 8px;
+  background: rgba(5, 2, 10, 0.72);
+  color: var(--paper-70);
   font-size: 10px;
   letter-spacing: 0.2em;
   text-transform: uppercase;
@@ -114,7 +118,7 @@ html[data-mode="descent"] .hud .nav-item .mark {
 }
 
 .nav-item .num {
-  color: var(--paper-34);
+  color: var(--paper-55);
   font-variant-numeric: tabular-nums;
 }
 
@@ -156,6 +160,7 @@ html[data-mode="descent"] .hud .nav-item .mark {
 
 .alt-readout {
   padding: 6px 8px 4px;
+  /* Same rule as the station nav: its own ground, not the plate's. */
   border: 1px solid var(--hair);
   background: rgba(5, 2, 10, 0.5);
   /* The one frosted surface in the page. */
