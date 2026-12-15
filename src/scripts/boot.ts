@@ -17,9 +17,9 @@ if (root.dataset.mode === "descent") {
   };
 
   if (typeof window.requestIdleCallback === "function") {
-    window.requestIdleCallback(start, { timeout: 500 });
+    window.requestIdleCallback(start, { timeout: 1600 });
   } else {
-    window.setTimeout(start, 500);
+    window.setTimeout(start, 1600);
   }
 
   window.addEventListener("scroll", start, { once: true, passive: true });
