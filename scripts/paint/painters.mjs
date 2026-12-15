@@ -37,6 +37,75 @@ const N = {
   paper: "#EFEBE4"
 };
 
+/** The 2.5D register: ink, print texture, and a ladder that is not synthwave. */
+const INK = "#120712";
+const REG = {
+  skyHigh: "#2A2470",
+  skyMid: "#C0368A",
+  skyHorizon: "#F2A23C",
+  rust: { base: "#8A3A1C", light: "#C25A2E", shade: "#4E1F0E", ao: "#2A1007" },
+  violet: { base: "#3B3A6E", light: "#5A58A0", shade: "#22213F", ao: "#131228" },
+  sodium: "#FFC24A",
+  paper: "#FFF4DC",
+  cyan: "#35E0E0",
+  red: "#FF2A5A",
+  acid: "#F5E23A"
+};
+
+/**
+ * Ink. Every mass silhouette and every major interior break carries a dark warm
+ * line whose weight falls with distance, with a slight break up so it never
+ * reads as a mathematical stroke.
+ */
+function ink(ctx, x, y, w, h, weight = 2) {
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = weight;
+  const wobble = weight > 1.4 ? 1.5 : 0.8;
+  ctx.beginPath();
+  ctx.moveTo(x + rnd2(), y + rnd2() * 0.2);
+  ctx.lineTo(x + w + rnd2() * 0.2, y + rnd2());
+  ctx.lineTo(x + w + rnd2() * 0.2, y + h + rnd2() * 0.2);
+  ctx.lineTo(x + rnd2(), y + h + rnd2() * 0.2);
+  ctx.closePath();
+  ctx.stroke();
+  void wobble;
+}
+let __seed = 7;
+function rnd2() {
+  __seed = (__seed * 16807) % 2147483647;
+  return ((__seed / 2147483647) - 0.5) * 1.6;
+}
+
+/**
+ * Ben-Day screen on a 45 degree lattice, clipped to one face. Dot radius grows
+ * with how much ink the face wants: a shadow is mostly ink, a lit face almost
+ * none. Applied to mass faces only — sky, windows and signage stay clean.
+ */
+function benDay(ctx, x, y, w, h, darkness) {
+  if (darkness <= 0.02 || w < 6 || h < 6) return;
+  const cell = 2.9;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.translate(x + w / 2, y + h / 2);
+  ctx.rotate(Math.PI / 4);
+  ctx.fillStyle = INK;
+  const R = Math.ceil(Math.hypot(w, h) / 2 / cell);
+  for (let i = -R; i <= R; i += 1) {
+    for (let j = -R; j <= R; j += 1) {
+      const cx = i * cell;
+      const cy = j * cell;
+      const r = cell * 0.52 * Math.min(1, darkness);
+      if (r < 0.35) continue;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
 const W = 1536;
 const H = 960;
 const HORIZON = 0.62 * H;
@@ -324,120 +393,66 @@ function plateMega(ctx, w) {
 
 /** L4 — mid city: window blocks, signs, the bulk of the read. */
 function plateMid(ctx, w) {
-  // 350-430 m: the only altitude with a horizon, and two skylines stacked.
-  // Every mass carries plan-view vocabulary — a roof plane a step off the
-  // facade, a parapet under it, one piece of plant breaking the top edge —
-  // because a tower whose top is one hard horizontal line reads as a fence.
+  // 350-430 m in the 2.5D register: ink line work, a Ben-Day screen over the
+  // shaded faces, a chroma split on the terminators, and six silhouette shapes
+  // so no two neighbours are the same rectangle with a flat top.
   const rnd = mulberry32(29);
-  const horizon = H * 0.45;
-  rect(ctx, 0, horizon + H * 0.02, w, H, V.K1);
+  const horizon = H * 0.5;
 
-  // The back row: its own roofline, lower than the front, one value darker and
-  // with no detail. Two stacked skylines are what read as a city from height.
-  let bx = -40;
-  const backRoofline = [];
-  while (bx < w + 40) {
-    const bw = 60 + rnd() * 120;
-    const bh = H * (0.06 + rnd() * 0.12);
-    const y = horizon + H * 0.06 - bh;
-    rect(ctx, bx, y, bw, H - y, V.L3);
-    backRoofline.push([bx, y, bw]);
-    bx += bw + 4;
-  }
-  // Plant on the back roofline only where it breaks the edge.
-  for (const [rx, ry, rw] of backRoofline) {
-    if (rnd() < 0.4) rect(ctx, rx + rw * 0.3, ry - H * 0.02, rw * 0.2, H * 0.02, V.L3);
+  // Back rank: one silhouette, low, no interior detail, screened flat.
+  let bx = -50;
+  while (bx < w + 50) {
+    const bw = 70 + rnd() * 130;
+    const bh = H * (0.07 + rnd() * 0.1);
+    mass(ctx, bx, horizon - bh, bw, bh + H * 0.1, "violet", 0);
+    bx += bw + 6 + rnd() * 24;
   }
 
-  // The front row: facade L3, roof plane L4 (it faces the sky, so it is a step
-  // lighter), a parapet line under the roof, and one piece of plant per mass.
+  // Front rank: shapes cycle so neighbours never match.
+  const KINDS = [0, 1, 2, 3, 4, 5, 1, 0, 3, 5, 2, 1];
   const tower = [];
-  let x = -60;
-  while (x < w + 60) {
-    const bw = 80 + rnd() * 160;
-    const bh = H * (0.14 + rnd() * 0.26);
-    const y = horizon + H * 0.03 - bh;
-    celMass(ctx, x, y, bw, H - y, tower.length % 2 ? "L4" : "L3");
+  let x = -70;
+  let i = 0;
+  while (x < w + 70) {
+    const kind = KINDS[i % KINDS.length];
+    const wide = kind === 5;
+    const bw = wide ? 240 + rnd() * 200 : 90 + rnd() * 150;
+    const bh = wide ? H * (0.1 + rnd() * 0.06) : H * (0.2 + rnd() * 0.26);
+    const y = horizon + H * 0.06 - bh;
+    const fam = i % 3 === 1 ? "violet" : "rust";
+    const t = mass(ctx, x, y, bw, bh + H * 0.1, fam, kind);
 
-    // Roof plane and parapet: the top is two lines, never one.
-    rect(ctx, x, y, bw, 10, V.L4);
-    rect(ctx, x, y + 10, bw, 3, V.K1);
-
-    // Lit windows: a night city with none of them reads dead however well it
-    // is modelled. Cluster by floor, keep it irregular, and use the far
-    // skyline's own tones so near and far agree.
-    const gridRows = Math.floor((H - y) / 22);
-    const gridCols = Math.max(2, Math.floor(bw / 26));
-    for (let r = 0; r < gridRows; r += 1) {
-      const wholeFloor = rnd() < 0.14;
-      for (let c = 0; c < gridCols; c += 1) {
-        const on = wholeFloor || rnd() < 0.09;
-        if (!on) continue;
-        const wx = x + 8 + c * ((bw - 16) / gridCols);
-        const wy = y + 24 + r * 22;
-        if (wy > H - 24) continue;
-        rect(ctx, wx, wy, Math.max(5, (bw - 16) / gridCols - 7), 9, rnd() < 0.72 ? N.sodium : N.paper);
+    // Sleeper windows in the new ladder, clustered by floor, density per mass.
+    const dens = [0.03, 0.12, 0.22, 0.06, 0.18][i % 5];
+    const rows = Math.floor((bh - 30) / 24);
+    const cols = Math.max(2, Math.floor(bw / 30));
+    for (let r = 0; r < rows; r += 1) {
+      const whole = rnd() < (dens > 0.1 ? 0.2 : 0.04);
+      for (let c = 0; c < cols; c += 1) {
+        if (!(whole || rnd() < dens)) continue;
+        const wx = x + 10 + c * ((bw - 20) / cols);
+        const wy = y + 16 + r * 24;
+        const tone = rnd();
+        rect(ctx, wx, wy, Math.max(5, (bw - 20) / cols - 8), 10,
+          tone < 0.62 ? REG.sodium : tone < 0.86 ? REG.paper : tone < 0.95 ? REG.acid : REG.cyan);
       }
     }
 
-    // Floors: bands that break at the upper setback and vary per mass; some
-    // floors go dark, and a dark floor is the wall, not a black rectangle.
-    const step = 14 + Math.floor(rnd() * 8);
-    const inset = bw * (0.1 + rnd() * 0.12);
-    for (let fy = y + 22; fy < H; fy += step) {
-      const lit = rnd() < 0.55;
-      if (!lit) continue;
-      rect(ctx, x + 4, fy, bw - 8, 5, V.L4);
-      if (fy > y + bh * 0.6) rect(ctx, x + inset, fy, bw - inset * 2, 5, V.L4);
+    // A crane on one mass, its jib inked.
+    if (kind === 4) {
+      line(ctx, x + bw * 0.5, y, x + bw * 0.5, y - H * 0.09, INK, 3);
+      line(ctx, x + bw * 0.5 - 60, y - H * 0.08, x + bw * 0.5 + 90, y - H * 0.08, INK, 3);
+      line(ctx, x + bw * 0.5 + 90, y - H * 0.08, x + bw * 0.5 + 90, y - H * 0.05, INK, 2);
     }
-    // A joint, not a shadow face: a full-height K1 face made 18% of the frame
-    // near-black and cut the city behind the front row into black slots.
-    rect(ctx, x + bw - 4, y + 13, 4, H - y - 13, V.K1);
-
-    // One piece of plant per mass, on the roofline.
-    const kind = Math.floor(rnd() * 4);
-    const px = x + bw * 0.55;
-    if (kind === 0) {
-      rect(ctx, px, y - 16, 22, 16, V.L4);
-      rect(ctx, px + 3, y - 20, 16, 4, V.L3);
-    } else if (kind === 1) {
-      ctx.fillStyle = V.L4;
-      ctx.beginPath();
-      ctx.arc(px + 9, y - 12, 9, 0, Math.PI * 2);
-      ctx.fill();
-      rect(ctx, px + 6, y - 6, 6, 6, V.L3);
-    } else if (kind === 2) {
-      rect(ctx, px, y - 22, 18, 22, V.L4);
-    } else {
-      line(ctx, px, y, px, y - 30, V.L4, 3);
-      rect(ctx, px - 3, y - 34, 6, 6, V.L4);
-    }
-
-    // Roof props, placed irregularly and clustered: one water tower in six, two
-    // dishes on adjacent roofs then none for a while, a crane, an AC bank. Even
-    // spacing is what makes a row of modules; the eye must not be able to guess
-    // where the next one is.
-    if (tower.length % 6 === 2) propAt(ctx, "water-tower", x + bw * 0.4, y + 8, Math.min(120, bw * 0.55));
-    if (tower.length === 4 || tower.length === 5) propAt(ctx, "satellite-dish", x + bw * 0.62, y + 6, Math.min(54, bw * 0.26));
-    if (tower.length === 9) propAt(ctx, "small-crane", x + bw * 0.5, y + 6, Math.min(150, bw * 0.7));
-    if (tower.length === 12) propAt(ctx, "ac-bank", x + bw * 0.3, y + 6, Math.min(44, bw * 0.2));
-    if (tower.length === 14) propAt(ctx, "billboard-frame", x + bw * 0.55, y + 4, Math.min(96, bw * 0.5));
-    if (tower.length === 17) propAt(ctx, "stair-bulkhead", x + bw * 0.35, y + 6, Math.min(58, bw * 0.3));
-
-    tower.push([x, y, bw, bh]);
-    x += bw + 4 + rnd() * 20;
+    tower.push([x, y, bw, bh, t]);
+    x += bw + 8 + rnd() * 26;
+    i += 1;
   }
 
-  // Ground light seen from 400 m: a band, and the street that crosses it.
-  rect(ctx, 0, H * 0.93, w, H, V.L3);
-  rect(ctx, 0, H * 0.93, w, 3, V.L4);
-
-  // One rim, on the light side of the tallest mass, and only that side.
-  const tallest = tower.reduce((a, t) => (t[1] < a[1] ? t : a), tower[0]);
-  // A rim is a reflection on the light side of one face: it runs from the roof
-  // down to the first setback and stops there. A 2 px line the full height of
-  // the frame reads as a glitch, which is exactly what it looked like.
-  rim(ctx, tallest[0] + tallest[2] - 2, tallest[1] + 14, tallest[0] + tallest[2] - 2, tallest[1] + 14 + Math.min(110, tallest[3] * 0.45), N.cyan, 2);
+  // The ground: a band of ink and screen, not a void.
+  rect(ctx, 0, H * 0.94, w, H, REG.violet.shade);
+  benDay(ctx, 0, H * 0.94, w, H * 0.06, 0.5);
+  line(ctx, 0, H * 0.94, w, H * 0.94, INK, 2);
 }
 
 /** L5 — near buildings. One silhouette value, coarse grids, strong rim, no sky. */
@@ -527,6 +542,69 @@ const CEL = {
  * prop's rect, so the anchor lands where the prop meets its surface: a roof
  * prop pivots on its base, a wall prop on its lower centre.
  */
+
+/**
+ * One mass in the new register: a silhouette of the given type, three cel
+ * faces, an ink outline, a print screen over the shaded faces, and a chroma
+ * split on the silhouette edges. Drawn at plate resolution, not filtered.
+ */
+function mass(ctx, x, y, w, h, fam, kind) {
+  const t = REG[fam];
+  const mid = x + w * 0.5;
+  ctx.fillStyle = t.base;
+  ctx.beginPath();
+  if (kind === 1 && h > 40) {
+    const cut = w * 0.28;
+    ctx.moveTo(x, y + h);
+    ctx.lineTo(x, y + h * 0.35);
+    ctx.lineTo(x + cut, y + h * 0.35);
+    ctx.lineTo(x + cut, y);
+    ctx.lineTo(x + w, y);
+    ctx.lineTo(x + w, y + h);
+  } else if (kind === 2) {
+    ctx.moveTo(x, y + h);
+    ctx.lineTo(x, y + h * 0.3);
+    ctx.lineTo(mid, y);
+    ctx.lineTo(x + w, y + h * 0.3);
+    ctx.lineTo(x + w, y + h);
+  } else if (kind === 3) {
+    ctx.moveTo(x, y + h);
+    ctx.lineTo(x, y + h * 0.22);
+    ctx.quadraticCurveTo(mid, y - h * 0.14, x + w, y + h * 0.22);
+    ctx.lineTo(x + w, y + h);
+  } else if (kind === 5) {
+    ctx.moveTo(x, y + h);
+    ctx.lineTo(x, y + h * 0.6);
+    ctx.lineTo(x + w, y + h * 0.6);
+    ctx.lineTo(x + w, y + h);
+  } else {
+    ctx.rect(x, y, w, h);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+  // Cel faces: key upper-left.
+  ctx.fillStyle = t.light;
+  ctx.fillRect(x, y, w * 0.26, h);
+  ctx.fillStyle = t.shade;
+  ctx.fillRect(x + w * 0.68, y, w * 0.32, h);
+  // Print screen: heaviest in the shadow, light in the base, none on the lit face.
+  benDay(ctx, x + w * 0.68, y, w * 0.32, h, 0.55);
+  benDay(ctx, x + w * 0.26, y, w * 0.42, h, 0.16);
+  // Chroma split on the internal terminator: red one way, cyan the other.
+  ctx.fillStyle = REG.red;
+  ctx.fillRect(x + w * 0.26 - 1, y, 2, h);
+  ctx.fillStyle = REG.cyan;
+  ctx.fillRect(x + w * 0.68, y, 2, h);
+  // AO at the foot.
+  ctx.fillStyle = t.ao;
+  ctx.fillRect(x, y + h - Math.max(5, h * 0.05), w, Math.max(5, h * 0.05));
+  ctx.restore();
+  ink(ctx, x, y, w, h, 2.4);
+  return t;
+}
+
 function propAt(ctx, name, x, y, hpx) {
   const atlas = window.__atlas;
   const meta = window.__props;
@@ -911,9 +989,31 @@ function plateUnder(ctx, w, h) {
   rim(ctx, 0, top, w, top, N.cyan, 1);
 }
 
+
+function plateSkyNew(ctx, w) {
+  // Three bands: deep violet high, hot magenta mid, gold at the horizon. Print
+  // texture only at the boundary, never across the bands.
+  rect(ctx, 0, 0, w, H * 0.5, REG.skyHigh);
+  rect(ctx, 0, H * 0.5, w, H * 0.14, REG.skyMid);
+  rect(ctx, 0, H * 0.64, w, H * 0.36, REG.skyHorizon);
+  benDay(ctx, 0, H * 0.46, w, H * 0.08, 0.18);
+  benDay(ctx, 0, H * 0.6, w, H * 0.08, 0.14);
+  const rnd = mulberry32(11);
+  for (let i = 0; i < 7; i += 1) {
+    const cy = H * (0.5 + rnd() * 0.14);
+    const cw = 120 + rnd() * 320;
+    const cx = rnd() * w;
+    ctx.fillStyle = rnd() < 0.5 ? REG.skyMid : REG.skyHorizon;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, cw, H * 0.012, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 /* ------------------------------------------------------------------ export */
 
 const PLATES = {
+  sky: (ctx, w) => plateSkyNew(ctx, w),
   far: plateFar,
   mega: plateMega,
   mid: plateMid,

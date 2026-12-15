@@ -10,7 +10,7 @@ import { world } from "./state";
 // and get snapped back by the posterise. The sky is the art kit's plate and
 // ships as lossless WebP to stay inside the per-asset budget.
 export const artUrl = (plate: string) =>
-  `${withBase("/art")}/${plate}.${plate === "sky" ? "webp" : "png"}`;
+  `${withBase("/art")}/${plate}.png`;
 
 /** The spec's value ladder: eight fills plus the five accents. Nothing else. */
 const LADDER = [
