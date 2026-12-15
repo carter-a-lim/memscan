@@ -276,20 +276,43 @@ function lamps() {
 function parkedCar() {
   const group = new Group();
   group.name = "parked-car";
-  const x = 5.55;
-  const z = -13.5;
+  const x = 3.95;
+  const z = -17.5;
 
-  group.add(box(CAR_BODY, 1.9, 0.72, 4.3, x, 0.62, z));
-  group.add(box(CAR_BODY, 1.6, 0.55, 2.1, x, 1.18, z - 0.2));
-  group.add(box(CAR_GLASS, 1.42, 0.34, 1.9, x, 1.24, z - 0.2));
+  // 1.45 m tall, 1.8 m wide, tapered: a sill, a body and a roof.
+  group.add(box(CAR_BODY, 1.8, 0.34, 4.1, x, 0.34, z));
+  group.add(box(CAR_BODY, 1.86, 0.3, 4.2, x, 0.62, z));
+  group.add(box(CAR_GLASS, 1.58, 0.46, 2.15, x, 0.98, z - 0.15));
+  group.add(box(CAR_BODY, 1.5, 0.12, 2.0, x, 1.27, z - 0.15));
+  group.add(box(CAR_BODY, 1.7, 0.16, 0.5, x, 0.72, z + 2.0));
+  group.add(box(CAR_BODY, 1.7, 0.16, 0.5, x, 0.72, z - 2.0));
 
-  group.add(box(CAR_LAMP, 0.36, 0.16, 0.06, x - 0.6, 0.66, z + 2.16));
-  group.add(box(CAR_LAMP, 0.36, 0.16, 0.06, x + 0.6, 0.66, z + 2.16));
-  group.add(box(CAR_TAIL, 0.34, 0.14, 0.05, x - 0.6, 0.7, z - 2.16));
-  group.add(box(CAR_TAIL, 0.34, 0.14, 0.05, x + 0.6, 0.7, z - 2.16));
+  // Head and tail lights as strips.
+  group.add(box(CAR_LAMP, 0.42, 0.07, 0.05, x - 0.55, 0.72, z + 2.11));
+  group.add(box(CAR_LAMP, 0.42, 0.07, 0.05, x + 0.55, 0.72, z + 2.11));
+  group.add(box(CAR_TAIL, 0.4, 0.06, 0.04, x - 0.55, 0.74, z - 2.11));
+  group.add(box(CAR_TAIL, 0.4, 0.06, 0.04, x + 0.55, 0.74, z - 2.11));
+
+  // A short cone of light on the asphalt ahead of the car.
+  const beam = new Mesh(
+    new PlaneGeometry(2.6, 7.2),
+    new MeshBasicMaterial({
+      map: glowTexture(),
+      color: 0xffd9a8,
+      transparent: true,
+      opacity: 0.13,
+      depthWrite: false,
+      blending: AdditiveBlending,
+      toneMapped: false
+    })
+  );
+  beam.rotation.x = -Math.PI / 2;
+  beam.position.set(x, 0.035, z + 5.6);
+  beam.scale.set(1, 1, 1.3);
+  group.add(beam);
 
   const pool = new Mesh(
-    new PlaneGeometry(3.2, 6.5),
+    new PlaneGeometry(2.4, 3.4),
     new MeshBasicMaterial({
       map: glowTexture(),
       color: 0xff4a5c,
@@ -301,7 +324,7 @@ function parkedCar() {
     })
   );
   pool.rotation.x = -Math.PI / 2;
-  pool.position.set(x, 0.04, z - 2.4);
+  pool.position.set(x, 0.04, z - 2.9);
   group.add(pool);
 
   return group;

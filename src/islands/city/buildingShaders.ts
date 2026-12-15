@@ -105,17 +105,21 @@ void main() {
     float base = 1.0 - smoothstep(4.2, 4.6, metres.y);
     if (base > 0.001) {
       // Shopfront: a 2.4 m glass band between mullions, one bay in three lit.
+      // A plinth is darker than the wall above it. Darken first, then light
+      // the bays on top; never the other way round.
+      col = mix(col, vec3(0.0022, 0.0016, 0.003), base * 0.9);
+
       float bays = (metres.x + vSeed * 7.0) / 3.2;
-      float mullionMask = smoothstep(0.06, 0.0, abs(fract(bays) - 0.5) - 0.44);
-      float litBay = step(0.62, fract(vSeed * 13.7 + floor(bays) * 0.617));
-      float band = smoothstep(0.35, 0.95, metres.y) * (1.0 - smoothstep(3.0, 3.3, metres.y));
+      float mullionMask = smoothstep(0.05, 0.0, abs(fract(bays) - 0.5) - 0.45);
+      float litBay = step(0.7, fract(vSeed * 13.7 + floor(bays) * 0.617));
+      float band = smoothstep(0.5, 1.0, metres.y) * (1.0 - smoothstep(2.9, 3.2, metres.y));
       float shopGlass = band * litBay * (1.0 - mullionMask);
 
-      col = mix(col, vec3(0.0038, 0.0028, 0.005), base * 0.85);
-      vec3 shop = mix(vec3(1.0, 0.64, 0.28), vec3(1.0, 0.34, 0.5), step(0.78, fract(vSeed * 5.1)));
-      col += shop * shopGlass * base * 0.42;
-      col += vec3(1.0, 0.62, 0.25) * smoothstep(0.05, 0.0, abs(metres.y - 3.42)) * base * 0.14;
-      col += vec3(0.06, 0.05, 0.055) * smoothstep(0.05, 0.0, metres.y) * base;
+      vec3 shop = mix(vec3(1.0, 0.62, 0.26), vec3(1.0, 0.3, 0.45), step(0.8, fract(vSeed * 5.1)));
+      col += shop * shopGlass * base * 0.3;
+      // Awning: a 2 cm line, not a band.
+      col += vec3(1.0, 0.6, 0.24) * smoothstep(0.02, 0.0, abs(metres.y - 3.36)) * base * 0.3;
+      col += vec3(0.02, 0.017, 0.02) * smoothstep(0.02, 0.0, metres.y) * base;
     }
 
     // One tile covers 24 x 30 m of facade: windows land at 1.5 x 0.95 m.

@@ -1,5 +1,10 @@
 ---
 import { withBase } from "../lib/url";
+
+// Two faces, 20 KB total. Inlining them as base64 made the HTML 53 KB and cost
+// 9 points of performance, so they stay as requests.
+const face500 = `url("${withBase("/fonts/chakra-petch-latin-500-normal.woff2")}") format("woff2")`;
+const face700 = `url("${withBase("/fonts/chakra-petch-latin-700-normal.woff2")}") format("woff2")`;
 import "../styles/tokens.css";
 import "../styles/base.css";
 import "../styles/hud.css";
@@ -55,7 +60,7 @@ const {
     </script>
   </head>
   <body>
-    <style is:inline define:vars={{ face500: `url("${withBase("/fonts/chakra-petch-latin-500-normal.woff2")}") format("woff2")`, face700: `url("${withBase("/fonts/chakra-petch-latin-700-normal.woff2")}") format("woff2")` }}>
+    <style is:inline define:vars={{ face500, face700 }}>
       @font-face {
         font-family: "Chakra Petch";
         src: var(--face500);
