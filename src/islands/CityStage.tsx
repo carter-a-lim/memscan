@@ -7,6 +7,7 @@ import { Descent } from "./city/Descent";
 import { Ground } from "./city/Ground";
 import { Rain } from "./city/Rain";
 import { Atmosphere } from "./city/Atmosphere";
+import { sceneState } from "./city/state";
 import { StreetProps } from "./city/StreetProps";
 import { Steam } from "./city/Steam";
 import { Signs } from "./city/Signs";
@@ -39,6 +40,10 @@ type PostComponent = React.ComponentType | null;
  *  then the composer arrive after it, so nothing heavy sits before content. */
 function Stage() {
   const [full, setFull] = useState(false);
+  // The street dressing mounts when the descent actually starts. It is only
+  // visible from mid-descent anyway, and building ninety meshes during the
+  // first paint is time the visitor pays for and never sees.
+  const [dressed, setDressed] = useState(false);
   const [Post, setPost] = useState<PostComponent>(null);
 
   useEffect(() => {
@@ -74,6 +79,20 @@ function Stage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (dressed) return;
+    let raf = 0;
+    const tick = () => {
+      if (sceneState.k > 0.02) {
+        setDressed(true);
+        return;
+      }
+      raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [dressed]);
+
   return (
     <>
       <Sky />
@@ -84,9 +103,13 @@ function Stage() {
           <Buildings />
           <Traffic />
           <Rain />
-          <Atmosphere />
-          <StreetProps />
-          <Steam />
+          {dressed && (
+            <>
+              <Atmosphere />
+              <StreetProps />
+              <Steam />
+            </>
+          )}
           <Beacons />
           <Signs />
         </>
