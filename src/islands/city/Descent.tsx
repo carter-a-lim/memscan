@@ -27,6 +27,11 @@ interface RigDom {
   billboard: HTMLElement | null;
 }
 
+/** The panel window: fully up inside HOLD, gone by HOLD + GAP. 2 * HOLD < 1
+ *  keeps the two windows from ever overlapping. */
+const PANEL_HOLD = 0.38;
+const PANEL_GAP = 0.09;
+
 const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
 export function Descent() {
@@ -216,26 +221,31 @@ export function Descent() {
         const d = i - focus;
         const ad = Math.abs(d);
 
-        if (ad >= 1.02) {
+        // A lift door, not a dissolve: a panel is fully up inside its own
+        // window, holds 92% or better, and is gone before the next one starts.
+        // Two panels must never both be legible at once.
+        const opacity = ad <= PANEL_HOLD ? 1 : Math.max(0, 1 - (ad - PANEL_HOLD) / PANEL_GAP);
+
+        if (opacity <= 0.004) {
           if (lastPanel.current[i] !== 0) {
             el.style.opacity = "0";
             el.style.visibility = "hidden";
             el.style.pointerEvents = "none";
+            el.style.transform = `translate3d(0, ${(d * 230).toFixed(1)}px, 0)`;
             lastPanel.current[i] = 0;
           }
           continue;
         }
 
-        const rounded = Math.round(d * 1000) / 1000;
+        const rounded = Math.round(opacity * 1000) / 1000;
         if (lastPanel.current[i] === rounded) continue;
         lastPanel.current[i] = rounded;
 
-        const opacity = Math.pow(Math.max(0, 1 - ad * 1.02), 1.55);
         el.style.visibility = "visible";
         el.style.opacity = opacity.toFixed(3);
-        el.style.transform = `translate3d(0, ${(d * 230).toFixed(1)}px, 0) scale(${(1 - ad * 0.015).toFixed(3)})`;
-        el.style.filter = `blur(${Math.min(ad * 3, 3).toFixed(2)}px) brightness(${(1 - ad * 0.08).toFixed(3)})`;
-        el.style.pointerEvents = opacity > 0.55 ? "auto" : "none";
+        el.style.transform = `translate3d(0, ${((d - Math.sign(d) * PANEL_HOLD) * 150).toFixed(1)}px, 0) scale(${(1 - (opacity < 1 ? (1 - opacity) * 0.01 : 0)).toFixed(3)})`;
+        el.style.filter = `blur(${((1 - opacity) * 1.6).toFixed(2)}px) brightness(${(0.92 + opacity * 0.08).toFixed(3)})`;
+        el.style.pointerEvents = opacity > 0.9 ? "auto" : "none";
       }
 
       const alt = Math.max(1, Math.round(camera.position.y));

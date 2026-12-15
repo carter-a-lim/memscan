@@ -414,3 +414,37 @@ html[data-mode="stacked"] .artefact {
     display: none;
   }
 }
+
+/* --- phones: one row per thing, nothing over the panel ------------------- */
+@media (max-width: 560px) {
+  .hud-top {
+    padding: 0 16px;
+    gap: 10px;
+  }
+
+  .hud-top .coords {
+    display: none;
+  }
+
+  /* The panel carries CV, code and mail on a phone; the corner links and the
+     station index would only repeat them into the bottom 50 px. */
+  .hud-links,
+  .stations-mini {
+    display: none;
+  }
+
+  .alt-readout {
+    right: 16px;
+    bottom: 14px;
+    padding: 4px 6px 2px;
+  }
+
+  .alt-number b {
+    font-size: 18px;
+  }
+
+  .hud-nav {
+    bottom: 14px;
+    left: 16px;
+  }
+}

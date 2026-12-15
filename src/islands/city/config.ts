@@ -92,14 +92,17 @@ export function roadIndexes() {
 }
 
 /** Altitude in metres for a scroll value 0..1. Four phases, log spaced. */
+// The rooftop band (about 150 m down to 40 m) is the weakest image in the
+// descent — a field of flat slabs — so it gets less scroll than it had, and the
+// last forty metres, where the street reads, get more.
 const ALT_KEYS: Array<[number, number]> = [
   [0, 2000],
   [0.15, 1760],
-  [0.3, 880],
-  [0.45, 210],
-  [0.6, 86],
-  [0.75, 38],
-  [0.88, 13],
+  [0.28, 880],
+  [0.4, 210],
+  [0.52, 86],
+  [0.62, 40],
+  [0.74, 14],
   [1, 2.3]
 ];
 

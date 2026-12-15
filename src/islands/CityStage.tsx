@@ -10,6 +10,7 @@ import { Atmosphere } from "./city/Atmosphere";
 import { sceneState } from "./city/state";
 import { StreetProps } from "./city/StreetProps";
 import { Steam } from "./city/Steam";
+import { Rooftops } from "./city/Rooftops";
 import { Signs } from "./city/Signs";
 import { Landmarks } from "./city/Landmarks";
 import { Sky } from "./city/Sky";
@@ -101,6 +102,7 @@ function Stage() {
       {full && (
         <>
           <Buildings />
+          <Rooftops />
           <Traffic />
           <Rain />
           {dressed && (

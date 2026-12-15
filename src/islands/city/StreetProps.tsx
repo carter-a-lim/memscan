@@ -1,3 +1,4 @@
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { useMemo } from "react";
 import {
   AdditiveBlending,
@@ -22,6 +23,24 @@ import { sharedLamps } from "./lamps";
 import { glowTexture, posterTexture } from "./textures";
 
 const dummy = new Object3D();
+
+/** One material per surface type: every extra material is a shader compile. */
+const METAL = new MeshStandardMaterial({ color: 0x14121c, roughness: 0.7, metalness: 0.4 });
+const SHELL = new MeshStandardMaterial({ color: 0x2b2634, roughness: 0.78, metalness: 0.32 });
+const DARK = new MeshStandardMaterial({ color: 0x0d0b12, roughness: 0.9 });
+
+/** Bake a list of transformed geometries into one mesh. */
+function baked(geometries: BoxGeometry[], material: MeshStandardMaterial) {
+  const merged = mergeGeometries(geometries, false);
+  geometries.forEach((geometry) => geometry.dispose());
+  return new Mesh(merged ?? geometries[0], material);
+}
+
+function boxAt(w: number, h: number, d: number, x: number, y: number, z: number) {
+  const geometry = new BoxGeometry(w, h, d);
+  geometry.translate(x, y, z);
+  return geometry;
+}
 
 /**
  * The descent lands the camera at about (1.2, 3.6, -4) looking down the block,
@@ -140,8 +159,8 @@ function shutter() {
     group.add(bar);
   }
   const strip = new Mesh(
-    new PlaneGeometry(3.1, 0.16),
-    new MeshBasicMaterial({ color: 0xc9a880, toneMapped: false })
+    new PlaneGeometry(3.1, 0.1),
+    new MeshBasicMaterial({ color: 0x7a6a54, toneMapped: false })
   );
   strip.position.set(x, 1.58, z + 0.06);
   group.add(strip);
@@ -320,6 +339,53 @@ export function StreetProps() {
       puddle.rotation.x = -Math.PI / 2;
       puddle.position.set(x, 0.011, z);
       root.add(puddle);
+    }
+
+    // Street furniture the bottom third of the frame was missing: a drain at
+    // the kerb, lane arrows, tyre polish and the wet joints between slabs.
+    const grate = new Mesh(new BoxGeometry(0.62, 0.06, 0.42), DARK);
+    grate.position.set(2.9, 0.04, propZ(7.6));
+    root.add(grate);
+    const bars: BoxGeometry[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      bars.push(boxAt(0.6, 0.012, 0.03, 2.9, 0.075, propZ(7.6) - 0.17 + i * 0.068));
+    }
+    root.add(baked(bars, METAL));
+
+    const paint = new MeshBasicMaterial({ color: 0xd8d2c4, transparent: true, opacity: 0.35, toneMapped: false });
+    const arrow = (x: number, z: number) => {
+      const group = new Group();
+      const shaft = new Mesh(new PlaneGeometry(0.22, 1.9), paint);
+      shaft.rotation.x = -Math.PI / 2;
+      shaft.position.set(x, 0.016, z);
+      group.add(shaft);
+      const head = new Mesh(new PlaneGeometry(0.5, 0.5), paint);
+      head.rotation.x = -Math.PI / 2;
+      head.rotation.z = Math.PI / 4;
+      head.position.set(x, 0.016, z - 1.1);
+      group.add(head);
+      return group;
+    };
+    root.add(arrow(0.6, propZ(9.4)));
+    root.add(arrow(0.6, propZ(16.2)));
+
+    // Tyre polish: two long, very faint specular bands where the wheels run.
+    for (const offset of [-1.5, 1.5]) {
+      const band = new Mesh(
+        new PlaneGeometry(1.1, 26),
+        new MeshBasicMaterial({
+          map: glowTexture(),
+          color: 0xa9b6d8,
+          transparent: true,
+          opacity: 0.05,
+          depthWrite: false,
+          blending: AdditiveBlending,
+          toneMapped: false
+        })
+      );
+      band.rotation.x = -Math.PI / 2;
+      band.position.set(offset, 0.013, propZ(14));
+      root.add(band);
     }
 
     const [bollardMesh, bollardCaps] = bollards();

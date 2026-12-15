@@ -10,7 +10,11 @@ await page.evaluate((kk) => {
   const max = document.documentElement.scrollHeight - window.innerHeight;
   window.scrollTo(0, Math.round(max * Number(kk)));
 }, k);
-await page.waitForTimeout(9000);
+await page.waitForTimeout(14000);
+if (Number(k) >= 1) {
+  await page.evaluate(() => { const max = document.documentElement.scrollHeight - window.innerHeight; window.scrollTo(0, max); });
+  await page.waitForTimeout(4000);
+}
 console.log("alt", await page.evaluate(() => document.getElementById("alt-value")?.textContent));
 console.log("cam", JSON.stringify(await page.evaluate(() => { const c = window.__cam; return c ? { p: c.position.toArray(), fov: c.fov } : null; })));
 await page.screenshot({ path: `renders/${name}.png` });

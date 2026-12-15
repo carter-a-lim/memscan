@@ -1,53 +1,55 @@
-import { useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
-import {
-  AdditiveBlending,
-  Group,
-  Mesh,
-  MeshBasicMaterial,
-  PlaneGeometry
-} from "three";
+import { AdditiveBlending, Group, Mesh, MeshBasicMaterial, PlaneGeometry } from "three";
 import { END_Z } from "./config";
-import { glowTexture } from "./textures";
+import { steamTexture } from "./textures";
+
+const PUFFS = 5;
 
 /**
- * Steam off the vent beside the window. Three soft planes stacked upward, each
- * breathing on its own phase, so the air above the street is never still.
+ * Steam off the vent by the window. Each puff is a soft caustic-free blob that
+ * grows and thins as it rises, and each starts on its own phase, so there is no
+ * shared edge to give the sprite away.
  */
 export function Steam() {
-  const group = useRef<Group>(null);
-
-  const plumes = useMemo(() => {
-    const texture = glowTexture();
-    return [0, 1, 2].map((i) => {
+  const puffs = useMemo(() => {
+    const texture = steamTexture();
+    return Array.from({ length: PUFFS }, (_, i) => {
       const material = new MeshBasicMaterial({
         map: texture,
-        color: 0xb9c4d8,
+        color: 0xcdd6e6,
         transparent: true,
-        opacity: 0.05,
+        opacity: 0.0,
         depthWrite: false,
         blending: AdditiveBlending,
         toneMapped: false
       });
-      const mesh = new Mesh(new PlaneGeometry(1.5 + i * 0.75, 1.5 + i * 0.75), material);
-      mesh.position.set(2.4 + i * 0.12, 7.35 + i * 0.85, END_Z + 0.5);
-      return { mesh, material, phase: i * 2.1 };
+      const mesh = new Mesh(new PlaneGeometry(1, 1), material);
+      mesh.position.set(2.4, 6.7, END_Z + 0.5);
+      return { mesh, material, phase: i / PUFFS };
     });
   }, []);
 
   useFrame((state) => {
     const t = state.clock.elapsedTime;
-    for (const { mesh, material, phase } of plumes) {
-      const pulse = 0.5 + 0.5 * Math.sin(t * 0.45 + phase);
-      material.opacity = 0.035 + pulse * 0.05;
-      mesh.position.x += Math.sin(t * 0.3 + phase) * 0.0008;
-      mesh.rotation.z = Math.sin(t * 0.22 + phase) * 0.08;
+    for (const { mesh, material, phase } of puffs) {
+      const life = (t * 0.11 + phase) % 1;
+      const scale = 1.1 + life * 3.4;
+      mesh.scale.set(scale, scale, 1);
+      mesh.position.set(
+        2.4 + Math.sin(t * 0.32 + phase * 6.3) * 0.22 + life * 0.5,
+        6.7 + life * 5.6,
+        END_Z + 0.5
+      );
+      mesh.rotation.z = Math.sin(t * 0.18 + phase * 4.1) * 0.12;
+      // Fade in, then out: nothing appears or disappears on a hard edge.
+      material.opacity = Math.sin(Math.PI * life) * 0.075;
     }
   });
 
   return (
-    <group ref={group}>
-      {plumes.map(({ mesh }, i) => (
+    <group>
+      {puffs.map(({ mesh }, i) => (
         <primitive key={i} object={mesh} />
       ))}
     </group>

@@ -337,3 +337,39 @@ export function posterTexture(): { texture: CanvasTexture } {
   poster.colorSpace = SRGBColorSpace;
   return { texture: poster };
 }
+
+let steam: CanvasTexture | null = null;
+
+/** One soft puff: a radial falloff with a little noise, no visible boundary. */
+export function steamTexture(): CanvasTexture {
+  if (steam) return steam;
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const g = canvas.getContext("2d");
+  if (!g) throw new Error("canvas 2d unavailable");
+  const gradient = g.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+  gradient.addColorStop(0, "rgba(255,255,255,0.55)");
+  gradient.addColorStop(0.35, "rgba(255,255,255,0.28)");
+  gradient.addColorStop(0.7, "rgba(255,255,255,0.07)");
+  gradient.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = gradient;
+  g.fillRect(0, 0, size, size);
+  // Break the circle up so it reads as vapour rather than a spotlight.
+  for (let i = 0; i < 26; i += 1) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const r = 6 + Math.random() * 18;
+    const d = Math.hypot(x - size / 2, y - size / 2) / (size / 2);
+    if (d > 1) continue;
+    const puff = g.createRadialGradient(x, y, 0, x, y, r);
+    puff.addColorStop(0, `rgba(255,255,255,${0.1 * (1 - d)})`);
+    puff.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = puff;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  steam = new CanvasTexture(canvas);
+  steam.colorSpace = SRGBColorSpace;
+  return steam;
+}
