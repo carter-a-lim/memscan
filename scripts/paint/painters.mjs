@@ -267,35 +267,38 @@ function plateFar(ctx, w) {
   line(ctx, w * 0.24 + 11, edge - H * 0.1, w * 0.24 - 60, edge - H * 0.13, V.L4, 4);
   line(ctx, w * 0.24 + 11, edge - H * 0.1, w * 0.24 + 90, edge - H * 0.115, V.L4, 4);
 
-  // Roof planes receding to the bottom edge: hard steps, each one a bit
-  // darker as it comes closer to the camera. No verticals — verticals are
-  // facades, and a facade at 2000 m is the brickwork that reads as failure.
-  const bands = [
-    [top, V.K1],
-    [top + (H - top) * 0.26, V.L3],
-    [top + (H - top) * 0.62, V.K0]
-  ];
-  for (let i = 0; i < bands.length; i += 1) {
-    const [y, v] = bands[i];
-    const y2 = i + 1 < bands.length ? bands[i + 1][0] : H;
-    rect(ctx, 0, y, w, y2 - y, v);
-    rim(ctx, 0, y, w, y, i === 0 ? V.L3 : V.K1, 2);
+  // The ground is plan, not a field: a grid of blocks in two values separated
+  // by dark street lines, a lighter tier at the far edge, and plant only where
+  // it breaks a roofline. Specks scattered on a plane read as confetti; a grid
+  // with streets through it reads as a city you are above.
+  const rows = 7;
+  const rowH = (H - top) / rows;
+  for (let r = 0; r < rows; r += 1) {
+    const y = top + r * rowH;
+    const far = r < 2;
+    const fade = 1 - (r / rows) * 0.55;
+    const blockValue = far ? V.L4 : r % 2 ? V.L3 : V.K1;
+    let bx = -20;
+    const bh = rowH - 5;
+    while (bx < w + 20) {
+      const bw = 70 + rnd() * 150 * fade;
+      rect(ctx, bx, y, bw, bh, blockValue);
+      // A street line between the blocks, and one across each row.
+      rect(ctx, bx + bw, y, 4, bh, V.K0);
+      // Plant only where it breaks the block's top edge.
+      if (r > 1 && rnd() < 0.3) {
+        const px = bx + 8 + rnd() * Math.max(4, bw - 24);
+        const ph = 6 + rnd() * 10;
+        rect(ctx, px, y - ph, 10 + rnd() * 14, ph, V.K0);
+      }
+      bx += bw + 4;
+    }
+    rect(ctx, 0, y + bh, w, 5, V.K0);
   }
-  // Ridges and water tanks on the roofs, flat blocks in the darkest value.
-  for (let i = 0; i < 26; i += 1) {
-    const rx = rnd() * w;
-    const ry = top + rnd() * (H - top - 40);
-    const rw = 20 + rnd() * 70;
-    rect(ctx, rx, ry, rw, 8 + rnd() * 14, V.K0);
-  }
-  for (let i = 0; i < 4; i += 1) {
-    const rx = (0.08 + rnd() * 0.8) * w;
-    const ry = top + 30 + rnd() * (H - top - 90);
-    ctx.fillStyle = V.K0;
-    ctx.beginPath();
-    ctx.arc(rx, ry, 10 + rnd() * 12, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  // The far tier: one lighter band where the grid meets the plateau edge.
+  rect(ctx, 0, top, w, rowH * 0.5, V.L4);
+  rim(ctx, 0, top + rowH * 0.5, w, top + rowH * 0.5, V.L3, 2);
+
   // Two lights on the plateau edge, and the haze under it is gone: the ground
   // is the closest thing to the camera here, so it cannot fade out.
   rim(ctx, w * 0.06, top, w * 0.3, top, N.magenta, 2);
@@ -321,72 +324,88 @@ function plateMega(ctx, w) {
 
 /** L4 — mid city: window blocks, signs, the bulk of the read. */
 function plateMid(ctx, w) {
-  // 350-430 m: the only altitude with a horizon. Sky in the top 45%, a dense
-  // roofline below it at a dozen heights, antennae on three, and every face
-  // massed in L4 with L3 bands so the frame is a city with lights in it rather
-  // than void with dots on it. K0 and K1 are for the gaps and the nearest
-  // plane only: they are 76% of this frame if the faces are built from them,
-  // and then nothing but dots can survive in the other 24%.
+  // 350-430 m: the only altitude with a horizon, and two skylines stacked.
+  // Every mass carries plan-view vocabulary — a roof plane a step off the
+  // facade, a parapet under it, one piece of plant breaking the top edge —
+  // because a tower whose top is one hard horizontal line reads as a fence.
   const rnd = mulberry32(29);
   const horizon = H * 0.45;
+  rect(ctx, 0, horizon + H * 0.02, w, H, V.K1);
 
-  // Everything below the horizon is city, never sky: a backstop of L3 that the
-  // towers stand in front of, so a gap between two blocks is a lit canyon and
-  // not a hole through to the bands.
-  rect(ctx, 0, horizon + H * 0.02, w, H, V.L3);
-
-  // The carpet behind the skyline: two ranks, receding, both in L3.
-  let bx = -60;
-  while (bx < w + 60) {
-    const bw = 90 + rnd() * 150;
-    const bh = H * (0.1 + rnd() * 0.14);
-    rect(ctx, bx, horizon + H * 0.02 - bh, bw, bh, V.L3);
-    bx += bw + 10 + rnd() * 40;
+  // The back row: its own roofline, lower than the front, one value darker and
+  // with no detail. Two stacked skylines are what read as a city from height.
+  let bx = -40;
+  const backRoofline = [];
+  while (bx < w + 40) {
+    const bw = 60 + rnd() * 120;
+    const bh = H * (0.06 + rnd() * 0.12);
+    const y = horizon + H * 0.06 - bh;
+    rect(ctx, bx, y, bw, H - y, V.L3);
+    backRoofline.push([bx, y, bw]);
+    bx += bw + 4;
+  }
+  // Plant on the back roofline only where it breaks the edge.
+  for (const [rx, ry, rw] of backRoofline) {
+    if (rnd() < 0.4) rect(ctx, rx + rw * 0.3, ry - H * 0.02, rw * 0.2, H * 0.02, V.L3);
   }
 
-  // The skyline: blocks at a dozen heights off one base line.
+  // The front row: facade L3, roof plane L4 (it faces the sky, so it is a step
+  // lighter), a parapet line under the roof, and one piece of plant per mass.
   const tower = [];
-  let x = -80;
-  while (x < w + 80) {
-    const bw = 70 + rnd() * 150;
-    const bh = H * (0.1 + rnd() * 0.3);
-    const y = horizon + H * 0.02 - bh;
-    rect(ctx, x, y, bw, H - y, V.L4);
-    // One face in shadow per block, and the floor bands that give it scale.
-    rect(ctx, x + bw * 0.72, y, bw * 0.28, H - y, V.L3);
-    for (let fy = y + 14; fy < H; fy += 16) rect(ctx, x + 4, fy, bw - 8, 3, V.L3);
+  let x = -60;
+  while (x < w + 60) {
+    const bw = 80 + rnd() * 160;
+    const bh = H * (0.14 + rnd() * 0.26);
+    const y = horizon + H * 0.03 - bh;
+    rect(ctx, x, y, bw, H - y, V.L3);
+
+    // Roof plane and parapet: the top is two lines, never one.
+    rect(ctx, x, y, bw, 10, V.L4);
+    rect(ctx, x, y + 10, bw, 3, V.K1);
+
+    // Floors: bands that break at the upper setback and vary per mass; some
+    // floors go dark, and a dark floor is the wall, not a black rectangle.
+    const step = 14 + Math.floor(rnd() * 8);
+    const inset = bw * (0.1 + rnd() * 0.12);
+    for (let fy = y + 22; fy < H; fy += step) {
+      const lit = rnd() < 0.55;
+      if (!lit) continue;
+      rect(ctx, x + 4, fy, bw - 8, 5, V.L4);
+      if (fy > y + bh * 0.6) rect(ctx, x + inset, fy, bw - inset * 2, 5, V.L4);
+    }
+    // A shadow face, so the block has a light side and a dark side.
+    rect(ctx, x + bw - Math.max(8, bw * 0.18), y + 13, Math.max(8, bw * 0.18), H - y - 13, V.K1);
+
+    // One piece of plant per mass, on the roofline.
+    const kind = Math.floor(rnd() * 4);
+    const px = x + bw * 0.55;
+    if (kind === 0) {
+      rect(ctx, px, y - 16, 22, 16, V.L4);
+      rect(ctx, px + 3, y - 20, 16, 4, V.L3);
+    } else if (kind === 1) {
+      ctx.fillStyle = V.L4;
+      ctx.beginPath();
+      ctx.arc(px + 9, y - 12, 9, 0, Math.PI * 2);
+      ctx.fill();
+      rect(ctx, px + 6, y - 6, 6, 6, V.L3);
+    } else if (kind === 2) {
+      rect(ctx, px, y - 22, 18, 22, V.L4);
+    } else {
+      line(ctx, px, y, px, y - 30, V.L4, 3);
+      rect(ctx, px - 3, y - 34, 6, 6, V.L4);
+    }
+
     tower.push([x, y, bw, bh]);
-    x += bw + 6 + rnd() * 26;
+    x += bw + 4 + rnd() * 20;
   }
 
-  // Antennae and two beacons: the roofline needs something vertical that is
-  // not a slab edge.
-  for (let i = 0; i < 3; i += 1) {
-    const [tx, ty, tw] = tower[Math.floor(rnd() * tower.length)];
-    const ax = tx + tw * (0.2 + rnd() * 0.6);
-    line(ctx, ax, ty, ax, ty - 26 - rnd() * 40, V.L4, 3);
-    rect(ctx, ax - 4, ty - 34 - rnd() * 30, 8, 8, i ? V.L3 : V.L4);
-  }
-
-  // A few lit floors and one oversized window: hierarchy in the lattice, whole
-  // bands at a time, never single dots.
-  for (let i = 0; i < 14; i += 1) {
-    const [tx, ty, tw] = tower[Math.floor(rnd() * tower.length)];
-    const fy = ty + 18 + rnd() * Math.max(10, H - ty - 40);
-    rect(ctx, tx + 6, fy, (tw - 12) * (0.3 + rnd() * 0.5), 7, i % 4 ? V.L3 : V.K1);
-  }
-  const [ox, oy, ow] = tower[Math.floor(tower.length * 0.7)] || [w * 0.6, H * 0.6, 80];
-  rect(ctx, ox + ow * 0.15, oy + 30, ow * 0.62, ow * 0.3, V.K1);
-  rim(ctx, ox + ow * 0.15, oy + 30, ox + ow * 0.15, oy + 30 + ow * 0.3, N.cyan, 2);
-
-  // The one cyan rim: on the light side of the tallest block, stopping where
-  // the face turns away. Never a full-height tube, never past the silhouette.
-  const tallest = tower.reduce((a, t) => (t[1] < a[1] ? t : a), tower[0]);
-  rim(ctx, tallest[0] + tallest[2] - 2, tallest[1] + 10, tallest[0] + tallest[2] - 2, H * 0.92, N.cyan, 2);
-
-  // Street level seen from 400 m: the ground exists, as a band of L3.
+  // Ground light seen from 400 m: a band, and the street that crosses it.
   rect(ctx, 0, H * 0.93, w, H, V.L3);
-  rect(ctx, 0, H * 0.93, w, 4, V.L4);
+  rect(ctx, 0, H * 0.93, w, 3, V.L4);
+
+  // One rim, on the light side of the tallest mass, and only that side.
+  const tallest = tower.reduce((a, t) => (t[1] < a[1] ? t : a), tower[0]);
+  rim(ctx, tallest[0] + tallest[2] - 2, tallest[1] + 14, tallest[0] + tallest[2] - 2, H * 0.9, N.cyan, 2);
 }
 
 /** L5 — near buildings. One silhouette value, coarse grids, strong rim, no sky. */
