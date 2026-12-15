@@ -1,0 +1,161 @@
+---
+import Base from "../layouts/Base.astro";
+import Hud from "../components/Hud.astro";
+---
+
+<Base
+  title="MEMSCAN — Carter Lim"
+  description="Carter Lim builds software and hardware in San Luis Obispo. A scroll descent through a running city: who he is, what he built, how to reach him."
+  descent={true}
+>
+  <div id="stage" class="stage" aria-hidden="true"></div>
+
+  <Hud />
+
+  <header class="masthead">
+    <div class="masthead-bar">
+      <b>MEMSCAN</b>
+      <span>// 001</span>
+      <span class="rule" aria-hidden="true"></span>
+      <span>San Luis Obispo · 35.28N 120.66W</span>
+    </div>
+  </header>
+
+  <figure class="poster">
+    <img
+      src="/poster.jpg"
+      width="1600"
+      height="1000"
+      alt="A still of the generated San Luis Obispo night scene: lit towers in haze over a wet street with traffic."
+      decoding="async"
+    />
+    <figcaption>
+      <span>Still frame — the city at night</span>
+      <span>No motion</span>
+    </figcaption>
+  </figure>
+
+  <main id="stations" class="spine">
+    <section class="station" id="orbit" aria-labelledby="orbit-name">
+      <span class="station-no" aria-hidden="true">01</span>
+      <article class="panel">
+        <div class="panel-clip">
+          <div class="panel-in">
+            <h1 class="display" id="orbit-name">
+              <span class="display-line chroma" data-text="Carter">Carter</span>
+              <span class="display-accent">Lim</span>
+            </h1>
+
+            <p class="roles">Full-stack, mechatronics, founder.</p>
+
+            <p class="lede">
+              I build software and hardware in San Luis Obispo. Apps, robots, and Vocaview, a
+              language app I started here.
+            </p>
+
+            <div class="links">
+              <a href="/cv">CV</a>
+              <a href="https://github.com/carter-a-lim" target="_blank" rel="noopener noreferrer"
+                >GitHub</a
+              >
+              <a href="mailto:carter.limster@gmail.com">Email</a>
+            </div>
+          </div>
+        </div>
+        <svg class="edge edge-tr" viewBox="0 0 16 16" aria-hidden="true">
+          <line x1="16" y1="0" x2="0" y2="16" stroke="currentColor" stroke-width="1"></line>
+        </svg>
+        <svg class="edge edge-bl" viewBox="0 0 16 16" aria-hidden="true">
+          <line x1="16" y1="0" x2="0" y2="16" stroke="currentColor" stroke-width="1"></line>
+        </svg>
+      </article>
+    </section>
+
+    <section class="station station-district" id="district" aria-labelledby="district-name">
+      <span class="station-no" aria-hidden="true">02</span>
+      <article class="panel">
+        <div class="panel-clip">
+          <div class="panel-in">
+            <h2 class="display display--m" id="district-name">
+              <span class="display-line chroma" data-text="Vocaview">Vocaview</span>
+            </h2>
+
+            <p class="roles">Founder, build. 2025 to now.</p>
+
+            <dl class="kv">
+              <div><dt>Stack</dt><dd>React Native · Expo · Node</dd></div>
+              <div><dt>Site</dt><dd>vocaview.com</dd></div>
+            </dl>
+
+            <p class="lede"><b>Objective.</b> Make language practice feel like watching, not studying.</p>
+            <p class="lede">
+              <b>Approach.</b> A lesson compiler that turns a clip into prompts, and one hand-rolled
+              sync layer instead of three subscriptions.
+            </p>
+            <p class="todo">TODO(carter) — Result, and confirm the sync-layer detail.</p>
+
+            <div class="links">
+              <a href="https://vocaview.com" target="_blank" rel="noopener noreferrer">vocaview.com</a>
+            </div>
+          </div>
+        </div>
+        <svg class="edge edge-tr" viewBox="0 0 16 16" aria-hidden="true">
+          <line x1="16" y1="0" x2="0" y2="16" stroke="currentColor" stroke-width="1"></line>
+        </svg>
+        <svg class="edge edge-bl" viewBox="0 0 16 16" aria-hidden="true">
+          <line x1="16" y1="0" x2="0" y2="16" stroke="currentColor" stroke-width="1"></line>
+        </svg>
+      </article>
+    </section>
+
+    <section class="station station-street" id="street" aria-labelledby="street-name">
+      <span class="station-no" aria-hidden="true">03</span>
+      <article class="panel">
+        <div class="panel-clip">
+          <div class="panel-in">
+            <h2 class="display display--m" id="street-name">
+              <span class="display-line chroma" data-text="Say hello">Say hello</span>
+            </h2>
+
+            <p class="lede">Open to internships and hard problems.</p>
+
+            <a class="mail" href="mailto:carter.limster@gmail.com"
+              >carter<span>.</span>limster<span>@</span>gmail<span>.</span>com</a
+            >
+
+            <div class="links">
+              <a href="https://github.com/carter-a-lim" target="_blank" rel="noopener noreferrer"
+                >GitHub</a
+              >
+              <a
+                href="https://www.linkedin.com/in/carter-a-lim"
+                target="_blank"
+                rel="noopener noreferrer">LinkedIn</a
+              >
+              <a href="/cv">CV</a>
+            </div>
+          </div>
+        </div>
+        <svg class="edge edge-tr" viewBox="0 0 16 16" aria-hidden="true">
+          <line x1="16" y1="0" x2="0" y2="16" stroke="currentColor" stroke-width="1"></line>
+        </svg>
+        <svg class="edge edge-bl" viewBox="0 0 16 16" aria-hidden="true">
+          <line x1="16" y1="0" x2="0" y2="16" stroke="currentColor" stroke-width="1"></line>
+        </svg>
+      </article>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <span>MEMSCAN // 001</span>
+    <span class="grow" aria-hidden="true"></span>
+    <a href="/cv">CV</a>
+    <a href="mailto:carter.limster@gmail.com">carter.limster@gmail.com</a>
+    <a href="https://github.com/carter-a-lim" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <span>San Luis Obispo, CA</span>
+  </footer>
+
+  <script>
+    import "../scripts/boot";
+  </script>
+</Base>

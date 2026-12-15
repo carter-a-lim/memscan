@@ -1,0 +1,269 @@
+import {
+  CanvasTexture,
+  LinearMipmapLinearFilter,
+  NearestFilter,
+  RepeatWrapping,
+  SRGBColorSpace
+} from "three";
+import { SEED, mulberry32 } from "./config";
+
+const cache = new Map<string, CanvasTexture>();
+
+/**
+ * The window tile. 32x64 canvas, 2px cells, one cell lit in three, lit cells
+ * drawn in neutral white so the building shader can give each building one
+ * window temperature. The tile covers 45 x 60 metres of facade, which makes a
+ * window cell roughly 2.8 x 1.9 metres.
+ */
+export function windowTexture(): CanvasTexture {
+  const cached = cache.get("windows");
+  if (cached) return cached;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 32;
+  canvas.height = 64;
+  const g = canvas.getContext("2d");
+  if (!g) throw new Error("canvas 2d unavailable");
+
+  g.clearRect(0, 0, 32, 64);
+  const rnd = mulberry32(SEED ^ 0x51ed);
+
+  for (let y = 1; y < 63; y += 2) {
+    for (let x = 1; x < 31; x += 2) {
+      if (rnd() > 0.36) continue;
+      g.globalAlpha = 0.4 + rnd() * 0.6;
+      g.fillStyle = "#ffffff";
+      g.fillRect(x, y, 1, 1);
+    }
+  }
+
+  const texture = new CanvasTexture(canvas);
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.magFilter = NearestFilter;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 4;
+  texture.colorSpace = SRGBColorSpace;
+  texture.needsUpdate = true;
+  cache.set("windows", texture);
+  return texture;
+}
+
+export interface SignTexture {
+  texture: CanvasTexture;
+  aspect: number;
+}
+
+function fitText(g: CanvasRenderingContext2D, text: string, max: number, start: number) {
+  let size = start;
+  g.font = `700 ${size}px "Chakra Petch", "Bahnschrift", sans-serif`;
+  const width = g.measureText(text).width;
+  if (width > max) {
+    size = Math.max(20, Math.floor(size * (max / width)));
+    g.font = `700 ${size}px "Chakra Petch", "Bahnschrift", sans-serif`;
+  }
+  return size;
+}
+
+/** A lit sign board. Long project names are fitted to the board. */
+export function signTexture(text: string, color: string, wide = false): SignTexture {
+  const key = `${text}|${color}|${wide ? "w" : "n"}`;
+  const cached = cache.get(key);
+  if (cached) return { texture: cached, aspect: wide ? 2.67 : 4 };
+
+  const w = wide ? 1024 : 512;
+  const h = wide ? 384 : 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const g = canvas.getContext("2d");
+  if (!g) throw new Error("canvas 2d unavailable");
+
+  g.fillStyle = "#07030c";
+  g.fillRect(0, 0, w, h);
+
+  g.strokeStyle = color;
+  g.globalAlpha = 0.85;
+  g.lineWidth = wide ? 5 : 3;
+  g.strokeRect(wide ? 12 : 6, wide ? 12 : 6, w - (wide ? 24 : 12), h - (wide ? 24 : 12));
+  g.globalAlpha = 1;
+
+  const maxWidth = w - (wide ? 140 : 60);
+  const size = fitText(g, text, maxWidth, wide ? 150 : 76);
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.shadowColor = color;
+  g.shadowBlur = wide ? 30 : 18;
+  g.fillStyle = color;
+  g.fillText(text, w / 2, wide ? h * 0.42 : h * 0.52);
+
+  if (wide) {
+    g.shadowBlur = 0;
+    g.globalAlpha = 0.75;
+    g.font = `500 ${Math.min(34, size * 0.22)}px "Chakra Petch", "Bahnschrift", sans-serif`;
+    g.fillStyle = "#efebe4";
+    g.fillText("vocaview.com", w / 2, h * 0.74);
+    g.globalAlpha = 1;
+  }
+
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  cache.set(key, texture);
+  return { texture, aspect: w / h };
+}
+
+/** A blade sign: characters run down the board. */
+export function bladeTexture(text: string, color: string): SignTexture {
+  const key = `blade|${text}|${color}`;
+  const cached = cache.get(key);
+  if (cached) return { texture: cached, aspect: 128 / 640 };
+
+  const w = 128;
+  const h = 640;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const g = canvas.getContext("2d");
+  if (!g) throw new Error("canvas 2d unavailable");
+
+  g.fillStyle = "#06030b";
+  g.fillRect(0, 0, w, h);
+
+  g.strokeStyle = color;
+  g.globalAlpha = 0.8;
+  g.lineWidth = 3;
+  g.strokeRect(5, 5, w - 10, h - 10);
+  g.globalAlpha = 1;
+
+  const chars = text.split("");
+  const step = Math.min(52, (h - 70) / Math.max(1, chars.length));
+  const size = Math.min(44, step * 0.8);
+  g.font = `700 ${size}px "Chakra Petch", "Bahnschrift", sans-serif`;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.shadowColor = color;
+  g.shadowBlur = 16;
+  g.fillStyle = color;
+  const total = chars.length * step;
+  const top = (h - total) / 2 + step / 2;
+  chars.forEach((ch, i) => g.fillText(ch, w / 2, top + i * step));
+
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  cache.set(key, texture);
+  return { texture, aspect: w / h };
+}
+
+/** The room behind the lit window at the end of the descent. */
+export function windowInteriorTexture(): SignTexture {
+  const key = "interior";
+  const cached = cache.get(key);
+  if (cached) return { texture: cached, aspect: 1.7 };
+
+  const w = 512;
+  const h = 300;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const g = canvas.getContext("2d");
+  if (!g) throw new Error("canvas 2d unavailable");
+
+  const room = g.createLinearGradient(0, 0, 0, h);
+  room.addColorStop(0, "#6a3418");
+  room.addColorStop(0.55, "#33180f");
+  room.addColorStop(1, "#0a0508");
+  g.fillStyle = room;
+  g.fillRect(0, 0, w, h);
+
+  // lamp glow, top right
+  const lamp = g.createRadialGradient(w * 0.78, h * 0.24, 4, w * 0.78, h * 0.24, w * 0.42);
+  lamp.addColorStop(0, "rgba(255,226,170,1)");
+  lamp.addColorStop(0.25, "rgba(255,180,96,0.55)");
+  lamp.addColorStop(1, "rgba(255,140,60,0)");
+  g.fillStyle = lamp;
+  g.fillRect(0, 0, w, h);
+
+  // desk lamp: shade, arm, pool of light
+  g.fillStyle = "#f7c979";
+  g.beginPath();
+  g.moveTo(w * 0.72, h * 0.2);
+  g.lineTo(w * 0.86, h * 0.2);
+  g.lineTo(w * 0.82, h * 0.3);
+  g.lineTo(w * 0.76, h * 0.3);
+  g.closePath();
+  g.fill();
+  g.strokeStyle = "#c99a58";
+  g.lineWidth = 3;
+  g.beginPath();
+  g.moveTo(w * 0.79, h * 0.3);
+  g.lineTo(w * 0.79, h * 0.44);
+  g.stroke();
+
+  // desk line and monitor
+  g.fillStyle = "#0b0709";
+  g.fillRect(0, h * 0.7, w, h * 0.3);
+  g.fillStyle = "#120b0e";
+  g.fillRect(w * 0.12, h * 0.46, w * 0.26, h * 0.2);
+  g.fillStyle = "rgba(0,229,255,0.5)";
+  g.fillRect(w * 0.14, h * 0.5, w * 0.18, 2);
+  g.fillStyle = "rgba(239,235,228,0.35)";
+  g.fillRect(w * 0.14, h * 0.55, w * 0.1, 1);
+
+  // silhouette: head and shoulders in front of the light
+  g.fillStyle = "#08040a";
+  g.beginPath();
+  g.ellipse(w * 0.52, h * 0.52, w * 0.062, h * 0.105, 0, 0, Math.PI * 2);
+  g.fill();
+  g.beginPath();
+  g.moveTo(w * 0.38, h);
+  g.quadraticCurveTo(w * 0.43, h * 0.66, w * 0.52, h * 0.64);
+  g.quadraticCurveTo(w * 0.63, h * 0.67, w * 0.68, h);
+  g.closePath();
+  g.fill();
+
+  // rain on the glass
+  g.strokeStyle = "rgba(239,235,228,0.05)";
+  g.lineWidth = 1;
+  for (let i = 0; i < 26; i += 1) {
+    const x = Math.random() * w;
+    const y = Math.random() * h;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(x + 1, y + 6 + Math.random() * 10);
+    g.stroke();
+  }
+
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  cache.set(key, texture);
+  return { texture, aspect: w / h };
+}
+
+let glow: CanvasTexture | null = null;
+
+/** Soft round sprite for street lamps. */
+export function glowTexture(): CanvasTexture {
+  if (glow) return glow;
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const g = canvas.getContext("2d");
+  if (!g) throw new Error("canvas 2d unavailable");
+  const gradient = g.createRadialGradient(32, 32, 1, 32, 32, 31);
+  gradient.addColorStop(0, "rgba(255,255,255,1)");
+  gradient.addColorStop(0.2, "rgba(255,255,255,0.78)");
+  gradient.addColorStop(0.6, "rgba(255,255,255,0.1)");
+  gradient.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = gradient;
+  g.fillRect(0, 0, 64, 64);
+  glow = new CanvasTexture(canvas);
+  glow.colorSpace = SRGBColorSpace;
+  return glow;
+}

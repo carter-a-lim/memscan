@@ -1,0 +1,289 @@
+/* The HUD reports three real things: where you are in the descent (the station
+   nav), how high the camera is (camera.position.y), and how to act (CV, email).
+   Everything else is gone on purpose. */
+
+.hud {
+  display: none;
+}
+
+html[data-mode="descent"] .hud {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+
+html[data-mode="descent"] .hud a {
+  pointer-events: auto;
+}
+
+.hud-top {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  height: var(--top-h);
+  padding: 0 var(--gut) 0 calc(var(--rail-w) + 12px);
+  border-bottom: 1px solid var(--hair);
+  background: linear-gradient(180deg, rgba(5, 2, 10, 0.7), rgba(5, 2, 10, 0));
+  color: var(--paper-55);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.hud-top .brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--paper-55);
+  letter-spacing: 0.22em;
+}
+
+.hud-top .brand b {
+  color: var(--paper);
+  font-weight: 700;
+  letter-spacing: 0.24em;
+}
+
+.hud-top .brand:hover b,
+.hud-top .brand:focus-visible b {
+  color: var(--acid);
+}
+
+.hud-top .rule {
+  flex: 1;
+  height: 1px;
+  min-width: 20px;
+  background: linear-gradient(90deg, var(--hair-acid), var(--hair-magenta) 42%, transparent 76%);
+}
+
+.hud-top .coords {
+  color: var(--paper-34);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------- stations */
+
+.hud-nav {
+  position: absolute;
+  top: 42%;
+  right: clamp(16px, 2.4vw, 30px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transform: translateY(-50%);
+  text-align: right;
+}
+
+.nav-item {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  min-height: 22px;
+  color: var(--paper-55);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  transition: color 200ms var(--ease);
+}
+
+.nav-item .num {
+  color: var(--paper-34);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-item .mark {
+  order: 3;
+  display: block;
+  width: 14px;
+  height: 1px;
+  background: var(--hair-strong);
+  transition: width 220ms var(--ease), background 220ms var(--ease);
+}
+
+.nav-item:hover,
+.nav-item:focus-visible {
+  color: var(--paper);
+}
+
+.nav-item.is-active {
+  color: var(--acid);
+}
+
+.nav-item.is-active .num {
+  color: var(--acid);
+}
+
+.nav-item.is-active .mark {
+  width: 28px;
+  background: var(--acid);
+}
+
+/* ------------------------------------------------------------ altimeter */
+
+.alt-readout {
+  position: absolute;
+  right: clamp(16px, 2.4vw, 30px);
+  bottom: 74px;
+  text-align: right;
+}
+
+.alt-label {
+  display: block;
+  color: var(--paper-34);
+  font-size: 9px;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+}
+
+.alt-number {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.alt-number b {
+  color: var(--acid);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.alt-number span {
+  color: var(--paper-55);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+}
+
+/* ---------------------------------------------------------------- links */
+
+.hud-links {
+  position: absolute;
+  right: var(--gut);
+  bottom: 18px;
+  left: calc(var(--rail-w) + 12px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 20px;
+  color: var(--paper-55);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.hud-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--hair-strong);
+  color: var(--paper-55);
+}
+
+.hud-link:hover,
+.hud-link:focus-visible {
+  border-color: var(--acid);
+  color: var(--acid);
+}
+
+.stations-mini {
+  display: none;
+  gap: 6px;
+  margin-right: auto;
+  color: var(--paper-34);
+}
+
+.stations-mini b {
+  font-weight: 500;
+  color: var(--paper-55);
+}
+
+.stations-mini b.is-active {
+  color: var(--acid);
+}
+
+/* ------------------------------------------------------- billboard door */
+
+.billboard-link {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 41;
+  visibility: hidden;
+  border: 1px solid transparent;
+}
+
+.billboard-link:hover,
+.billboard-link:focus-visible {
+  border-color: var(--acid);
+  outline: none;
+}
+
+/* ------------------------------------------------------------ narrow */
+
+@media (max-width: 1080px) {
+  .hud-nav {
+    display: none;
+  }
+
+  .hud-top {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+
+  .hud-links {
+    right: 20px;
+    left: 20px;
+  }
+
+  .stations-mini {
+    display: flex;
+  }
+
+  .alt-readout {
+    right: 20px;
+    bottom: 64px;
+  }
+}
+
+@media (max-width: 640px) {
+  .hud-top {
+    gap: 10px;
+    font-size: 9px;
+  }
+
+  .hud-top .coords {
+    display: none;
+  }
+
+  .alt-readout {
+    bottom: 58px;
+  }
+
+  .alt-number b {
+    font-size: 18px;
+  }
+
+  .hud-links {
+    bottom: 10px;
+    font-size: 9px;
+    gap: 16px;
+  }
+
+  .hud-link {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+}

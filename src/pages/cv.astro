@@ -1,0 +1,223 @@
+---
+import Base from "../layouts/Base.astro";
+import "../styles/doc.css";
+---
+
+<Base
+  title="CV — Carter Lim"
+  description="Carter Lim's one-page CV: computer engineering at Cal Poly, software and mechatronics work, projects and awards."
+  skipTo="#main"
+  skipLabel="Skip to the CV"
+>
+  <main class="doc" id="main">
+    <div class="doc-bar">
+      <a class="doc-brand" href="/">MEMSCAN // 001</a>
+      <span class="doc-rule" aria-hidden="true"></span>
+      <nav class="doc-actions" aria-label="Document">
+        <button class="doc-btn" type="button" data-print>Print</button>
+        <a class="doc-btn" href="/Technical-Resume-April-2026.pdf" download>Download PDF</a>
+      </nav>
+    </div>
+
+    <header class="doc-head">
+      <h1>Carter Lim</h1>
+      <p class="doc-role">
+        Computer engineering student at Cal Poly. Full-stack and mechatronics, in San Luis Obispo.
+      </p>
+      <ul class="doc-contact">
+        <li><a href="mailto:carter.limster@gmail.com">carter.limster@gmail.com</a></li>
+        <li>
+          <a href="https://www.linkedin.com/in/carter-a-lim" target="_blank" rel="noopener noreferrer"
+            >linkedin.com/in/carter-a-lim</a
+          >
+        </li>
+        <li>
+          <a href="https://github.com/carter-a-lim" target="_blank" rel="noopener noreferrer"
+            >github.com/carter-a-lim</a
+          >
+        </li>
+      </ul>
+    </header>
+
+    <section class="doc-section">
+      <h2>Education</h2>
+      <div>
+        <div class="doc-entry">
+          <div class="doc-entry-head">
+            <h3>California Polytechnic State University</h3>
+            <span>San Luis Obispo · expected Dec 2028</span>
+          </div>
+          <p class="doc-line">
+            B.S. in Computer Engineering, class of 2029. Major GPA 4.0, Dean's List twice.
+          </p>
+          <p class="doc-line">
+            Coursework: data structures, introduction to HDL and digital design, computer systems,
+            system software mechanics.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="doc-section">
+      <h2>Experience</h2>
+      <div>
+        <div class="doc-entry">
+          <div class="doc-entry-head">
+            <h3>Deep24 (YC W24) — Builder Fellow</h3>
+            <span>Remote · Jun 2026 – Aug 2026</span>
+          </div>
+          <ul class="doc-bullets">
+            <li>
+              Built an iOS app and a mobile Safari extension with React Native, Expo and EAS.
+            </li>
+            <li>Led marketing and outreach alongside development.</li>
+          </ul>
+        </div>
+
+        <div class="doc-entry">
+          <div class="doc-entry-head">
+            <h3>Spread Goodness — Software Engineering Intern</h3>
+            <span>Remote · Nov 2025 – Jun 2026</span>
+          </div>
+          <ul class="doc-bullets">
+            <li>
+              Built an early-adopter payment flow for an education conference pilot, integrating
+              Stripe with Google Apps Script, Sheets and Firebase.
+            </li>
+            <li>
+              Led a teacher and school dashboard in Docker; cut Firebase calls by 10x and shipped
+              PWA support with a mobile UI revamp.
+            </li>
+          </ul>
+        </div>
+
+        <div class="doc-entry">
+          <div class="doc-entry-head">
+            <h3>Cal Poly CodeBox — Software Engineer</h3>
+            <span>San Luis Obispo · Oct 2025 – May 2026</span>
+          </div>
+          <ul class="doc-bullets">
+            <li>
+              Engineered a serverless username generator on Supabase Edge Functions for onboarding
+              handle suggestions.
+            </li>
+            <li>
+              Designed PostgreSQL availability checks that keep fast and prevent username
+              collisions.
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="doc-section">
+      <h2>Projects</h2>
+      <div>
+        <div class="doc-entry">
+          <div class="doc-entry-head">
+            <h3>Mustang Market — mustang-market.com</h3>
+            <span>Jan 2026 – present</span>
+          </div>
+          <ul class="doc-bullets">
+            <li>
+              Led three people building a student marketplace site and mobile apps on React,
+              Firebase and Vercel.
+            </li>
+            <li>
+              Planned, built, launched and marketed it in two weeks: 3,000+ visitors and 500+ users
+              in the first ten days.
+            </li>
+          </ul>
+        </div>
+
+        <div class="doc-entry">
+          <div class="doc-entry-head">
+            <h3>Vocaview — vocaview.com</h3>
+            <span>Jul 2025 – present</span>
+          </div>
+          <ul class="doc-bullets">
+            <li>
+              Shipped a Chrome extension, mobile app and website on Cloudflare Pages, React,
+              Supabase and a self-hosted VPS, including cross-site auth and production telemetry.
+            </li>
+            <li>
+              Built subtitle translation on Supabase Edge Functions and Groq with fallbacks,
+              caching, rate limits and daily quotas.
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="doc-section">
+      <h2>Leadership</h2>
+      <div>
+        <div class="doc-entry">
+          <div class="doc-entry-head">
+            <h3>Treasurer and Embedded Systems Lead — Cal Poly Mechatronics Club</h3>
+            <span>Jul 2026 – present</span>
+          </div>
+          <ul class="doc-bullets">
+            <li>
+              Founding member handling budgets; taught incoming members Arduino, circuitry and C++;
+              led a subteam building the PCB for a laser tag vest and blaster.
+            </li>
+          </ul>
+        </div>
+
+        <div class="doc-entry">
+          <div class="doc-entry-head">
+            <h3>First place — Cal Poly 2025 Elevator Pitch Competition</h3>
+            <span>Nov 2025</span>
+          </div>
+          <ul class="doc-bullets">
+            <li>
+              Pitched Communicare, an AI communication coach, to industry judges; $1,000 in seed
+              funding.
+            </li>
+          </ul>
+        </div>
+
+        <div class="doc-entry">
+          <div class="doc-entry-head">
+            <h3>Cal Poly x Ironsite 2026 Construction Innovation Challenge</h3>
+            <span>May 2026</span>
+          </div>
+          <ul class="doc-bullets">
+            <li>
+              Won $10,000 for HotHead, a heat-stress detecting hardhat for construction workers.
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="doc-section">
+      <h2>Skills</h2>
+      <div class="doc-skills">
+        <p><b>Languages</b> Python, C, Arduino C++, JavaScript, TypeScript, RISC-V assembly.</p>
+        <p>
+          <b>Web and cloud</b> React, Firebase, Supabase, Vercel, Cloudflare, Docker, Git, Google
+          Cloud.
+        </p>
+        <p><b>Engineering and CAD</b> SolidWorks, AutoCAD, Vivado, Xcode, EAS, Chrome DevTools.</p>
+        <p><b>Hardware</b> Raspberry Pi, Arduino, breadboarding, ArduPilot, FPGA.</p>
+      </div>
+    </section>
+
+    <p class="doc-note">
+      TODO(carter) — confirm the April 2026 résumé is current. Source: Technical-Resume-April-2026.pdf.
+    </p>
+
+    <footer class="doc-foot">
+      <span>Print this page for a one-sheet</span>
+      <a href="/">Back to the descent</a>
+      <a href="mailto:carter.limster@gmail.com">carter.limster@gmail.com</a>
+    </footer>
+  </main>
+
+  <script>
+    const button = document.querySelector<HTMLButtonElement>("[data-print]");
+    button?.addEventListener("click", () => window.print());
+  </script>
+</Base>

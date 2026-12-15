@@ -1,0 +1,306 @@
+import { useMemo } from "react";
+import {
+  AdditiveBlending,
+  BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
+  DoubleSide,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  Object3D,
+  PlaneGeometry,
+  Points,
+  PointsMaterial,
+  ConeGeometry,
+  InstancedMesh,
+  SphereGeometry
+} from "three";
+import {
+  CREEK_Z,
+  END_Z,
+  WINDOW_X,
+  WINDOW_Y,
+  roadCenter
+} from "./config";
+import { glowTexture, windowInteriorTexture } from "./textures";
+
+
+const unit = new BoxGeometry(1, 1, 1);
+
+const DARK = new MeshBasicMaterial({ color: 0x06040c });
+const WALL = new MeshBasicMaterial({ color: 0x0b0713 });
+const STONE = new MeshBasicMaterial({ color: 0x6d4b2e });
+const STONE_LIGHT = new MeshBasicMaterial({ color: 0x8a6136 });
+const METAL = new MeshBasicMaterial({ color: 0x120c17 });
+const BRIDGE = new MeshBasicMaterial({ color: 0x0d0912 });
+const HILL = new MeshBasicMaterial({ color: 0x050309, fog: false });
+
+function box(
+  material: MeshBasicMaterial,
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  rotY = 0
+) {
+  const mesh = new Mesh(unit, material);
+  mesh.scale.set(w, h, d);
+  mesh.position.set(x, y, z);
+  mesh.rotation.y = rotY;
+  return mesh;
+}
+
+/** Mission San Luis Obispo: nave, porch, bell tower, a lit arch. */
+function mission() {
+  const group = new Group();
+  group.name = "mission";
+  const cx = 40;
+  const cz = -78;
+
+  group.add(box(STONE, 15, 8.6, 26, cx, 4.3, cz));
+  group.add(box(STONE_LIGHT, 16, 0.7, 27, cx, 8.9, cz));
+
+  for (let i = 0; i < 5; i += 1) {
+    group.add(box(STONE_LIGHT, 0.8, 3.6, 0.8, cx - 6.4 + i * 3.2, 1.8, cz + 14.4));
+  }
+  group.add(box(STONE_LIGHT, 15.4, 0.6, 3.2, cx, 3.9, cz + 14.4));
+
+  group.add(box(STONE_LIGHT, 5.2, 17, 5.2, cx - 8.2, 8.5, cz + 12.2));
+  group.add(box(STONE, 6.2, 1.1, 6.2, cx - 8.2, 17.6, cz + 12.2));
+  const roof = new Mesh(new ConeGeometry(4.4, 3.6, 4), STONE);
+  roof.position.set(cx - 8.2, 19.9, cz + 12.2);
+  roof.rotation.y = Math.PI / 4;
+  group.add(roof);
+
+  const arch = new Mesh(
+    new PlaneGeometry(2.1, 3.6),
+    new MeshBasicMaterial({ color: 0xff9a3d, toneMapped: true, side: DoubleSide })
+  );
+  arch.position.set(cx - 8.2, 12.4, cz + 14.8);
+  group.add(arch);
+
+  return group;
+}
+
+/** The railroad trestle, running along a street west of downtown. */
+function trestle() {
+  const group = new Group();
+  group.name = "trestle";
+  const x = -62.5;
+  const deckY = 9.4;
+  const segments: Array<[number, number]> = [];
+  for (let z = -250; z <= 250; z += 26) segments.push([x, z]);
+
+  const deck = new InstancedMesh(new BoxGeometry(5.4, 1.3, 26), METAL, segments.length);
+  const pier = new InstancedMesh(new BoxGeometry(1.7, deckY, 1.7), METAL, segments.length);
+  const dummy = new Object3D();
+
+  segments.forEach(([px, pz], i) => {
+    dummy.position.set(px, deckY, pz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    deck.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(px, deckY / 2, pz - 11);
+    dummy.updateMatrix();
+    pier.setMatrixAt(i, dummy.matrix);
+  });
+  deck.instanceMatrix.needsUpdate = true;
+  pier.instanceMatrix.needsUpdate = true;
+  deck.frustumCulled = false;
+  pier.frustumCulled = false;
+  group.add(deck, pier);
+
+  const lights: number[] = [];
+  for (let z = -250; z <= 250; z += 78) lights.push(x, deckY + 1, z);
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new BufferAttribute(new Float32Array(lights), 3));
+  const points = new Points(
+    geo,
+    new PointsMaterial({
+      color: 0xff9a3d,
+      size: 1.6,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      blending: AdditiveBlending,
+      toneMapped: false
+    })
+  );
+  group.add(points);
+
+  return group;
+}
+
+/** Low creek bridges on the cross streets. */
+function creekBridges() {
+  const spans: number[] = [];
+  for (let i = -6; i <= 6; i += 1) spans.push(roadCenter(i));
+  const group = new Group();
+  const deck = new InstancedMesh(new BoxGeometry(8.6, 0.45, 9.2), BRIDGE, spans.length);
+  const rail = new InstancedMesh(new BoxGeometry(0.12, 0.9, 9.2), METAL, spans.length * 2);
+  const dummy = new Object3D();
+
+  spans.forEach((x, i) => {
+    dummy.position.set(x, 0.22, CREEK_Z);
+    dummy.updateMatrix();
+    deck.setMatrixAt(i, dummy.matrix);
+
+    for (const side of [-1, 1]) {
+      dummy.position.set(x + side * 4.2, 0.85, CREEK_Z);
+      dummy.updateMatrix();
+      rail.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix);
+    }
+  });
+  deck.instanceMatrix.needsUpdate = true;
+  rail.instanceMatrix.needsUpdate = true;
+  deck.frustumCulled = false;
+  rail.frustumCulled = false;
+  group.add(deck, rail);
+  return group;
+}
+
+/** Hills at the edge of town: the negative space the skyline needs. */
+function hills() {
+  const group = new Group();
+  const geo = new SphereGeometry(1, 20, 10);
+  const ridges: Array<[number, number, number, number, number]> = [
+    [0, 560, 420, 96, 150],
+    [260, 500, 320, 84, 130],
+    [-300, 520, 360, 88, 140],
+    [520, 120, 300, 72, 220],
+    [-520, 60, 340, 80, 210],
+    [140, -560, 400, 92, 150],
+    [-220, -520, 340, 80, 130]
+  ];
+  for (const [x, z, w, h, d] of ridges) {
+    const ridge = new Mesh(geo, HILL);
+    ridge.position.set(x, -h * 0.55, z);
+    ridge.scale.set(w, h, d);
+    group.add(ridge);
+  }
+  return group;
+}
+
+/** Street lamps have a pole and a head, so the bloom has a body. */
+function lamps() {
+  const group = new Group();
+  const spots: Array<[number, number, number]> = [];
+  for (let z = 70; z > -24; z -= 16) {
+    spots.push([0.55, 7.6, z], [6.45, 7.6, z]);
+  }
+  for (let x = -40; x < 40; x += 13) {
+    spots.push([x, 7.6, -18.4]);
+  }
+
+  const poles = new InstancedMesh(new BoxGeometry(0.14, 7.6, 0.14), METAL, spots.length);
+  const heads = new InstancedMesh(new BoxGeometry(0.16, 0.18, 0.9), METAL, spots.length);
+  const dummy = new Object3D();
+  const colors = new Float32Array(spots.length * 3);
+  const positions = new Float32Array(spots.length * 3);
+
+  spots.forEach(([x, y, z], i) => {
+    dummy.position.set(x, y / 2, z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    poles.setMatrixAt(i, dummy.matrix);
+
+    const toward = x < 3.5 ? 1 : -1;
+    dummy.position.set(x + toward * 0.5, y - 0.1, z);
+    dummy.updateMatrix();
+    heads.setMatrixAt(i, dummy.matrix);
+
+    positions[i * 3 + 0] = x + toward * 0.5;
+    positions[i * 3 + 1] = y - 0.2;
+    positions[i * 3 + 2] = z;
+    colors[i * 3 + 0] = 1;
+    colors[i * 3 + 1] = 0.6;
+    colors[i * 3 + 2] = 0.24;
+  });
+
+  poles.instanceMatrix.needsUpdate = true;
+  heads.instanceMatrix.needsUpdate = true;
+  poles.frustumCulled = false;
+  heads.frustumCulled = false;
+  group.add(poles, heads);
+
+  const glowGeo = new BufferGeometry();
+  glowGeo.setAttribute("position", new BufferAttribute(positions, 3));
+  glowGeo.setAttribute("color", new BufferAttribute(colors, 3));
+  const glow = new Points(
+    glowGeo,
+    new PointsMaterial({
+      size: 0.5,
+      map: glowTexture(),
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+      blending: AdditiveBlending,
+      toneMapped: false,
+      sizeAttenuation: true
+    })
+  );
+  glow.frustumCulled = false;
+  group.add(glow);
+
+  return group;
+}
+
+/** The lit window the descent lands on: wall, frame, room, spill. */
+function litWindow() {
+  const group = new Group();
+  group.name = "window";
+
+  const { texture } = windowInteriorTexture();
+  const glass = new Mesh(
+    new PlaneGeometry(7.2, 4.3),
+    new MeshBasicMaterial({ map: texture, toneMapped: false })
+  );
+  glass.position.set(WINDOW_X, WINDOW_Y, END_Z + 0.06);
+  group.add(glass);
+
+  const frame = new Group();
+  frame.add(box(WALL, 7.6, 0.18, 0.22, WINDOW_X, WINDOW_Y + 2.24, END_Z + 0.08));
+  frame.add(box(WALL, 7.6, 0.18, 0.22, WINDOW_X, WINDOW_Y - 2.24, END_Z + 0.08));
+  frame.add(box(WALL, 0.18, 4.6, 0.22, WINDOW_X - 3.7, WINDOW_Y, END_Z + 0.08));
+  frame.add(box(WALL, 0.18, 4.6, 0.22, WINDOW_X + 3.7, WINDOW_Y, END_Z + 0.08));
+  frame.add(box(WALL, 0.09, 4.3, 0.13, WINDOW_X, WINDOW_Y, END_Z + 0.09));
+  frame.add(box(WALL, 7.2, 0.09, 0.13, WINDOW_X, WINDOW_Y, END_Z + 0.09));
+  frame.add(box(WALL, 8, 0.24, 0.55, WINDOW_X, WINDOW_Y - 2.38, END_Z + 0.2));
+  group.add(frame);
+
+  const spill = new Mesh(
+    new PlaneGeometry(4.5, 5.5),
+    new MeshBasicMaterial({
+      map: glowTexture(),
+      color: 0xffb066,
+      transparent: true,
+      opacity: 0.09,
+      depthWrite: false,
+      blending: AdditiveBlending,
+      toneMapped: false
+    })
+  );
+  spill.rotation.x = -Math.PI / 2;
+  spill.position.set(WINDOW_X, 0.03, END_Z + 3.2);
+  group.add(spill);
+
+  return group;
+}
+
+export function Landmarks() {
+  const group = useMemo(() => {
+    const root = new Group();
+    root.name = "landmarks";
+    root.add(mission(), trestle(), creekBridges(), hills(), lamps(), litWindow());
+    return root;
+  }, []);
+
+  return <primitive object={group} />;
+}

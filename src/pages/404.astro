@@ -1,0 +1,39 @@
+---
+import Base from "../layouts/Base.astro";
+import "../styles/doc.css";
+---
+
+<Base
+  title="404 — Carter Lim"
+  description="This page does not exist. MEMSCAN is one page with three stations."
+  skipTo="#main"
+  skipLabel="Skip to the message"
+>
+  <main class="doc" id="main">
+    <div class="doc-bar">
+      <a class="doc-brand" href="/">MEMSCAN // 001</a>
+      <span class="doc-rule" aria-hidden="true"></span>
+      <nav class="doc-actions" aria-label="Document">
+        <a class="doc-btn" href="/">Back to the descent</a>
+        <a class="doc-btn" href="/cv">CV</a>
+      </nav>
+    </div>
+
+    <div class="notfound">
+      <p class="code" aria-hidden="true">404</p>
+      <h1>This page does not exist.</h1>
+      <p>
+        MEMSCAN is one page with three stations: orbit, the district, and the street. Everything
+        else is a wrong turn.
+      </p>
+      <div class="doc-actions">
+        <a class="doc-btn" href="/">Back to the descent</a>
+        <a class="doc-btn" href="/cv">CV</a>
+      </div>
+    </div>
+
+    <footer class="doc-foot">
+      <span>San Luis Obispo · 35.28N 120.66W</span>
+    </footer>
+  </main>
+</Base>

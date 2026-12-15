@@ -1,0 +1,280 @@
+import { useEffect, useMemo, useRef } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import Lenis from "lenis";
+import { Color, FogExp2, PerspectiveCamera, Vector3 } from "three";
+import {
+  APPROACH_Z,
+  FOG_ORBIT,
+  FOG_COLOR,
+  LOOK_END,
+  ORBIT_ALT,
+  STREET_ALT,
+  STREET_X,
+  STREET_Z,
+  altitudeAt,
+  clamp,
+  fogAt,
+  fovAt,
+  smoothstep
+} from "./config";
+import { sceneState } from "./state";
+import type { MemscanFx } from "./fx";
+
+interface RigDom {
+  stations: HTMLElement[];
+  navs: HTMLElement[];
+  mini: HTMLElement[];
+  altValue: HTMLElement | null;
+  billboard: HTMLElement | null;
+}
+
+const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+
+export function Descent({ fx }: { fx: MemscanFx }) {
+  const camera = useThree((state) => state.camera);
+  const scene = useThree((state) => state.scene);
+
+  const lenis = useRef<Lenis | null>(null);
+  const dom = useRef<RigDom | null>(null);
+  const lastStation = useRef(-1);
+  const lastAlt = useRef(-999);
+  const lastK = useRef(-1);
+  const lastPanel = useRef<number[]>([9, 9, 9]);
+  const ready = useRef(false);
+  const forward = useRef(new Vector3());
+  const fogColor = useMemo(() => new Color(FOG_COLOR), []);
+  const FOG_STREET = useMemo(() => new Color(FOG_COLOR), []);
+  const FOG_HIGH = useMemo(() => new Color(FOG_ORBIT), []);
+  const toWindow = useRef(new Vector3());
+  const projected = useRef(new Vector3());
+
+  useEffect(() => {
+    const stations = Array.from(document.querySelectorAll<HTMLElement>(".station"));
+    const navs = Array.from(document.querySelectorAll<HTMLElement>(".nav-item[data-station]"));
+    const mini = Array.from(document.querySelectorAll<HTMLElement>(".stations-mini b"));
+    const altValue = document.getElementById("alt-value");
+    const billboard = document.getElementById("billboard-link");
+
+    dom.current = { stations, navs, mini, altValue, billboard };
+
+    const maxScroll = () =>
+      Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+
+    const jump = (index: number) => {
+      const target = (index / 2) * maxScroll();
+      lenis.current?.scrollTo(target, { duration: 1.15, easing: easeInOut });
+    };
+
+    const smooth = new Lenis({
+      lerp: 0.1,
+      wheelMultiplier: 1,
+      touchMultiplier: 1.5,
+      smoothWheel: true
+    });
+    lenis.current = smooth;
+    sceneState.k = clamp(window.scrollY / maxScroll());
+
+    const onNavClick = (event: Event) => {
+      event.preventDefault();
+      const element = event.currentTarget as HTMLElement;
+      const index = Number(element.dataset.station);
+      if (Number.isFinite(index)) jump(clamp(index, 0, 2));
+    };
+    navs.forEach((nav) => nav.addEventListener("click", onNavClick));
+
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const index = sceneState.station;
+      if (event.key === "ArrowDown" || event.key === "PageDown") {
+        event.preventDefault();
+        jump(clamp(index + 1, 0, 2));
+      } else if (event.key === "ArrowUp" || event.key === "PageUp") {
+        event.preventDefault();
+        jump(clamp(index - 1, 0, 2));
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        jump(0);
+      } else if (event.key === "End") {
+        event.preventDefault();
+        jump(2);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+
+    return () => {
+      navs.forEach((nav) => nav.removeEventListener("click", onNavClick));
+      window.removeEventListener("keydown", onKey);
+      smooth.destroy();
+      lenis.current = null;
+    };
+  }, []);
+
+  useFrame((state, rawDelta) => {
+    const root = document.documentElement;
+    if (root.dataset.mode !== "descent") return;
+
+    const delta = Math.min(rawDelta, 0.1);
+    lenis.current?.raf(performance.now());
+
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    const target = max > 0 ? clamp(window.scrollY / max) : 0;
+    const ease = 1 - Math.pow(0.94, delta * 60);
+    sceneState.k += (target - sceneState.k) * ease;
+
+    const k = sceneState.k;
+    const time = state.clock.elapsedTime;
+
+    // Position: orbit over the grid, slide to the street, drop, step to the window.
+    const orbitAngle = 0.8 + time * 0.006;
+    const orbitX = Math.cos(orbitAngle) * 55;
+    const orbitZ = Math.sin(orbitAngle) * 55;
+    const slide = smoothstep(0.03, 0.42, k);
+    const approach = smoothstep(0.82, 1, k);
+
+    const x = orbitX + (STREET_X - orbitX) * slide;
+    const z = orbitZ + (STREET_Z - orbitZ) * slide + (APPROACH_Z - STREET_Z) * approach;
+    const y = altitudeAt(k);
+
+    camera.position.set(x, y, z);
+
+    // Direction: near vertical at orbit, opening to the street, then the window.
+    const yaw = (10 * smoothstep(0.1, 0.9, k) * Math.PI) / 180;
+    const pitch = ((-88 + 86 * smoothstep(0.1, 0.95, k)) * Math.PI) / 180;
+    forward.current.set(
+      Math.sin(yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+      -Math.cos(yaw) * Math.cos(pitch)
+    );
+    toWindow.current.set(
+      LOOK_END.x - camera.position.x,
+      LOOK_END.y - camera.position.y,
+      LOOK_END.z - camera.position.z
+    );
+    toWindow.current.normalize();
+    forward.current.lerp(toWindow.current, smoothstep(0.9, 1, k)).normalize();
+
+    camera.lookAt(
+      camera.position.x + forward.current.x,
+      camera.position.y + forward.current.y,
+      camera.position.z + forward.current.z
+    );
+
+    const fov = fovAt(k);
+    if (camera instanceof PerspectiveCamera && Math.abs(camera.fov - fov) > 0.01) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
+
+    const fog = fogAt(y);
+    sceneState.fog = fog;
+    sceneState.lift = Math.pow(clamp(y / ORBIT_ALT), 1.6);
+    sceneState.alt = y;
+    if (scene.fog instanceof FogExp2) {
+      scene.fog.density = fog;
+      fogColor.lerpColors(FOG_STREET, FOG_HIGH, Math.pow(clamp(y / ORBIT_ALT), 0.6));
+      scene.fog.color.copy(fogColor);
+    }
+
+    const station = Math.round(clamp(k) * 2);
+    if (lastStation.current !== station) {
+      const first = lastStation.current < 0;
+      lastStation.current = station;
+      sceneState.station = station;
+      if (!first) sceneState.glitch = 0.9;
+
+      dom.current?.navs.forEach((nav, index) => {
+        nav.classList.toggle("is-active", index === station);
+      });
+      dom.current?.mini.forEach((item, index) => {
+        item.classList.toggle("is-active", index === station);
+      });
+      dom.current?.stations.forEach((el, index) => {
+        if (index === station) el.removeAttribute("inert");
+        else el.setAttribute("inert", "");
+      });
+    }
+
+    sceneState.glitch = Math.max(0, sceneState.glitch - delta * 2.8);
+    fx.set("uTime", time);
+    fx.set("uGlitch", Math.min(1, sceneState.glitch));
+    fx.set("uAberration", 0.0007);
+
+    const rig = dom.current;
+    if (rig) {
+      const focus = clamp(k) * 2;
+      for (let i = 0; i < rig.stations.length; i += 1) {
+        const el = rig.stations[i];
+        const d = i - focus;
+        const ad = Math.abs(d);
+
+        if (ad >= 1.02) {
+          if (lastPanel.current[i] !== 0) {
+            el.style.opacity = "0";
+            el.style.visibility = "hidden";
+            el.style.pointerEvents = "none";
+            lastPanel.current[i] = 0;
+          }
+          continue;
+        }
+
+        const rounded = Math.round(d * 1000) / 1000;
+        if (lastPanel.current[i] === rounded) continue;
+        lastPanel.current[i] = rounded;
+
+        const opacity = Math.pow(Math.max(0, 1 - ad * 1.02), 1.55);
+        el.style.visibility = "visible";
+        el.style.opacity = opacity.toFixed(3);
+        el.style.transform = `translate3d(0, ${(d * 230).toFixed(1)}px, 0) scale(${(1 - ad * 0.015).toFixed(3)})`;
+        el.style.filter = `blur(${Math.min(ad * 3, 3).toFixed(2)}px) brightness(${(1 - ad * 0.08).toFixed(3)})`;
+        el.style.pointerEvents = opacity > 0.55 ? "auto" : "none";
+      }
+
+      const alt = Math.max(1, Math.round(camera.position.y));
+      if (alt !== lastAlt.current) {
+        lastAlt.current = alt;
+        if (rig.altValue) rig.altValue.textContent = String(alt);
+      }
+
+      if (Math.abs(k - lastK.current) > 0.0008) {
+        lastK.current = k;
+        root.style.setProperty("--k", k.toFixed(4));
+      }
+
+      if (rig.billboard) {
+        if (sceneState.billboard) {
+          sceneState.billboard.getWorldPosition(projected.current);
+          const distance = camera.position.distanceTo(projected.current);
+          projected.current.project(camera);
+          const visible =
+            projected.current.z < 1 &&
+            Math.abs(projected.current.x) < 0.95 &&
+            Math.abs(projected.current.y) < 0.95 &&
+            distance > 4;
+          if (visible) {
+            const px = (projected.current.x * 0.5 + 0.5) * window.innerWidth;
+            const py = (-projected.current.y * 0.5 + 0.5) * window.innerHeight;
+            const height = Math.min(120, Math.max(44, 1500 / distance));
+            const width = height * 2.35;
+            rig.billboard.style.transform = `translate3d(${(px - width / 2).toFixed(1)}px, ${(py - height / 2).toFixed(1)}px, 0)`;
+            rig.billboard.style.width = `${width.toFixed(1)}px`;
+            rig.billboard.style.height = `${height.toFixed(1)}px`;
+            rig.billboard.style.visibility = "visible";
+          } else {
+            rig.billboard.style.visibility = "hidden";
+          }
+        } else {
+          rig.billboard.style.visibility = "hidden";
+        }
+      }
+
+      if (!ready.current) {
+        ready.current = true;
+        requestAnimationFrame(() => {
+          root.dataset.city = "ready";
+        });
+      }
+    }
+  });
+
+  return null;
+}

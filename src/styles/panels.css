@@ -1,0 +1,334 @@
+/* --------------------------------------------------------------- panel */
+
+.panel {
+  position: relative;
+  width: var(--panel-w);
+  --edge-color: var(--hair-acid);
+}
+
+.station-district .panel {
+  --edge-color: var(--hair-magenta);
+}
+
+.panel-clip {
+  position: relative;
+  padding: 1px;
+  background: var(--edge-color);
+  clip-path: var(--cut-clip);
+}
+
+.panel-in {
+  position: relative;
+  container-type: inline-size;
+  padding: clamp(22px, 4.6cqw, 30px) clamp(20px, 5.2cqw, 34px) clamp(22px, 4.6cqw, 30px);
+  background: linear-gradient(162deg, rgba(14, 8, 22, 0.95) 0%, rgba(7, 3, 12, 0.965) 62%, rgba(10, 4, 16, 0.96) 100%);
+  clip-path: var(--cut-clip);
+  backdrop-filter: blur(2px);
+}
+
+.panel-in::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    var(--acid) 0 18%,
+    var(--magenta) 18% 44%,
+    var(--cyan) 44% 56%,
+    rgba(239, 235, 228, 0.07) 56%
+  );
+}
+
+.station-district .panel-in::before {
+  background: linear-gradient(
+    90deg,
+    var(--magenta) 0 24%,
+    var(--acid) 24% 48%,
+    var(--cyan) 48% 60%,
+    rgba(239, 235, 228, 0.07) 60%
+  );
+}
+
+/* the 45 degree hairline at the two cut corners, drawn as a path */
+.edge {
+  position: absolute;
+  width: 17px;
+  height: 17px;
+  color: var(--edge-color);
+  pointer-events: none;
+}
+
+.edge-tr {
+  top: -0.5px;
+  right: -0.5px;
+}
+
+.edge-bl {
+  bottom: -0.5px;
+  left: -0.5px;
+  transform: rotate(180deg);
+}
+
+/* --------------------------------------------------------- station index */
+
+.station-no {
+  display: none;
+}
+
+html[data-mode="descent"] .station-no {
+  display: block;
+  position: absolute;
+  top: 50%;
+  left: calc(var(--rail-w) + 2px);
+  transform: translateY(-50%);
+  writing-mode: vertical-rl;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.34em;
+  color: var(--acid);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------------- display */
+
+.display {
+  margin: 0;
+  font-size: clamp(2.7rem, 19cqw, 6.1rem);
+  line-height: 0.86;
+  font-weight: 700;
+  letter-spacing: -0.012em;
+  text-transform: uppercase;
+  color: var(--paper);
+}
+
+.display--m {
+  font-size: clamp(2.1rem, 13.6cqw, 4.4rem);
+  line-height: 0.94;
+}
+
+.display-line {
+  display: block;
+  position: relative;
+  isolation: isolate;
+}
+
+.chroma::before,
+.chroma::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  text-transform: uppercase;
+  letter-spacing: inherit;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.chroma::before {
+  color: var(--magenta);
+  transform: translateX(-1.5px);
+}
+
+.chroma::after {
+  color: var(--cyan);
+  transform: translateX(1.5px);
+}
+
+.display-accent {
+  display: block;
+  padding-left: 0.42em;
+  color: var(--acid);
+}
+
+.display-accent::after {
+  content: "";
+  display: inline-block;
+  width: 0.62em;
+  height: 0.072em;
+  margin-left: 0.1em;
+  vertical-align: 0.06em;
+  background: var(--acid);
+}
+
+/* ------------------------------------------------------------------ copy */
+
+.roles {
+  margin-top: 18px;
+  color: var(--paper-55);
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+.lede {
+  margin-top: 14px;
+  max-width: 46ch;
+  color: var(--paper-88);
+  font-size: 1.02rem;
+  line-height: 1.6;
+}
+
+.lede + .lede {
+  margin-top: 10px;
+}
+
+.lede b {
+  color: var(--paper);
+  font-weight: 700;
+}
+
+.kv {
+  margin-top: 18px;
+  border-top: 1px solid var(--hair);
+}
+
+.kv > div {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 16px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--hair);
+}
+
+.kv dt {
+  color: var(--paper-55);
+  font-size: 10.5px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.kv dd {
+  margin: 0;
+  color: var(--paper);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.todo {
+  margin-top: 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--sodium);
+  color: var(--sodium);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* ----------------------------------------------------------------- links */
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hair);
+}
+
+.links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--hair-strong);
+  color: var(--paper-70);
+  font-size: 10.5px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.links a:hover,
+.links a:focus-visible {
+  border-color: var(--acid);
+  color: var(--acid);
+}
+
+.mail {
+  display: inline-block;
+  max-width: 100%;
+  margin-top: 18px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--hair-strong);
+  font-size: clamp(1rem, 4.9cqw, 1.42rem);
+  font-weight: 700;
+  letter-spacing: -0.005em;
+  overflow-wrap: anywhere;
+}
+
+.mail span {
+  color: var(--acid);
+}
+
+.mail:hover,
+.mail:focus-visible {
+  border-color: var(--acid);
+}
+
+/* ------------------------------------------------------------ responsive */
+
+@media (max-width: 1080px) {
+  .station-no {
+    display: none !important;
+  }
+}
+
+@media (max-width: 900px) {
+  .panel {
+    width: 100%;
+  }
+
+  .panel-in {
+    padding: 20px 20px 22px;
+    backdrop-filter: none;
+  }
+
+  .display {
+    font-size: clamp(2.15rem, 12.4vw, 3.6rem);
+  }
+
+  .display--m {
+    font-size: clamp(1.85rem, 9.4vw, 2.9rem);
+  }
+
+  .roles {
+    margin-top: 14px;
+    font-size: 13px;
+  }
+
+  .lede {
+    font-size: 16px;
+    line-height: 1.58;
+  }
+
+  .mail {
+    display: flex;
+    align-items: center;
+    min-height: 46px;
+    font-size: clamp(1rem, 4.6vw, 1.24rem);
+    padding: 6px 0;
+  }
+
+  .links {
+    margin-top: 18px;
+    padding-top: 12px;
+    gap: 4px 18px;
+  }
+
+  .links a {
+    min-width: 44px;
+    min-height: 46px;
+    justify-content: center;
+    padding: 0 4px;
+    font-size: 10px;
+  }
+
+  .kv > div {
+    grid-template-columns: 78px 1fr;
+    gap: 12px;
+  }
+
+  .todo {
+    font-size: 9.5px;
+  }
+}

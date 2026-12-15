@@ -1,0 +1,44 @@
+:root {
+  color-scheme: dark;
+
+  --void: #05020a;
+  --void-2: #0a0412;
+  --paper: #efebe4;
+  --acid: #fcee0a;
+  --magenta: #ff2a6d;
+  --cyan: #00e5ff;
+  --sodium: #ff9a3d;
+
+  --paper-88: rgba(239, 235, 228, 0.88);
+  --paper-70: rgba(239, 235, 228, 0.7);
+  --paper-55: rgba(239, 235, 228, 0.55);
+  --paper-34: rgba(239, 235, 228, 0.34);
+
+  --hair: rgba(239, 235, 228, 0.13);
+  --hair-strong: rgba(239, 235, 228, 0.24);
+  --hair-acid: rgba(252, 238, 10, 0.34);
+  --hair-magenta: rgba(255, 42, 109, 0.34);
+
+  --step: 8px;
+  --gut: clamp(20px, 6.2vw, 104px);
+  --panel-w: min(33rem, 47vw);
+  --cut: 16px;
+  --cut-clip: polygon(
+    0 0,
+    calc(100% - var(--cut)) 0,
+    100% var(--cut),
+    100% 100%,
+    var(--cut) 100%,
+    0 calc(100% - var(--cut))
+  );
+
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --dur: 280ms;
+  --dur-slow: 320ms;
+
+  --font: "Chakra Petch", "Bahnschrift", "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+
+  --top-h: 56px;
+  --bottom-h: 64px;
+  --rail-w: 64px;
+}
