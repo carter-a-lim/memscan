@@ -1,4 +1,4 @@
-import { Component, useMemo, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from "react";
 import { Canvas } from "@react-three/fiber";
 import { ACESFilmicToneMapping } from "three";
 import { Buildings } from "./city/Buildings";
@@ -32,6 +32,42 @@ class StageGuard extends Component<{ children: ReactNode }, { failed: boolean }>
   }
 }
 
+/** Sky, ground, lamps and the lit window paint on the first frame; the dense
+ *  city follows one frame later, so the canvas has content immediately. */
+function Stage({ fx }: { fx: MemscanFx }) {
+  const [full, setFull] = useState(false);
+
+  useEffect(() => {
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => setFull(true));
+    });
+    return () => {
+      cancelAnimationFrame(outer);
+      cancelAnimationFrame(inner);
+    };
+  }, []);
+
+  return (
+    <>
+      <Sky />
+      <Ground />
+      <Landmarks />
+      {full && (
+        <>
+          <Buildings />
+          <Traffic />
+          <Rain />
+          <Beacons />
+          <Signs />
+        </>
+      )}
+      <Descent fx={fx} />
+      <Post fx={fx} />
+    </>
+  );
+}
+
 export default function CityStage() {
   const fx = useMemo(() => new MemscanFx(), []);
   const [dpr, setDpr] = useState(() => (isMobile() ? 1.25 : 1.65));
@@ -43,7 +79,7 @@ export default function CityStage() {
         style={{ pointerEvents: "none", touchAction: "auto" }}
         gl={{
           antialias: false,
-          alpha: false,
+          alpha: true,
           stencil: false,
           depth: true,
           powerPreference: "high-performance"
@@ -52,7 +88,7 @@ export default function CityStage() {
         onCreated={({ gl, scene, camera }) => {
           gl.toneMapping = ACESFilmicToneMapping;
           gl.toneMappingExposure = 0.94;
-          gl.setClearColor(0x05020a, 1);
+          gl.setClearColor(0x000000, 0);
           // Compile shader programs off the critical path where the browser
           // can do it in parallel, so the first painted frame is not the
           // moment six programs compile.
@@ -84,16 +120,7 @@ export default function CityStage() {
           color={0xffb066}
         />
 
-        <Sky />
-        <Ground />
-        <Buildings />
-        <Traffic />
-        <Rain />
-        <Beacons />
-        <Signs />
-        <Landmarks />
-        <Descent fx={fx} />
-        <Post fx={fx} />
+        <Stage fx={fx} />
 
         <FrameBudget dpr={dpr} onDecline={() => setDpr(1)} />
       </Canvas>

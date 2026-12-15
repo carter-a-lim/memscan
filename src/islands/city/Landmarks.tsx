@@ -2,6 +2,8 @@ import { useMemo } from "react";
 import {
   AdditiveBlending,
   BoxGeometry,
+  CircleGeometry,
+  CylinderGeometry,
   BufferAttribute,
   BufferGeometry,
   DoubleSide,
@@ -33,7 +35,8 @@ const DARK = new MeshBasicMaterial({ color: 0x06040c });
 const WALL = new MeshBasicMaterial({ color: 0x0b0713 });
 const STONE = new MeshBasicMaterial({ color: 0x6d4b2e });
 const STONE_LIGHT = new MeshBasicMaterial({ color: 0x8a6136 });
-const METAL = new MeshBasicMaterial({ color: 0x120c17 });
+const METAL = new MeshBasicMaterial({ color: 0x1a1220 });
+const LENS = new MeshBasicMaterial({ color: 0xffd9a0, toneMapped: false, side: DoubleSide });
 const BRIDGE = new MeshBasicMaterial({ color: 0x0d0912 });
 const HILL = new MeshBasicMaterial({ color: 0x050309, fog: false });
 
@@ -188,42 +191,59 @@ function hills() {
   return group;
 }
 
-/** Street lamps have a pole and a head, so the bloom has a body. */
+/** Street lamps: a tapered pole, an arm and a cone head so the pool has a source. */
 function lamps() {
   const group = new Group();
-  const spots: Array<[number, number, number, number, number, number]> = sharedLamps().map(
-    (lamp) => [lamp.x, lamp.y + 0.2, lamp.z, lamp.color.r, lamp.color.g, lamp.color.b]
-  );
+  const spots = sharedLamps();
 
-  const poles = new InstancedMesh(new BoxGeometry(0.14, 7.6, 0.14), METAL, spots.length);
-  const heads = new InstancedMesh(new BoxGeometry(0.16, 0.18, 0.9), METAL, spots.length);
+  const poleGeo = new CylinderGeometry(0.032, 0.075, 7.2, 7, 1, false);
+  const armGeo = new BoxGeometry(0.85, 0.05, 0.05);
+  const headGeo = new CylinderGeometry(0.27, 0.31, 0.16, 10);
+  const lensGeo = new CircleGeometry(0.25, 12);
+
+  const poles = new InstancedMesh(poleGeo, METAL, spots.length);
+  const arms = new InstancedMesh(armGeo, METAL, spots.length);
+  const heads = new InstancedMesh(headGeo, METAL, spots.length);
+  const lenses = new InstancedMesh(lensGeo, LENS, spots.length);
+
   const dummy = new Object3D();
   const colors = new Float32Array(spots.length * 3);
   const positions = new Float32Array(spots.length * 3);
 
-  spots.forEach(([x, y, z, cr, cg, cb], i) => {
-    dummy.position.set(x, y / 2, z);
+  spots.forEach((lamp, i) => {
     dummy.rotation.set(0, 0, 0);
+    dummy.position.set(lamp.x, 3.6, lamp.z);
+    dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     poles.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(x, y - 0.1, z);
+    dummy.position.set(lamp.x, 7.16, lamp.z);
+    dummy.updateMatrix();
+    arms.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(lamp.x, 7.0, lamp.z);
     dummy.updateMatrix();
     heads.setMatrixAt(i, dummy.matrix);
 
-    positions[i * 3 + 0] = x;
-    positions[i * 3 + 1] = y - 0.2;
-    positions[i * 3 + 2] = z;
-    colors[i * 3 + 0] = cr;
-    colors[i * 3 + 1] = cg;
-    colors[i * 3 + 2] = cb;
+    // The lens faces down: a circle rotated to lie flat under the housing.
+    dummy.position.set(lamp.x, 6.89, lamp.z);
+    dummy.rotation.set(Math.PI / 2, 0, 0);
+    dummy.updateMatrix();
+    lenses.setMatrixAt(i, dummy.matrix);
+
+    positions[i * 3 + 0] = lamp.x;
+    positions[i * 3 + 1] = 6.78;
+    positions[i * 3 + 2] = lamp.z;
+    colors[i * 3 + 0] = lamp.color.r;
+    colors[i * 3 + 1] = lamp.color.g;
+    colors[i * 3 + 2] = lamp.color.b;
   });
 
-  poles.instanceMatrix.needsUpdate = true;
-  heads.instanceMatrix.needsUpdate = true;
-  poles.frustumCulled = false;
-  heads.frustumCulled = false;
-  group.add(poles, heads);
+  for (const mesh of [poles, arms, heads, lenses]) {
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    group.add(mesh);
+  }
 
   const glowGeo = new BufferGeometry();
   glowGeo.setAttribute("position", new BufferAttribute(positions, 3));
@@ -231,11 +251,11 @@ function lamps() {
   const glow = new Points(
     glowGeo,
     new PointsMaterial({
-      size: 0.5,
+      size: 0.62,
       map: glowTexture(),
       vertexColors: true,
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.5,
       depthWrite: false,
       blending: AdditiveBlending,
       toneMapped: false,

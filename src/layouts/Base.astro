@@ -33,20 +33,6 @@ const {
     <meta name="theme-color" content="#05020a" />
     <link rel="icon" href={withBase("/favicon.svg")} type="image/svg+xml" />
     <link rel="apple-touch-icon" href={withBase("/favicon.svg")} />
-    <link
-      rel="preload"
-      href={withBase("/fonts/chakra-petch-latin-700-normal.woff2")}
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
-    <link
-      rel="preload"
-      href={withBase("/fonts/chakra-petch-latin-500-normal.woff2")}
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
     <meta property="og:type" content="website" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
@@ -69,8 +55,21 @@ const {
     </script>
   </head>
   <body>
-    <style is:inline define:vars={{ font500: `url("${withBase("/fonts/chakra-petch-latin-500-normal.woff2")}") format("woff2")`, font700: `url("${withBase("/fonts/chakra-petch-latin-700-normal.woff2")}") format("woff2")` }}>
-      :root { --font-500: var(--font500); --font-700: var(--font700); }
+    <style is:inline define:vars={{ face500: `url("${withBase("/fonts/chakra-petch-latin-500-normal.woff2")}") format("woff2")`, face700: `url("${withBase("/fonts/chakra-petch-latin-700-normal.woff2")}") format("woff2")` }}>
+      @font-face {
+        font-family: "Chakra Petch";
+        src: var(--face500);
+        font-weight: 500;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "Chakra Petch";
+        src: var(--face700);
+        font-weight: 700;
+        font-style: normal;
+        font-display: swap;
+      }
     </style>
     <a class="skip" href={skipTo}>{skipLabel}</a>
     <slot />

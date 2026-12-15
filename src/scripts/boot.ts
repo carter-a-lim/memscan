@@ -16,11 +16,12 @@ if (root.dataset.mode === "descent") {
     void load();
   };
 
-  if (typeof window.requestIdleCallback === "function") {
-    window.requestIdleCallback(start, { timeout: 1600 });
-  } else {
-    window.setTimeout(start, 1600);
-  }
+  // The panels and the poster are the first paint. The canvas mounts once the
+  // load event has fired and a frame has been handed to the compositor, so it
+  // can never be the largest contentful paint.
+  const afterLoad = () => requestAnimationFrame(() => requestAnimationFrame(start));
+  if (document.readyState === "complete") afterLoad();
+  else window.addEventListener("load", afterLoad, { once: true });
 
   window.addEventListener("scroll", start, { once: true, passive: true });
   window.addEventListener("pointerdown", start, { once: true, passive: true });

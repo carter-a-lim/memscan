@@ -1,19 +1,4 @@
-/* Chakra Petch — SIL Open Font License 1.1, see /fonts/OFL.txt */
-@font-face {
-  font-family: "Chakra Petch";
-  src: var(--font-500);
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Chakra Petch";
-  src: var(--font-700);
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
+/* Chakra Petch is declared inline in the layout, so its urls carry the base path. */
 
 *,
 *::before,
@@ -119,7 +104,9 @@ img {
 .stage {
   position: fixed;
   inset: 0;
-  z-index: 0;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 420ms var(--ease);
   background:
     radial-gradient(120% 78% at 50% 118%, rgba(255, 154, 61, 0.2), transparent 62%),
     radial-gradient(90% 60% at 50% 105%, rgba(255, 42, 109, 0.16), transparent 70%),
@@ -138,16 +125,40 @@ img {
   height: 100%;
 }
 
+html[data-mode="descent"][data-city="ready"] .stage {
+  opacity: 1;
+}
+
 html[data-mode="stacked"] .stage {
   display: none;
 }
 
-/* a still from the city, shown when motion is off or WebGL is missing */
+/* The still is the first paint in the descent too: it carries the page while
+   the canvas loads, then sits behind it. */
 .poster {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+html[data-mode="descent"] .poster img {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  object-fit: cover;
+  border: 0;
+  filter: brightness(0.82) contrast(1.05);
+}
+
+html[data-mode="descent"] .poster figcaption {
   display: none;
 }
 
 html[data-mode="stacked"] .poster {
+  position: static;
   display: block;
   padding: clamp(24px, 5vw, 56px) var(--gut) 0;
 }

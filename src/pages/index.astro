@@ -25,9 +25,12 @@ import Hud from "../components/Hud.astro";
   <figure class="poster">
     <img
       src={withBase("/poster.jpg")}
+      srcset={`${withBase("/poster-mobile.jpg")} 900w, ${withBase("/poster.jpg")} 1400w`}
+      sizes="100vw"
       width="1600"
       height="1000"
       alt="A still of the generated San Luis Obispo night scene: lit towers in haze over a wet street with traffic."
+      fetchpriority="high"
       decoding="async"
     />
     <figcaption>

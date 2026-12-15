@@ -1,21 +1,17 @@
-export const STREET_VERTEX = /* glsl */ `
-varying vec3 vWorld;
-varying float vDepth;
-
-void main() {
-  vec4 world = modelMatrix * vec4(position, 1.0);
-  vWorld = world.xyz;
-  vec4 mv = viewMatrix * world;
-  vDepth = -mv.z;
-  gl_Position = projectionMatrix * mv;
-}
-`;
+import { Vector3 } from "three";
 
 export const STREET_FRAGMENT = /* glsl */ `
 uniform float uTime;
 uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform float uLift;
+
+uniform vec3 uLampA;
+uniform vec3 uLampB;
+uniform vec3 uLampC;
+uniform vec3 uLampColorA;
+uniform vec3 uLampColorB;
+uniform vec3 uLampColorC;
 
 varying vec3 vWorld;
 varying float vDepth;
@@ -26,77 +22,105 @@ float hash21(vec2 p) {
   return fract(p.x * p.y);
 }
 
+// Smooth value noise: asphalt has grain, not tiles.
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+
+float pool(vec3 lamp, vec3 col, vec3 p, float fres) {
+  float d = distance(p, lamp);
+  return exp(-d * d / 26.0) * fres;
+}
+
 void main() {
   vec2 p = vWorld.xz;
-  vec2 cell = mod(p, 22.0);
   float cityR = length(p);
   float city = 1.0 - smoothstep(250.0, 320.0, cityR);
-  float roadX = 1.0 - step(7.0, cell.x);
-  float roadZ = 1.0 - step(7.0, cell.y);
-  float road = max(roadX, roadZ) * city;
-  float streetGrid = road;
 
-  vec3 asphalt = vec3(0.006, 0.003, 0.010);
-  vec3 slab = vec3(0.010, 0.006, 0.016);
+  // Distance from the centre line of the nearest street in each direction.
+  float dx = abs(mod(p.x, 22.0) - 3.5);
+  float dz = abs(mod(p.y, 22.0) - 3.5);
+  float roadX = 1.0 - smoothstep(3.15, 3.75, dx);
+  float roadZ = 1.0 - smoothstep(3.15, 3.75, dz);
+  float road = max(roadX, roadZ) * city;
+
+  // One asphalt surface, near black, with fine grain and a depth gradient.
+  float grain = vnoise(p * 1.7) * 0.5 + vnoise(p * 6.3) * 0.5;
+  vec3 asphalt = vec3(0.0042, 0.0032, 0.0052) + vec3(0.0065, 0.0042, 0.0075) * grain;
+  vec3 slab = vec3(0.0075, 0.0050, 0.0092) + vec3(0.005, 0.0035, 0.006) * grain;
   vec3 col = mix(slab, asphalt, road);
 
-  float lod = 1.0 - smoothstep(90.0, 480.0, vDepth);
+  // Kerbs: a soft edge, not a tile boundary.
+  float kerb = (1.0 - smoothstep(0.0, 0.55, abs(dx - 3.45))) * (1.0 - roadZ)
+             + (1.0 - smoothstep(0.0, 0.55, abs(dz - 3.45))) * (1.0 - roadX);
+  col += vec3(0.026, 0.019, 0.022) * kerb * city * 0.6;
 
-  // kerb line along the block edge
-  float kerbZ = (1.0 - step(0.4, cell.x - 7.0)) * (1.0 - roadZ);
-  float kerbX = (1.0 - step(0.4, cell.y - 7.0)) * (1.0 - roadX);
-  col += vec3(0.13, 0.07, 0.1) * max(kerbX, kerbZ) * 0.34 * lod;
+  // Amber centre dashes, softened.
+  float centreX = 1.0 - smoothstep(0.02, 0.11, dx);
+  float centreZ = 1.0 - smoothstep(0.02, 0.11, dz);
+  float dashZ = smoothstep(0.42, 0.52, fract(p.y * 0.16)) * centreZ;
+  float dashX = smoothstep(0.42, 0.52, fract(p.x * 0.16)) * centreX;
+  col += vec3(1.0, 0.62, 0.14) * clamp(dashX + dashZ, 0.0, 1.0) * road * 0.32;
 
-  // amber centre dashes, never across intersections
-  float centreZ = 1.0 - smoothstep(0.05, 0.18, abs(cell.x - 3.5));
-  float centreX = 1.0 - smoothstep(0.05, 0.18, abs(cell.y - 3.5));
-  float dashZ = step(0.44, fract(p.y * 0.16)) * centreZ * (1.0 - roadZ);
-  float dashX = step(0.44, fract(p.x * 0.16)) * centreX * (1.0 - roadX);
-  float dash = clamp(dashZ + dashX, 0.0, 1.0);
-  col += vec3(1.0, 0.62, 0.12) * dash * 0.3 * mix(0.6, 1.0, lod);
-
-  // sodium pools under the street lamps
-  float lampZ = pow(0.5 + 0.5 * cos(p.y * 0.5236), 36.0);
-  float lampX = pow(0.5 + 0.5 * cos(p.x * 0.5236), 36.0);
-  float poolZ = exp(-pow((abs(cell.x - 3.5) - 3.0) / 1.2, 2.0));
-  float poolX = exp(-pow((abs(cell.y - 3.5) - 3.0) / 1.2, 2.0));
-  col += vec3(1.0, 0.52, 0.16) * (lampZ * poolZ * (1.0 - roadZ) + lampX * poolX * (1.0 - roadX)) * 0.4;
-
-  // the creek: one channelised cross street, water instead of asphalt
-  float creek = (1.0 - smoothstep(3.3, 3.45, abs(p.y + 62.5))) * city;
-  vec3 water = vec3(0.003, 0.009, 0.013);
-  float ripple = 0.5 + 0.5 * sin(p.x * 0.9 + uTime * 0.7);
-  water += vec3(0.0, 0.24, 0.3) * pow(ripple, 6.0) * 0.05;
-  float bank = 1.0 - smoothstep(0.06, 0.14, abs(abs(p.y + 62.5) - 3.4));
-  water += vec3(0.28, 0.3, 0.34) * bank * 0.35;
+  // The creek: one channelised cross street, water instead of asphalt.
+  float creek = (1.0 - smoothstep(3.2, 3.6, abs(p.y + 62.5))) * city;
+  vec3 water = vec3(0.0025, 0.0075, 0.011);
+  water += vec3(0.0, 0.22, 0.28) * pow(0.5 + 0.5 * sin(p.x * 0.7 + uTime * 0.6), 8.0) * 0.04;
+  water += vec3(0.16, 0.18, 0.21) * (1.0 - smoothstep(0.02, 0.1, abs(abs(p.y + 62.5) - 3.4))) * 0.3;
   col = mix(col, water, creek);
 
-  // wet sheen and reflected neon, stretched down the view
   vec3 viewDir = normalize(cameraPosition - vWorld);
-  float fres = pow(1.0 - clamp(viewDir.y, 0.0, 1.0), 4.0);
+  float fres = pow(1.0 - clamp(viewDir.y, 0.0, 1.0), 5.0);
 
-  float wetN = hash21(floor(p * 0.9) * 0.31) * 0.5 + hash21(floor(p * 5.3) * 0.71) * 0.5;
-  float wet = smoothstep(0.42, 0.95, wetN) * road * lod;
-  col += vec3(0.8, 0.28, 0.15) * wet * fres * 0.3;
-  col += uFogColor * fres * road * 0.34;
+  // Wetness: broad smooth patches, never cell shaped.
+  float wet = smoothstep(0.3, 0.9, vnoise(p * 0.31 + 11.0)) * road;
+  col += uFogColor * fres * road * 0.28;
 
-  vec2 smear = vec2(p.x * 1.05, p.y * 0.07);
-  float streak = hash21(floor(smear));
-  vec3 neon = streak < 0.42 ? vec3(1.0, 0.55, 0.16) : (streak < 0.72 ? vec3(1.0, 0.12, 0.36) : (streak < 0.9 ? vec3(0.0, 0.8, 0.95) : vec3(0.95, 0.9, 0.1)));
-  col += neon * pow(streak, 2.2) * (wet + creek * 0.7) * (0.3 + fres) * 0.5 * lod;
+  // Three lamp pools, radial and soft, with the specular streak that belongs
+  // under each one: a smear on the road that follows the view.
+  vec3 pools = vec3(0.0);
+  float streak = 0.0;
+  if (road > 0.01) {
+    vec3 lamps[3] = vec3[3](uLampA, uLampB, uLampC);
+    vec3 lampColors[3] = vec3[3](uLampColorA, uLampColorB, uLampColorC);
+    for (int i = 0; i < 3; i++) {
+      vec3 lamp = lamps[i];
+      vec2 delta = p - lamp.xz;
+      float d2 = dot(delta, delta);
+      if (d2 > 900.0) continue;
+      pools += lampColors[i] * exp(-d2 / 12.0) * 0.1;
 
-  // From orbit the streets are the light and the blocks are the dark: a narrow
-  // emissive core down each road, plus the sodium bleed either side of it.
-  float coreZ = 1.0 - smoothstep(0.12, 0.62, abs(cell.x - 3.5));
-  float coreX = 1.0 - smoothstep(0.12, 0.62, abs(cell.y - 3.5));
-  float core = max(coreZ * (1.0 - roadZ), coreX * (1.0 - roadX)) * city;
-  float verge = road * (1.0 - core) * city;
-  col += vec3(1.0, 0.66, 0.26) * uLift * core * 1.15;
-  col += vec3(1.0, 0.34, 0.16) * uLift * verge * 0.22;
-  col *= mix(1.0, 0.55, uLift * (1.0 - road) * city);
+      float lateral = exp(-pow(delta.x / 0.85, 2.0));
+      float along = exp(-pow(delta.y / 5.0, 2.0));
+      streak += lateral * along * lampColors[i].g;
+    }
+    pools *= (0.35 + 0.65 * fres);
+    col += pools;
+    col += vec3(1.0, 0.62, 0.26) * streak * wet * (0.2 + fres) * 0.16;
+  }
 
-  vec3 terrain = vec3(0.004, 0.003, 0.007);
-  terrain += vec3(0.004, 0.002, 0.006) * hash21(floor(p * 0.6));
+  // Neon reflections: vertical smears keyed by column, smoothed along z.
+  float column = vnoise(vec2(p.x * 0.22, 0.0));
+  vec3 neon = column < 0.42
+    ? vec3(1.0, 0.55, 0.16)
+    : (column < 0.72 ? vec3(1.0, 0.12, 0.36) : (column < 0.9 ? vec3(0.0, 0.8, 0.95) : vec3(0.95, 0.9, 0.1)));
+  float smear = smoothstep(0.55, 0.95, vnoise(vec2(p.x * 0.5, p.y * 0.04)));
+  col += neon * smear * wet * (0.2 + fres * 0.8) * 0.22;
+
+  // From orbit the streets are the light and the blocks are the dark.
+  float core = 1.0 - smoothstep(0.15, 1.6, min(dx, dz));
+  col += vec3(1.0, 0.66, 0.26) * uLift * core * city * 1.1;
+  col += vec3(1.0, 0.34, 0.16) * uLift * road * (1.0 - core) * 0.2;
+  col *= mix(1.0, 0.5, uLift * (1.0 - road) * city);
+
+  vec3 terrain = vec3(0.0035, 0.0028, 0.006) + vec3(0.004, 0.002, 0.006) * vnoise(p * 0.6);
   col = mix(terrain, col, city);
 
   float fogF = 1.0 - exp(-uFogDensity * uFogDensity * vDepth * vDepth);
@@ -105,6 +129,19 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
 
   #include <tonemapping_fragment>
+}
+`;
+
+export const STREET_VERTEX = /* glsl */ `
+varying vec3 vWorld;
+varying float vDepth;
+
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  vec4 mv = viewMatrix * world;
+  vDepth = -mv.z;
+  gl_Position = projectionMatrix * mv;
 }
 `;
 
@@ -274,3 +311,5 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   outputColor = vec4(col, 1.0);
 }
 `;
+
+export const NOOP = Vector3;
