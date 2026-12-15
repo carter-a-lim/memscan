@@ -143,12 +143,12 @@ function skyBase(ctx, w) {
   const { x: lx } = LIGHT;
   const bright = lift(V.S2, 30);
   const y = H * 0.53;
-  rect(ctx, lx - 210, y - H * 0.055, 420, H * 0.055 + 4, bright);
   ctx.fillStyle = bright;
   ctx.beginPath();
   ctx.arc(lx - 120, y - H * 0.05, H * 0.036, Math.PI, 0);
   ctx.arc(lx - 20, y - H * 0.06, H * 0.052, Math.PI, 0);
   ctx.arc(lx + 90, y - H * 0.048, H * 0.03, Math.PI, 0);
+  ctx.rect(lx - 210, y - H * 0.055, 420, H * 0.055);
   ctx.fill();
   rim(ctx, lx - 210, y - H * 0.055, lx - 210, y, N.cyan, 2);
   rim(ctx, lx + 210, y - H * 0.055, lx + 210, y, N.magenta, 2);
@@ -252,20 +252,82 @@ function plateSky(ctx, w) {
   rect(ctx, 0, HORIZON, w, H, V.L4);
 }
 
-/** L2 — far skyline. One silhouette value, no windows, four rim lines. */
+/**
+ * L2 — orbit, 2000-900 m. No skyline: the city is a low plateau seen from
+ * above, filling the bottom third, with silhouette only along its top edge,
+ * one tower breaking the plane and the roofs catching the last of the sky.
+ * A row of blocks with sky behind it is a skyline at the wrong altitude; what
+ * sells 2000 m is that you are above the roofs, not beside them.
+ */
 function plateFar(ctx, w) {
   skyBase(ctx, w);
-  const hr = mulberry32(17);
-  let hx = -20;
-  while (hx < w + 20) {
-    const bw = 34 + hr() * 110;
-    const bh = 14 + hr() * 48;
-    rect(ctx, hx, HORIZON - bh, bw, bh + 30, V.L4);
-    hx += bw + 8 + hr() * 56;
+  const rnd = mulberry32(17);
+  const edge = HORIZON - 6;
+  const top = H * 0.66;
+
+  // The plateau, filled to every edge so nothing behind it shows. Its top is
+  // never one horizontal line: a ridge edge read across the frame is a
+  // horizon, which is the thing that cannot exist at 2000 m.
+  let x = -40;
+  const ridge = [];
+  while (x < w + 40) {
+    const rw = 60 + rnd() * 180;
+    const rh = 0.02 * H + rnd() * 0.085 * H;
+    ridge.push([x, top - rh, rw]);
+    x += rw;
   }
-  carpet(ctx, w, 9, [V.L4, V.L4, V.L4, V.L3, V.L3, V.L3, V.K1, V.K1], [V.L3, V.L3, V.L3, V.K1, V.K1, V.K1, V.K0, V.K0]);
+  for (const [rx, ry, rw] of ridge) rect(ctx, rx, ry, rw + 2, H - ry, V.L4);
+  // A second, nearer rank in front: roofs at a lower value overlapping the
+  // first, so the edge reads as depth rather than as a cut-out.
+  for (let i = 0; i < 9; i += 1) {
+    const rx = rnd() * w;
+    const rw = 120 + rnd() * 260;
+    const ry = top + rnd() * 0.07 * H;
+    rect(ctx, rx, ry, rw, H - ry, V.L3);
+    rim(ctx, rx, ry, rx + rw, ry, V.L4, 2);
+  }
 
+  // One tower and one crane break the plane; nothing else rises.
+  rect(ctx, w * 0.58, edge - H * 0.2, 30, H * 0.2, V.L4);
+  rim(ctx, w * 0.58, edge - H * 0.2, w * 0.58 + 30, edge - H * 0.2, N.cyan, 2);
+  rim(ctx, w * 0.58 + 30, edge - H * 0.2, w * 0.58 + 30, edge, N.magenta, 1);
+  rect(ctx, w * 0.24, edge - H * 0.1, 22, H * 0.1, V.L4);
+  line(ctx, w * 0.24 + 11, edge - H * 0.1, w * 0.24 - 60, edge - H * 0.13, V.L4, 4);
+  line(ctx, w * 0.24 + 11, edge - H * 0.1, w * 0.24 + 90, edge - H * 0.115, V.L4, 4);
 
+  // Roof planes receding to the bottom edge: hard steps, each one a bit
+  // darker as it comes closer to the camera. No verticals — verticals are
+  // facades, and a facade at 2000 m is the brickwork that reads as failure.
+  const bands = [
+    [top, V.L3],
+    [top + (H - top) * 0.26, V.K1],
+    [top + (H - top) * 0.62, V.K0]
+  ];
+  for (let i = 0; i < bands.length; i += 1) {
+    const [y, v] = bands[i];
+    const y2 = i + 1 < bands.length ? bands[i + 1][0] : H;
+    rect(ctx, 0, y, w, y2 - y, v);
+    rim(ctx, 0, y, w, y, i === 0 ? V.L4 : V.K1, 2);
+  }
+  // Ridges and water tanks on the roofs, flat blocks in the darkest value.
+  for (let i = 0; i < 26; i += 1) {
+    const rx = rnd() * w;
+    const ry = top + rnd() * (H - top - 40);
+    const rw = 20 + rnd() * 70;
+    rect(ctx, rx, ry, rw, 8 + rnd() * 14, V.K0);
+  }
+  for (let i = 0; i < 4; i += 1) {
+    const rx = (0.08 + rnd() * 0.8) * w;
+    const ry = top + 30 + rnd() * (H - top - 90);
+    ctx.fillStyle = V.K0;
+    ctx.beginPath();
+    ctx.arc(rx, ry, 10 + rnd() * 12, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Two lights on the plateau edge, and the haze under it is gone: the ground
+  // is the closest thing to the camera here, so it cannot fade out.
+  rim(ctx, w * 0.06, top, w * 0.3, top, N.magenta, 2);
+  rim(ctx, w * 0.66, top, w * 0.94, top, N.cyan, 2);
 }
 
 /** L3 — megastructure. Three to five oversized masses, rim only. */
@@ -408,22 +470,24 @@ function plateStreetFloor(ctx, w) {
     rect(ctx, 0, fy + 2, w, 3, V.L4);
   }
 
-  // Recesses with glass: a darker inset, a lit block, a mid sill.
+  // Floors read as bands, never as panes: one shadow groove per storey across
+  // the whole mass, a sill under it, and a single lit strip where the glass
+  // catches the sky. A grid of window rectangles on a mass is what makes a
+  // facade read as translucent glass laid over glass.
   for (const [x0, x1] of [
-    [0.04, 0.42],
-    [0.62, 0.96]
+    [0, 0.46],
+    [0.58, 1]
   ]) {
-    for (let c = 0; c < 2; c += 1) {
-      const bx = (x0 + (c * (x1 - x0)) / 2 + 0.01) * w;
-      const bw = (x1 - x0) * 0.44 * w;
-      for (let i = 0; i < 3; i += 1) {
-        const by = i * floor + floor * 0.24;
-        const bh = floor * 0.46;
-        rect(ctx, bx - 4, by - 4, bw + 8, bh + 8, V.K0);
-        rect(ctx, bx, by, bw, bh, rnd() < 0.55 ? V.L3 : V.K0);
-        rect(ctx, bx, by + bh - 9, bw, 9, V.L4);
-      }
+    for (let i = 0; i < 3; i += 1) {
+      const by = i * floor + floor * 0.3;
+      const bh = floor * 0.34;
+      rect(ctx, x0 * w, by, (x1 - x0) * w, bh, V.K0);
+      rect(ctx, x0 * w, by + 4, (x1 - x0) * w, 9, V.L3);
+      rect(ctx, x0 * w, by + bh - 7, (x1 - x0) * w, 7, V.L4);
     }
+    const jx = ((x0 + x1) / 2) * w;
+    rect(ctx, jx - 7, 0, 14, H, V.K0);
+    rim(ctx, jx + 7, 0, jx + 7, H, N.cyan, 1);
   }
 
   // A fire escape crossing the left mass: one diagonal, the scale anchor.
@@ -466,9 +530,8 @@ function plateStreet(ctx, w) {
   poly(ctx, [[0, H], [w, H], [vpx + 60, vpy], [vpx - 60, vpy]], V.K0);
 
   // Kerbs: the half-step, and one cyan line down the light side.
-  poly(ctx, [[0, H], [0.16 * w, H], [vpx - 60, vpy], [vpx - 90, vpy]], V.K1);
+  poly(ctx, [[0.3 * w, H], [0.4 * w, H], [vpx - 60, vpy], [vpx - 90, vpy]], V.K1);
   poly(ctx, [[w, H], [0.84 * w, H], [vpx + 90, vpy], [vpx + 60, vpy]], V.K1);
-  rim(ctx, 0.16 * w, H, vpx - 60, vpy, N.cyan, 2);
 
   // Lane dashes converging on the point, in the half-step.
   for (let i = 0; i < 8; i += 1) {
@@ -481,7 +544,7 @@ function plateStreet(ctx, w) {
 
   // Pools on the lane edges: flat ellipses at L1 + 12%, the only lift on the
   // ground.
-  const pool = "#1A101E";
+  const pool = "#020106";
   for (const [px, py, rx, ry] of [
     [0.2, 0.84, 0.09, 0.014],
     [0.44, 0.9, 0.12, 0.018],
@@ -512,7 +575,28 @@ function plateStreet(ctx, w) {
   rect(ctx, 0.93 * w, 0, 9, H, V.K0);
   rim(ctx, 0.93 * w + 9, 0.035 * H, 0.93 * w + 9, H, N.cyan, 1);
 
-  // Drain and kerb litter: flat blocks, no texture.
+  // The road's near third. Two hard bands, a kerb along each, the pools and
+  // their reflected light, and the dashes running out of the bottom edge.
+  // Near-black is the value; empty is the defect.
+  rect(ctx, 0, 0.74 * H, w, 3, V.L4);
+  rect(ctx, 0, 0.88 * H, w, 0.12 * H, V.K1);
+  rect(ctx, 0, 0.88 * H, w, 3, V.L4);
+  rect(ctx, 0.36 * w, 0.88 * H, 0.1 * w, 0.12 * H, V.K0);
+  for (const [px, py, rx, ry] of [
+    [0.3, 0.79, 0.1, 0.012],
+    [0.6, 0.83, 0.13, 0.014],
+    [0.46, 0.955, 0.15, 0.016],
+    [0.18, 0.98, 0.1, 0.011]
+  ]) {
+    ctx.fillStyle = "#020106";
+    ctx.beginPath();
+    ctx.ellipse(px * w, py * H, rx * w, ry * H, 0, 0, Math.PI * 2);
+    ctx.fill();
+    rim(ctx, (px - rx) * w, py * H, (px + rx) * w, py * H, V.L3, 2);
+  }
+  for (let i = 0; i < 4; i += 1) {
+    rect(ctx, 0.42 * w + i * 0.09 * w, 0.9 * H + i * 0.022 * H, 0.05 * w, 0.012 * H, V.L4);
+  }
   rect(ctx, 0.26 * w, 0.86 * H, 0.05 * w, 0.012 * H, V.K1);
   rect(ctx, 0.1 * w, 0.93 * H, 0.04 * w, 0.008 * H, V.K1);
 }
@@ -545,6 +629,48 @@ function plateForeground(ctx, w, h) {
   for (let i = 0; i < 7; i += 1) rect(ctx, i * (w * 0.045) + 10, h * 0.76, 6, h * 0.24, V.K0);
 }
 
+/**
+ * `under` — what every layer shows below its own bottom edge.
+ *
+ * Each plate is one screen tall and its bottom edge lands at 0.66 of the frame,
+ * so without this the last third of every station is empty void: a bar of city
+ * with a horizon drawn on top, which is the failure this plate exists to stop.
+ * Only the top 34% is ever on screen, so every feature lives there.
+ */
+function plateUnder(ctx, w, h) {
+  const top = h * 0.34;
+  rect(ctx, 0, 0, w, h, V.K0);
+
+  // City floor, seen from above: big flat masses, two rims, no windows.
+  const rnd = mulberry32(53);
+  let x = -40;
+  while (x < w + 40) {
+    const bw = 90 + rnd() * 260;
+    const bh = h * (0.04 + rnd() * 0.05);
+    rect(ctx, x, h * 0.05, bw, bh, V.K1);
+    x += bw + 14 + rnd() * 60;
+  }
+  rim(ctx, w * 0.12, h * 0.05, w * 0.34, h * 0.05, N.cyan, 1);
+  rim(ctx, w * 0.52, h * 0.05, w * 0.8, h * 0.05, N.magenta, 1);
+
+  // The road the descent lands on: two hard bands, pools, a kerb.
+  poly(ctx, [[0, top * 0.72], [w, top * 0.66], [w, top], [0, top]], V.K1);
+  poly(ctx, [[0, top * 0.88], [w, top * 0.84], [w, top], [0, top]], V.K0);
+  rim(ctx, 0, top * 0.72, w, top * 0.66, V.L4, 2);
+  for (const [px, py, rx, ry] of [
+    [0.2, 0.8, 0.1, 0.03],
+    [0.55, 0.9, 0.14, 0.035],
+    [0.86, 0.78, 0.08, 0.025]
+  ]) {
+    ctx.fillStyle = "#1A101E";
+    ctx.beginPath();
+    ctx.ellipse(px * w, py * top, rx * w, ry * top, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < 4; i += 1) rect(ctx, i * 0.26 * w + 0.1 * w, top * 0.93, 0.06 * w, top * 0.02, V.L3);
+  rim(ctx, 0, top, w, top, N.cyan, 1);
+}
+
 /* ------------------------------------------------------------------ export */
 
 const PLATES = {
@@ -555,7 +681,8 @@ const PLATES = {
   near: plateNear,
   "street-floor": plateStreetFloor,
   street: plateStreet,
-  fg: plateForeground
+  fg: plateForeground,
+  under: plateUnder
 };
 
 async function paint(id) {

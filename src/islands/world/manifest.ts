@@ -67,24 +67,28 @@ export const LAYERS: Layer[] = [
     fade: {},
     order: 0,
     lag: 160,
-    parts: [{ plate: "sky", screens: 1, from: 0 }]
+    parts: [
+      { plate: "sky", screens: 1, from: 0 }
+    ]
   },
   {
     id: "far",
     name: "Far skyline",
     p: 0.04,
     band: [900, 2000],
-    fade: { out: [1080, 940] },
+    fade: { out: [960, 956] },
     order: 1,
     lag: 160,
-    parts: [{ plate: "far", screens: 1, from: 0 }]
+    parts: [
+      { plate: "far", screens: 1, from: 0 }
+    ]
   },
   {
     id: "mega",
     name: "Megastructure",
     p: 0.1,
     band: [400, 1200],
-    fade: { in: [1060, 940], out: [560, 430] },
+    fade: { in: [959, 955], out: [444, 440] },
     order: 2,
     lag: 160,
     parts: [{ plate: "mega", screens: 1, from: 0 }, { plate: "mega", screens: 1, from: 1 }]
@@ -94,7 +98,7 @@ export const LAYERS: Layer[] = [
     name: "Mid city",
     p: 0.22,
     band: [150, 800],
-    fade: { in: [540, 430], out: [220, 165] },
+    fade: { in: [443, 439], out: [176, 172] },
     order: 3,
     lag: 160,
     parts: [
@@ -108,7 +112,7 @@ export const LAYERS: Layer[] = [
     name: "Near buildings",
     p: 0.45,
     band: [30, 300],
-    fade: { in: [214, 168], out: [92, 52] },
+    fade: { in: [175, 171], out: [60, 56] },
     order: 4,
     lag: 110,
     parts: [
@@ -122,7 +126,7 @@ export const LAYERS: Layer[] = [
     name: "Street plane",
     p: 0.85,
     band: [2, 90],
-    fade: { in: [86, 54] },
+    fade: { in: [59, 55] },
     order: 5,
     lag: 70,
     // The floors above the street repeat; the landing set is the last screen
@@ -140,7 +144,7 @@ export const LAYERS: Layer[] = [
     name: "Foreground occluders",
     p: 1.3,
     band: [2, 30],
-    fade: { in: [34, 18] },
+    fade: { in: [22, 18] },
     order: 6,
     lag: 40,
     parts: [
