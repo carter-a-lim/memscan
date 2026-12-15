@@ -357,7 +357,7 @@ function plateMid(ctx, w) {
     const bw = 80 + rnd() * 160;
     const bh = H * (0.14 + rnd() * 0.26);
     const y = horizon + H * 0.03 - bh;
-    rect(ctx, x, y, bw, H - y, V.L3);
+    celMass(ctx, x, y, bw, H - y, tower.length % 2 ? "L4" : "L3");
 
     // Roof plane and parapet: the top is two lines, never one.
     rect(ctx, x, y, bw, 10, V.L4);
@@ -479,6 +479,40 @@ function plateNear(ctx, w) {
  * glass is one value, which is a slab. The gap carries the sky, the recesses
  * carry K0, the glass carries L3 and the sills L4.
  */
+
+/**
+ * Cel shading, one key for the whole descent: upper-left, 35 deg above the
+ * horizon. Every mass gets a light face on the key side, a shadow face on the
+ * far side, a hard terminator between them, and one flat AO band where it meets
+ * the ground. No gradient across a face: the step is the look.
+ */
+const CEL = {
+  K1: { light: "#120C1F", base: "#0B0714", shade: "#06040A", ao: "#030108" },
+  L3: { light: "#452244", base: "#371B36", shade: "#2B1530", ao: "#211020" },
+  L4: { light: "#363C64", base: "#2B3050", shade: "#22253E", ao: "#1A1C30" },
+  S0: { light: "#3B4CB8", base: "#2F3D93", shade: "#253073", ao: "#1C2456" }
+};
+
+function celMass(ctx, x, y, w, h, tone) {
+  const t = CEL[tone];
+  rect(ctx, x, y, w, h, t.base);
+  const litW = Math.max(3, w * 0.26);
+  rect(ctx, x, y, litW, h, t.light);
+  rect(ctx, x + w - Math.max(3, w * 0.32), y, Math.max(3, w * 0.32), h, t.shade);
+  // The terminator is one hard line where the faces meet.
+  line(ctx, x + litW, y, x + litW, y + h, t.shade, 1);
+  // AO where the mass meets the ground, and under the parapet.
+  rect(ctx, x, y + h - Math.max(6, h * 0.05), w, Math.max(6, h * 0.05), t.ao);
+  rect(ctx, x, y + 13, w, 4, t.ao);
+  // The warm bounce: the horizon glow catches the faces that point at it, low
+  // down. Without it the key has no source in frame and the shading reads as
+  // ambient occlusion rather than as a night city with a sky.
+  const bounce = Math.max(6, h * 0.045);
+  rect(ctx, x, y + h - bounce * 1.5, w, bounce, "#A84563");
+  rect(ctx, x, y + h - bounce * 1.5, w, 2, "#8C2C5C");
+  return t;
+}
+
 function plateStreetFloor(ctx, w) {
   // 47 m: a populated street, off centre. The camera is nearer the left wall,
   // so the left wall is steep and close and the right wall is shallow and far,

@@ -2,7 +2,7 @@ import { useMemo, useRef, type RefObject } from "react";
 import { useFrame, useLoader } from "@react-three/fiber";
 import { Group, MeshBasicMaterial, Mesh, PlaneGeometry, SRGBColorSpace, Texture, TextureLoader } from "three";
 import { withBase } from "../../lib/url";
-import { LAYERS, NEON, VALUES, pitchAt } from "./manifest";
+import { LAYERS, NEON, RAMP, VALUES, pitchAt } from "./manifest";
 import { CARDS, cardWidth, offsetAt, opacityAt } from "./cards";
 import { world } from "./state";
 
@@ -11,7 +11,8 @@ export const artUrl = (plate: string) => `${withBase("/art")}/${plate}.webp`;
 /** The spec's value ladder: eight fills plus the five accents. Nothing else. */
 const LADDER = [
   ...Object.values(VALUES),
-  ...Object.values(NEON)
+  ...Object.values(NEON),
+  ...Object.values(RAMP).flatMap((step) => Object.values(step))
 ].map((hex) => [
   parseInt(hex.slice(1, 3), 16),
   parseInt(hex.slice(3, 5), 16),

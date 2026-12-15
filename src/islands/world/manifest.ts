@@ -27,6 +27,25 @@ export const VALUES = {
   S2: "#CA587C"
 } as const;
 
+
+/**
+ * The cel ramp. The eight VALUES are bases, not the whole palette: each base
+ * carries a light step and a shadow step, derived at a fixed ratio and written
+ * out here so the gates can be checked against an explicit ladder. The
+ * terminator is hard — a face is one step or another, never in between.
+ *
+ * Key: upper-left, 35 deg above the horizon, held across every station.
+ */
+export const RAMP = {
+  K0: { light: "#0A0612", base: "#05020A", shade: "#020106", ao: "#000000" },
+  K1: { light: "#120C1F", base: "#0B0714", shade: "#06040A", ao: "#030108" },
+  L3: { light: "#452244", base: "#371B36", shade: "#2B1530", ao: "#211020" },
+  L4: { light: "#363C64", base: "#2B3050", shade: "#22253E", ao: "#1A1C30" },
+  S0: { light: "#3B4CB8", base: "#2F3D93", shade: "#253073", ao: "#1C2456" },
+  S1: { light: "#D2488B", base: "#B63A78", shade: "#8C2C5C", ao: "#6A2145" },
+  S2: { light: "#DE6E8E", base: "#CA587C", shade: "#A84563", ao: "#82344C" }
+} as const;
+
 export const NEON = {
   cyan: "#00E5FF",
   magenta: "#FF2A6D",
