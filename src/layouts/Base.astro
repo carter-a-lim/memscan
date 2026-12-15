@@ -1,0 +1,82 @@
+---
+import { withBase } from "../lib/url";
+
+// Two faces, 20 KB total. Inlining them as base64 made the HTML 53 KB and cost
+// 9 points of performance, so they stay as requests.
+const face500 = `url("${withBase("/fonts/chakra-petch-latin-500-normal.woff2")}") format("woff2")`;
+const face700 = `url("${withBase("/fonts/chakra-petch-latin-700-normal.woff2")}") format("woff2")`;
+import "../styles/tokens.css";
+import "../styles/base.css";
+import "../styles/hud.css";
+import "../styles/panels.css";
+
+interface Props {
+  title: string;
+  description: string;
+  descent?: boolean;
+  skipTo?: string;
+  skipLabel?: string;
+}
+
+const {
+  title,
+  description,
+  descent = false,
+  skipTo = "#stations",
+  skipLabel = "Skip to the record"
+} = Astro.props;
+---
+
+<!doctype html>
+<html lang="en" data-mode="stacked" data-descent={descent ? "1" : "0"}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#05020a" />
+    <link rel="icon" href={withBase("/favicon.svg")} type="image/svg+xml" />
+    <link rel="apple-touch-icon" href={withBase("/favicon.svg")} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={withBase("/og.jpg")} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={withBase("/og.jpg")} />
+    <script is:inline>
+      (function () {
+        var r = document.documentElement;
+        if (r.getAttribute("data-descent") !== "1") return;
+        var reduced = false;
+        try {
+          reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        } catch (e) {}
+        r.setAttribute("data-rm", reduced ? "1" : "0");
+        if (!reduced) r.setAttribute("data-mode", "descent");
+      })();
+    </script>
+  </head>
+  <body>
+    <style is:inline define:vars={{ face500, face700 }}>
+      @font-face {
+        font-family: "Chakra Petch";
+        src: var(--face500);
+        font-weight: 500;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "Chakra Petch";
+        src: var(--face700);
+        font-weight: 700;
+        font-style: normal;
+        font-display: swap;
+      }
+    </style>
+    <a class="skip" href={skipTo}>{skipLabel}</a>
+    <slot />
+  </body>
+</html>

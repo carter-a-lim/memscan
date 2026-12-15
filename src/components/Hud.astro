@@ -1,0 +1,79 @@
+---
+import { withBase } from "../lib/url";
+---
+
+<div class="hud">
+  <header class="hud-top">
+    <a class="brand" href={withBase("/")}><b>MEMSCAN</b> // 001</a>
+    <span class="rule" aria-hidden="true"></span>
+    <span class="coords">San Luis Obispo · 35.28N 120.66W</span>
+  </header>
+
+  <nav class="hud-nav" aria-label="Stations">
+    <a class="nav-item is-active" href="#orbit" data-station="0">
+      <span class="num">01</span><span class="nm">Orbit</span><i class="mark"></i>
+    </a>
+    <a class="nav-item" href="#district" data-station="1">
+      <span class="num">02</span><span class="nm">District</span><i class="mark"></i>
+    </a>
+    <a class="nav-item" href="#street" data-station="2">
+      <span class="num">03</span><span class="nm">Street</span><i class="mark"></i>
+    </a>
+  </nav>
+
+  <div class="alt-readout">
+    <span class="alt-label">Altitude</span>
+    <span class="alt-number"><b id="alt-value">2000</b><span>m</span></span>
+  </div>
+
+  <div class="artefact" aria-hidden="false">
+    <a class="artefact-item" data-station="0" href={withBase("/cv")}>
+      <span class="artefact-frame">
+        <svg viewBox="0 0 40 40" role="img" aria-label="CV shard">
+          <path d="M12 6h11l7 7v21H12z" fill="none" stroke="currentColor" stroke-width="1.2" />
+          <path d="M23 6v7h7" fill="none" stroke="currentColor" stroke-width="1.2" />
+          <path d="M16 20h10M16 24h10M16 28h6" stroke="currentColor" stroke-width="1.2" />
+        </svg>
+      </span>
+      <span class="artefact-meta"><b>CV</b><span class="artefact-key"><kbd>E</kbd>Open</span></span>
+    </a>
+
+    <a class="artefact-item" data-station="1" href="https://vocaview.com" target="_blank" rel="noopener noreferrer">
+      <span class="artefact-frame">
+        <svg viewBox="0 0 40 40" role="img" aria-label="Vocaview card">
+          <path d="M5 12h30v16H5z" fill="none" stroke="currentColor" stroke-width="1.2" />
+          <path d="M5 17h30" stroke="currentColor" stroke-width="1.2" />
+          <path d="M26 22h6v4h-6z" fill="none" stroke="currentColor" stroke-width="1.2" />
+          <path d="M9 22h9" stroke="currentColor" stroke-width="1.2" />
+        </svg>
+      </span>
+      <span class="artefact-meta"><b>Vocaview</b><span class="artefact-key"><kbd>E</kbd>Open</span></span>
+    </a>
+
+    <a class="artefact-item" data-station="2" href="mailto:carter.limster@gmail.com">
+      <span class="artefact-frame">
+        <svg viewBox="0 0 40 40" role="img" aria-label="Mail key">
+          <circle cx="14" cy="20" r="6" fill="none" stroke="currentColor" stroke-width="1.2" />
+          <path d="M20 20h14M29 20v6M33 20v4" stroke="currentColor" stroke-width="1.2" />
+          <circle cx="14" cy="20" r="1.6" fill="currentColor" />
+        </svg>
+      </span>
+      <span class="artefact-meta"><b>Mail</b><span class="artefact-key"><kbd>E</kbd>Open</span></span>
+    </a>
+  </div>
+
+  <div class="hud-links">
+    <span class="stations-mini" aria-hidden="true"><b class="is-active">01</b><b>02</b><b>03</b></span>
+    <a class="hud-link" href={withBase("/cv")}>CV</a>
+    <a class="hud-link" href="mailto:carter.limster@gmail.com">Email</a>
+  </div>
+
+  <a
+    id="billboard-link"
+    class="billboard-link"
+    href="https://vocaview.com"
+    target="_blank"
+    rel="noopener noreferrer"
+    ><span class="sr-only">Vocaview — vocaview.com</span></a
+  >
+</div>

@@ -1,0 +1,455 @@
+/* The HUD reports three real things: where you are in the descent (the station
+   nav), how high the camera is (camera.position.y), and how to act (CV, email).
+   Everything else is gone on purpose. */
+
+.hud {
+  display: none;
+}
+
+html[data-mode="descent"] .hud {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+
+html[data-mode="descent"] .hud a {
+  pointer-events: auto;
+}
+
+.hud-top {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  height: var(--top-h);
+  padding: 0 var(--gut) 0 calc(var(--rail-w) + 12px);
+  border-bottom: 1px solid var(--hair);
+  background: linear-gradient(180deg, rgba(5, 2, 10, 0.7), rgba(5, 2, 10, 0));
+  color: var(--paper-55);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-shadow: var(--seat);
+}
+
+/* Every label over the render carries the seat; hairlines get a soft shadow so
+   they read as ink on the glass rather than a scratch in the image. */
+html[data-mode="descent"] .hud .nav-item,
+html[data-mode="descent"] .hud .alt-readout,
+html[data-mode="descent"] .hud .hud-link,
+html[data-mode="descent"] .hud .stations-mini,
+html[data-mode="descent"] .hud .brand,
+html[data-mode="descent"] .hud .coords {
+  text-shadow: var(--seat);
+}
+
+html[data-mode="descent"] .hud .hud-top,
+html[data-mode="descent"] .hud .alt-readout,
+html[data-mode="descent"] .hud .nav-item .mark {
+  filter: drop-shadow(var(--seat-hair));
+}
+
+.hud-top .brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--paper-55);
+  letter-spacing: 0.22em;
+}
+
+.hud-top .brand b {
+  color: var(--paper);
+  font-weight: 700;
+  letter-spacing: 0.24em;
+}
+
+.hud-top .brand:hover b,
+.hud-top .brand:focus-visible b {
+  color: var(--acid);
+}
+
+.hud-top .rule {
+  flex: 1;
+  height: 1px;
+  min-width: 20px;
+  background: linear-gradient(90deg, var(--hair-acid), var(--hair-magenta) 42%, transparent 76%);
+}
+
+.hud-top .coords {
+  color: var(--paper-34);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------- stations */
+
+.hud-nav {
+  position: absolute;
+  top: 42%;
+  right: clamp(16px, 2.4vw, 30px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transform: translateY(-50%);
+  text-align: right;
+}
+
+.nav-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  min-height: 22px;
+  /* A label over the render has to hold 4.5:1 on whatever the plate puts
+     behind it — paper on the horizon band measures 3.4:1 and no seat token
+     rescues that. The label carries its own ground instead. */
+  padding: 3px 8px;
+  background: rgba(5, 2, 10, 0.72);
+  color: var(--paper-70);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  transition: color 200ms var(--ease);
+}
+
+.nav-item .num {
+  color: var(--paper-55);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-item .mark {
+  order: 3;
+  display: block;
+  width: 14px;
+  height: 1px;
+  background: var(--hair-strong);
+  transition: width 220ms var(--ease), background 220ms var(--ease);
+}
+
+.nav-item:hover,
+.nav-item:focus-visible {
+  color: var(--paper);
+}
+
+.nav-item.is-active {
+  color: var(--acid);
+}
+
+.nav-item.is-active .num {
+  color: var(--acid);
+}
+
+.nav-item.is-active .mark {
+  width: 28px;
+  background: var(--acid);
+}
+
+/* ------------------------------------------------------------ altimeter */
+
+.alt-readout {
+  position: absolute;
+  right: clamp(16px, 2.4vw, 30px);
+  bottom: 74px;
+  text-align: right;
+}
+
+.alt-readout {
+  padding: 6px 8px 4px;
+  /* Same rule as the station nav: its own ground, not the plate's. */
+  border: 1px solid var(--hair);
+  background: rgba(5, 2, 10, 0.5);
+  /* The one frosted surface in the page. */
+  backdrop-filter: blur(10px) saturate(1.1);
+  -webkit-backdrop-filter: blur(10px) saturate(1.1);
+}
+
+.alt-label {
+  display: block;
+  color: var(--paper-70);
+  font-size: 10px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+.alt-number {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.alt-number b {
+  color: var(--acid);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.alt-number span {
+  color: var(--paper-55);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+}
+
+/* ---------------------------------------------------------------- links */
+
+.hud-links {
+  position: absolute;
+  right: var(--gut);
+  bottom: 18px;
+  left: calc(var(--rail-w) + 12px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 20px;
+  color: var(--paper-55);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.hud-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--hair-strong);
+  color: var(--paper-55);
+}
+
+.hud-link:hover,
+.hud-link:focus-visible {
+  border-color: var(--acid);
+  color: var(--acid);
+}
+
+.stations-mini {
+  display: none;
+  gap: 6px;
+  margin-right: auto;
+  color: var(--paper-34);
+}
+
+.stations-mini b {
+  font-weight: 500;
+  color: var(--paper-55);
+}
+
+.stations-mini b.is-active {
+  color: var(--acid);
+}
+
+/* ------------------------------------------------------- billboard door */
+
+.billboard-link {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 41;
+  visibility: hidden;
+  border: 1px solid transparent;
+}
+
+.billboard-link:hover,
+.billboard-link:focus-visible {
+  border-color: var(--acid);
+  outline: none;
+}
+
+/* ------------------------------------------------------------ narrow */
+
+@media (max-width: 1080px) {
+  .hud-nav {
+    display: none;
+  }
+
+  .hud-top {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+
+  .hud-links {
+    right: 20px;
+    left: 20px;
+  }
+
+  .stations-mini {
+    display: flex;
+  }
+
+  .alt-readout {
+    right: 20px;
+    bottom: 64px;
+  }
+}
+
+@media (max-width: 640px) {
+  .hud-top {
+    gap: 10px;
+    font-size: 9px;
+  }
+
+  .hud-top .coords {
+    display: none;
+  }
+
+  .alt-readout {
+    bottom: 58px;
+  }
+
+  .alt-number b {
+    font-size: 18px;
+  }
+
+  .hud-links {
+    bottom: 10px;
+    font-size: 9px;
+    gap: 16px;
+  }
+
+  .hud-link {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+}
+
+/* ------------------------------------------------------------- artefact */
+
+/* One real instrument: whichever station you are in, the thing it opens, and
+   the key that opens it. Bound to data-station, written by the descent. */
+.artefact {
+  position: absolute;
+  bottom: 22px;
+  left: var(--gut);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.artefact-item {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  pointer-events: auto;
+  color: var(--paper-70);
+  text-shadow: var(--seat);
+}
+
+html[data-station="0"] .artefact-item[data-station="0"],
+html[data-station="1"] .artefact-item[data-station="1"],
+html[data-station="2"] .artefact-item[data-station="2"] {
+  display: flex;
+}
+
+.artefact-frame {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--hair);
+  background: rgba(5, 2, 10, 0.42);
+  color: var(--paper-70);
+  /* Colour-matched drop shadow is allowed on SVG icons only. */
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 10px rgba(0, 0, 0, 0.6));
+  transition: color 220ms var(--ease),
+    border-color 220ms var(--ease);
+}
+
+.artefact-frame svg {
+  width: 34px;
+  height: 34px;
+}
+
+.artefact-item:hover .artefact-frame,
+.artefact-item:focus-visible .artefact-frame {
+  color: var(--acid);
+  border-color: var(--hair-acid);
+}
+
+.artefact-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.artefact-meta b {
+  color: var(--paper);
+  font-weight: 600;
+  letter-spacing: 0.24em;
+}
+
+.artefact-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--paper-55);
+}
+
+.artefact-key kbd {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--hair);
+  color: var(--acid);
+  font: inherit;
+  font-size: 9px;
+  line-height: 1;
+}
+
+html[data-mode="stacked"] .artefact {
+  display: none;
+}
+
+/* On a phone the panel itself carries CV, code and mail, so the slot would
+   only duplicate them and collide with the panel's own footer. */
+@media (max-width: 560px) {
+  .artefact {
+    display: none;
+  }
+}
+
+/* --- phones: one row per thing, nothing over the panel ------------------- */
+@media (max-width: 560px) {
+  .hud-top {
+    padding: 0 16px;
+    gap: 10px;
+  }
+
+  .hud-top .coords {
+    display: none;
+  }
+
+  /* The panel carries CV, code and mail on a phone; the corner links and the
+     station index would only repeat them into the bottom 50 px. */
+  .hud-links,
+  .stations-mini {
+    display: none;
+  }
+
+  .alt-readout {
+    right: 16px;
+    bottom: 14px;
+    padding: 4px 6px 2px;
+  }
+
+  .alt-number b {
+    font-size: 18px;
+  }
+
+  .hud-nav {
+    bottom: 14px;
+    left: 16px;
+  }
+}
