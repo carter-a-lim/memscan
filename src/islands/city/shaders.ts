@@ -85,9 +85,15 @@ void main() {
   vec3 neon = streak < 0.42 ? vec3(1.0, 0.55, 0.16) : (streak < 0.72 ? vec3(1.0, 0.12, 0.36) : (streak < 0.9 ? vec3(0.0, 0.8, 0.95) : vec3(0.95, 0.9, 0.1)));
   col += neon * pow(streak, 2.2) * (wet + creek * 0.7) * (0.3 + fres) * 0.5 * lod;
 
-  // From orbit: the street grid reads as amber lines through the haze.
-  col += vec3(1.0, 0.52, 0.16) * uLift * (0.05 + 0.42 * streetGrid);
-  col += vec3(1.0, 0.42, 0.12) * uLift * 0.06 * (1.0 - city);
+  // From orbit the streets are the light and the blocks are the dark: a narrow
+  // emissive core down each road, plus the sodium bleed either side of it.
+  float coreZ = 1.0 - smoothstep(0.12, 0.62, abs(cell.x - 3.5));
+  float coreX = 1.0 - smoothstep(0.12, 0.62, abs(cell.y - 3.5));
+  float core = max(coreZ * (1.0 - roadZ), coreX * (1.0 - roadX)) * city;
+  float verge = road * (1.0 - core) * city;
+  col += vec3(1.0, 0.66, 0.26) * uLift * core * 1.15;
+  col += vec3(1.0, 0.34, 0.16) * uLift * verge * 0.22;
+  col *= mix(1.0, 0.55, uLift * (1.0 - road) * city);
 
   vec3 terrain = vec3(0.004, 0.003, 0.007);
   terrain += vec3(0.004, 0.002, 0.006) * hash21(floor(p * 0.6));

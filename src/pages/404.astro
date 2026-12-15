@@ -1,4 +1,5 @@
 ---
+import { withBase } from "../lib/url";
 import Base from "../layouts/Base.astro";
 import "../styles/doc.css";
 ---
@@ -11,11 +12,11 @@ import "../styles/doc.css";
 >
   <main class="doc" id="main">
     <div class="doc-bar">
-      <a class="doc-brand" href="/">MEMSCAN // 001</a>
+      <a class="doc-brand" href={withBase("/")}>MEMSCAN // 001</a>
       <span class="doc-rule" aria-hidden="true"></span>
       <nav class="doc-actions" aria-label="Document">
-        <a class="doc-btn" href="/">Back to the descent</a>
-        <a class="doc-btn" href="/cv">CV</a>
+        <a class="doc-btn" href={withBase("/")}>Back to the descent</a>
+        <a class="doc-btn" href={withBase("/cv")}>CV</a>
       </nav>
     </div>
 
@@ -27,8 +28,8 @@ import "../styles/doc.css";
         else is a wrong turn.
       </p>
       <div class="doc-actions">
-        <a class="doc-btn" href="/">Back to the descent</a>
-        <a class="doc-btn" href="/cv">CV</a>
+        <a class="doc-btn" href={withBase("/")}>Back to the descent</a>
+        <a class="doc-btn" href={withBase("/cv")}>CV</a>
       </div>
     </div>
 

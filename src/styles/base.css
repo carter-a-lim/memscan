@@ -1,7 +1,7 @@
 /* Chakra Petch — SIL Open Font License 1.1, see /fonts/OFL.txt */
 @font-face {
   font-family: "Chakra Petch";
-  src: url("/fonts/chakra-petch-latin-500-normal.woff2") format("woff2");
+  src: var(--font-500);
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -9,7 +9,7 @@
 
 @font-face {
   font-family: "Chakra Petch";
-  src: url("/fonts/chakra-petch-latin-700-normal.woff2") format("woff2");
+  src: var(--font-700);
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -263,7 +263,7 @@ html[data-mode="descent"] .station {
   inset: 0;
   display: flex;
   align-items: center;
-  padding: calc(var(--top-h) + 24px) var(--gut) calc(var(--bottom-h) + 24px);
+  padding: calc(var(--top-h) + 48px) var(--gut) calc(var(--bottom-h) + 24px);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;

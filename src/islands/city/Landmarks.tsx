@@ -24,6 +24,7 @@ import {
   roadCenter
 } from "./config";
 import { glowTexture, windowInteriorTexture } from "./textures";
+import { sharedLamps } from "./lamps";
 
 
 const unit = new BoxGeometry(1, 1, 1);
@@ -190,13 +191,9 @@ function hills() {
 /** Street lamps have a pole and a head, so the bloom has a body. */
 function lamps() {
   const group = new Group();
-  const spots: Array<[number, number, number]> = [];
-  for (let z = 70; z > -24; z -= 16) {
-    spots.push([0.55, 7.6, z], [6.45, 7.6, z]);
-  }
-  for (let x = -40; x < 40; x += 13) {
-    spots.push([x, 7.6, -18.4]);
-  }
+  const spots: Array<[number, number, number, number, number, number]> = sharedLamps().map(
+    (lamp) => [lamp.x, lamp.y + 0.2, lamp.z, lamp.color.r, lamp.color.g, lamp.color.b]
+  );
 
   const poles = new InstancedMesh(new BoxGeometry(0.14, 7.6, 0.14), METAL, spots.length);
   const heads = new InstancedMesh(new BoxGeometry(0.16, 0.18, 0.9), METAL, spots.length);
@@ -204,23 +201,22 @@ function lamps() {
   const colors = new Float32Array(spots.length * 3);
   const positions = new Float32Array(spots.length * 3);
 
-  spots.forEach(([x, y, z], i) => {
+  spots.forEach(([x, y, z, cr, cg, cb], i) => {
     dummy.position.set(x, y / 2, z);
     dummy.rotation.set(0, 0, 0);
     dummy.updateMatrix();
     poles.setMatrixAt(i, dummy.matrix);
 
-    const toward = x < 3.5 ? 1 : -1;
-    dummy.position.set(x + toward * 0.5, y - 0.1, z);
+    dummy.position.set(x, y - 0.1, z);
     dummy.updateMatrix();
     heads.setMatrixAt(i, dummy.matrix);
 
-    positions[i * 3 + 0] = x + toward * 0.5;
+    positions[i * 3 + 0] = x;
     positions[i * 3 + 1] = y - 0.2;
     positions[i * 3 + 2] = z;
-    colors[i * 3 + 0] = 1;
-    colors[i * 3 + 1] = 0.6;
-    colors[i * 3 + 2] = 0.24;
+    colors[i * 3 + 0] = cr;
+    colors[i * 3 + 1] = cg;
+    colors[i * 3 + 2] = cb;
   });
 
   poles.instanceMatrix.needsUpdate = true;

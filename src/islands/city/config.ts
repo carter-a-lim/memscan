@@ -3,7 +3,7 @@
 
 export const GRID = 22;
 export const ROAD = 7;
-export const BLOCKS = 10;
+export const BLOCKS = 20;
 
 export const CITY_HALF = (BLOCKS + 1) * GRID;
 export const PLANE = 1500;
@@ -14,15 +14,15 @@ export const STREET_ALT = 2.3;
 // The descent lands in the street, left of centre, facing the end of the block:
 // a lit window at eye height. The window is right of the vanishing point so the
 // panel never sits on it.
-export const STREET_X = 2.0;
+export const STREET_X = 1.2;
 export const STREET_Z = 4.0;
 export const END_Z = -22;
 export const END_BLOCK = { x: 6, z: -29, w: 34, d: 14, h: 13 };
 export const WINDOW_X = 9.2;
 export const WINDOW_Y = 3.5;
 export const WINDOW_Z = END_Z + 0.06;
-export const LOOK_END = { x: WINDOW_X, y: WINDOW_Y + 0.15, z: END_Z };
-export const APPROACH_Z = -6.0;
+export const LOOK_END = { x: WINDOW_X - 4.4, y: WINDOW_Y + 0.1, z: END_Z };
+export const APPROACH_Z = -4.6;
 export const HERO_STREET_LINE = ROAD / 2;
 export const HERO_CLEAR = { x0: -4, x1: 12, z0: -30, z1: 14 };
 

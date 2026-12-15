@@ -31,7 +31,14 @@ export const BUILDING_FRAGMENT = /* glsl */ `
 uniform sampler2D uWindows;
 uniform vec3 uFogColor;
 uniform float uFogDensity;
-uniform float uLift;
+
+// The three nearest lamps, fed from the same list that draws the lamp heads.
+uniform vec3 uLampA;
+uniform vec3 uLampB;
+uniform vec3 uLampC;
+uniform vec3 uLampColorA;
+uniform vec3 uLampColorB;
+uniform vec3 uLampColorC;
 
 varying vec3 vWorld;
 varying vec3 vNormalW;
@@ -47,14 +54,35 @@ vec3 toneColor(float s) {
   return vec3(1.0, 0.92, 0.10);
 }
 
+// A lamp is a point: without this, a wall one metre away and a wall twenty
+// metres away get the same value and the street reads flat.
+vec3 lampLight(vec3 p, vec3 n) {
+  vec3 total = vec3(0.0);
+  float d;
+  float nDot;
+
+  d = distance(p, uLampA);
+  nDot = max(dot(n, normalize(uLampA - p)), 0.0);
+  total += uLampColorA * exp(-d * d / 380.0) * (0.18 + 0.82 * nDot) * 0.38;
+
+  d = distance(p, uLampB);
+  nDot = max(dot(n, normalize(uLampB - p)), 0.0);
+  total += uLampColorB * exp(-d * d / 380.0) * (0.18 + 0.82 * nDot) * 0.38;
+
+  d = distance(p, uLampC);
+  nDot = max(dot(n, normalize(uLampC - p)), 0.0);
+  total += uLampColorC * exp(-d * d / 380.0) * (0.18 + 0.82 * nDot) * 0.38;
+
+  return total;
+}
+
 void main() {
   vec3 n = normalize(vNormalW);
   bool roof = n.y > 0.5;
 
-  // Mass: dark at the street, hazier toward the top, with a sodium bounce low.
   float hFac = clamp(vWorld.y / 95.0, 0.0, 1.0);
   vec3 base = mix(vec3(0.004, 0.002, 0.007), vec3(0.022, 0.012, 0.03), pow(hFac, 0.72));
-  base += vec3(0.024, 0.011, 0.005) * exp(-vWorld.y / 17.0);
+  base += vec3(0.006, 0.003, 0.001) * exp(-vWorld.y / 17.0);
 
   vec3 viewDir = normalize(cameraPosition - vWorld);
   float face = 0.62 + 0.38 * max(dot(n, viewDir), 0.0);
@@ -66,25 +94,38 @@ void main() {
       ? vec2(vLocal.z * vScale.z, vLocal.y * vScale.y)
       : vec2(vLocal.x * vScale.x, vLocal.y * vScale.y);
 
+    // Floors every 3.5 m and mullions every 6 m, so the mass has structure
+    // even where no window is lit.
+    float floorBand = smoothstep(0.06, 0.0, fract(metres.y / 3.5));
+    float mullion = smoothstep(0.05, 0.0, fract(metres.x / 6.0));
+    col *= 1.0 - floorBand * 0.28 - mullion * 0.16;
+
     // One tile covers 24 x 30 m of facade: windows land at 1.5 x 0.95 m.
     vec2 uv = metres / vec2(24.0, 30.0) + vec2(vSeed * 9.0, vSeed * 5.0);
     float mask = texture2D(uWindows, uv).a;
     float lit = smoothstep(0.4, 0.85, mask);
-    col += toneColor(vSeed) * lit * (0.55 + 0.3 * vSeed) * (1.0 - uLift * 0.35);
 
-    // Silhouette trim: a 7 cm line at the top and on the vertical corners.
+    // Each cell is 1 px of a 2 px pitch on a 32 x 64 tile: recess it with a
+    // dark frame and let the sill catch the lamp.
+    vec2 cellUv = fract(uv * vec2(32.0, 64.0));
+    vec2 edge = min(cellUv, 1.0 - cellUv);
+    float frame = 1.0 - smoothstep(0.06, 0.16, min(edge.x, edge.y));
+    float sill = (1.0 - smoothstep(0.02, 0.09, cellUv.y)) * lit;
+
+    col *= 1.0 - frame * 0.5 * lit;
+    col += toneColor(vSeed) * lit * (0.62 + 0.24 * vSeed);
+    col += toneColor(vSeed) * sill * 0.55;
+
     float span = xFace ? vScale.z : vScale.x;
     float sideCoord = xFace ? abs(vLocal.z) : abs(vLocal.x);
     float topTrim = smoothstep(0.5 - 0.07 / max(vScale.y, 1.0), 0.5, vLocal.y);
     float sideTrim = smoothstep(0.5 - 0.07 / max(span, 1.0), 0.5, sideCoord);
     col += toneColor(vSeed + 0.37) * (topTrim * 0.34 + sideTrim * 0.1);
+
+    col += lampLight(vWorld, n) * (0.32 + 0.68 * lit);
   } else {
     col = vec3(0.008, 0.006, 0.013) + vec3(0.012, 0.008, 0.02) * vSeed;
   }
-
-  // From orbit the town reads as a warm mass rather than window noise.
-  col += vec3(1.0, 0.5, 0.2) * uLift * (0.16 + 0.3 * fract(vSeed * 7.31));
-  col += vec3(1.0, 0.2, 0.38) * uLift * 0.05;
 
   float fogF = 1.0 - exp(-uFogDensity * uFogDensity * vDepth * vDepth);
   col = mix(col, uFogColor, clamp(fogF, 0.0, 1.0));

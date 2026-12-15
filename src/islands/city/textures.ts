@@ -226,6 +226,14 @@ export function windowInteriorTexture(): SignTexture {
   g.closePath();
   g.fill();
 
+  // vignette: the room is dark at the edges and lit at the lamp
+  const shade = g.createRadialGradient(w * 0.72, h * 0.34, h * 0.12, w * 0.55, h * 0.5, w * 0.72);
+  shade.addColorStop(0, "rgba(0,0,0,0)");
+  shade.addColorStop(0.55, "rgba(6,3,8,0.45)");
+  shade.addColorStop(1, "rgba(4,2,6,0.92)");
+  g.fillStyle = shade;
+  g.fillRect(0, 0, w, h);
+
   // rain on the glass
   g.strokeStyle = "rgba(239,235,228,0.05)";
   g.lineWidth = 1;

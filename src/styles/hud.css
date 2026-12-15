@@ -136,11 +136,17 @@ html[data-mode="descent"] .hud a {
   text-align: right;
 }
 
+.alt-readout {
+  padding: 6px 8px 4px;
+  border: 1px solid var(--hair);
+  background: rgba(5, 2, 10, 0.72);
+}
+
 .alt-label {
   display: block;
-  color: var(--paper-34);
-  font-size: 9px;
-  letter-spacing: 0.26em;
+  color: var(--paper-70);
+  font-size: 10px;
+  letter-spacing: 0.24em;
   text-transform: uppercase;
 }
 

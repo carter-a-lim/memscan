@@ -63,9 +63,10 @@ export function buildCity(seed = SEED): Block[] {
       const cx = gx * GRID + blockCentre;
       const cz = gz * GRID + blockCentre;
       const dist = Math.hypot(cx, cz);
-      if (dist > 262) continue;
+      if (dist > 470) continue;
 
       const dt = clamp(1 - dist / 250);
+      const far = clamp((dist - 210) / 240);
       const mega = dt > 0.55 && lower() < 0.5;
 
       if (mega) {
@@ -82,7 +83,7 @@ export function buildCity(seed = SEED): Block[] {
 
       let made = 0;
       for (const [sx, sz] of SLOTS) {
-        if (lower() > 0.47) continue;
+        if (lower() > 0.47 - far * 0.36) continue;
         const x = cx + sx + (lower() - 0.5) * 0.7;
         const z = cz + sz + (lower() - 0.5) * 0.7;
         const w = 4.6 + lower() * 2.4;
@@ -114,7 +115,7 @@ export function buildCity(seed = SEED): Block[] {
     { ...END_BLOCK }
   );
 
-  const result = out.slice(0, 900);
+  const result = out.slice(0, 1500);
   cache.set(seed, result);
   return result;
 }

@@ -1,6 +1,5 @@
 import { Component, useMemo, useState, type ErrorInfo, type ReactNode } from "react";
 import { Canvas } from "@react-three/fiber";
-import { PerformanceMonitor } from "@react-three/drei";
 import { ACESFilmicToneMapping } from "three";
 import { Buildings } from "./city/Buildings";
 import { Beacons } from "./city/Beacons";
@@ -15,6 +14,7 @@ import { Sky } from "./city/Sky";
 import { Traffic } from "./city/Traffic";
 import { FOG_COLOR, FOG_FAR, isMobile } from "./city/config";
 import { stackFallback } from "../lib/mode";
+import { FrameBudget } from "./city/FrameBudget";
 
 class StageGuard extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -56,7 +56,9 @@ export default function CityStage() {
           // Compile shader programs off the critical path where the browser
           // can do it in parallel, so the first painted frame is not the
           // moment six programs compile.
-          void gl.compileAsync(scene, camera).catch(() => undefined);
+          if (gl.extensions.has("KHR_parallel_shader_compile")) {
+            void gl.compileAsync(scene, camera).catch(() => undefined);
+          }
           gl.domElement.addEventListener("webglcontextlost", (event) => {
             event.preventDefault();
             stackFallback(new Error("WebGL context lost"));
@@ -93,11 +95,7 @@ export default function CityStage() {
         <Descent fx={fx} />
         <Post fx={fx} />
 
-        <PerformanceMonitor
-          onDecline={() => {
-            setDpr(1);
-          }}
-        />
+        <FrameBudget dpr={dpr} onDecline={() => setDpr(1)} />
       </Canvas>
     </StageGuard>
   );

@@ -1,6 +1,10 @@
+---
+import { withBase } from "../lib/url";
+---
+
 <div class="hud">
   <header class="hud-top">
-    <a class="brand" href="/"><b>MEMSCAN</b> // 001</a>
+    <a class="brand" href={withBase("/")}><b>MEMSCAN</b> // 001</a>
     <span class="rule" aria-hidden="true"></span>
     <span class="coords">San Luis Obispo · 35.28N 120.66W</span>
   </header>
@@ -24,7 +28,7 @@
 
   <div class="hud-links">
     <span class="stations-mini" aria-hidden="true"><b class="is-active">01</b><b>02</b><b>03</b></span>
-    <a class="hud-link" href="/cv">CV</a>
+    <a class="hud-link" href={withBase("/cv")}>CV</a>
     <a class="hud-link" href="mailto:carter.limster@gmail.com">Email</a>
   </div>
 

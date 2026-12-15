@@ -1,4 +1,5 @@
 ---
+import { withBase } from "../lib/url";
 import Base from "../layouts/Base.astro";
 import "../styles/doc.css";
 ---
@@ -11,11 +12,11 @@ import "../styles/doc.css";
 >
   <main class="doc" id="main">
     <div class="doc-bar">
-      <a class="doc-brand" href="/">MEMSCAN // 001</a>
+      <a class="doc-brand" href={withBase("/")}>MEMSCAN // 001</a>
       <span class="doc-rule" aria-hidden="true"></span>
       <nav class="doc-actions" aria-label="Document">
         <button class="doc-btn" type="button" data-print>Print</button>
-        <a class="doc-btn" href="/Technical-Resume-April-2026.pdf" download>Download PDF</a>
+        <a class="doc-btn" href={withBase("/Technical-Resume-April-2026.pdf")} download>Download PDF</a>
       </nav>
     </div>
 
@@ -211,7 +212,7 @@ import "../styles/doc.css";
 
     <footer class="doc-foot">
       <span>Print this page for a one-sheet</span>
-      <a href="/">Back to the descent</a>
+      <a href={withBase("/")}>Back to the descent</a>
       <a href="mailto:carter.limster@gmail.com">carter.limster@gmail.com</a>
     </footer>
   </main>

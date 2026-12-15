@@ -21,6 +21,7 @@ const browser = await chromium.launch({ channel: "chrome", args });
   const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   await page.goto(`${base}/`, { waitUntil: "load" });
+  await page.waitForTimeout(1200);
   const data = await page.evaluate(() => {
     const panels = [...document.querySelectorAll(".station")].map((el) => {
       const r = el.getBoundingClientRect();
@@ -39,6 +40,18 @@ const browser = await chromium.launch({ channel: "chrome", args });
   const ordered = data.panels.length === 3 && data.panels.every((p, i, all) => i === 0 || p.top >= all[i - 1].top + all[i - 1].height - 2);
   const readable = data.panels.every((p) => p.height > 80 && Number(p.opacity) > 0.9);
   check("no-JS: three panels, in order, no overlap", ordered && readable && data.mode === "stacked", JSON.stringify(data.panels.map((p) => p.heading)));
+  await page.waitForFunction(
+    () => {
+      const img = document.querySelector(".poster img");
+      return !!img && img.complete && img.naturalWidth > 0;
+    },
+    { timeout: 15000 }
+  );
+  const posterOk = await page.evaluate(() => {
+    const img = document.querySelector(".poster img");
+    return { complete: img.complete, w: img.naturalWidth, visible: getComputedStyle(img).display !== "none" };
+  });
+  check("no-JS: poster decoded and visible", posterOk.complete && posterOk.w > 0, JSON.stringify(posterOk));
   await page.screenshot({ path: "renders/gate-nojs.png", fullPage: true });
   await context.close();
 }

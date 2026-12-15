@@ -1,4 +1,5 @@
 ---
+import { withBase } from "../lib/url";
 import Base from "../layouts/Base.astro";
 import Hud from "../components/Hud.astro";
 ---
@@ -23,7 +24,7 @@ import Hud from "../components/Hud.astro";
 
   <figure class="poster">
     <img
-      src="/poster.jpg"
+      src={withBase("/poster.jpg")}
       width="1600"
       height="1000"
       alt="A still of the generated San Luis Obispo night scene: lit towers in haze over a wet street with traffic."
@@ -54,7 +55,7 @@ import Hud from "../components/Hud.astro";
             </p>
 
             <div class="links">
-              <a href="/cv">CV</a>
+              <a href={withBase("/cv")}>CV</a>
               <a href="https://github.com/carter-a-lim" target="_blank" rel="noopener noreferrer"
                 >GitHub</a
               >
@@ -132,7 +133,7 @@ import Hud from "../components/Hud.astro";
                 target="_blank"
                 rel="noopener noreferrer">LinkedIn</a
               >
-              <a href="/cv">CV</a>
+              <a href={withBase("/cv")}>CV</a>
             </div>
           </div>
         </div>
@@ -149,7 +150,7 @@ import Hud from "../components/Hud.astro";
   <footer class="site-foot">
     <span>MEMSCAN // 001</span>
     <span class="grow" aria-hidden="true"></span>
-    <a href="/cv">CV</a>
+    <a href={withBase("/cv")}>CV</a>
     <a href="mailto:carter.limster@gmail.com">carter.limster@gmail.com</a>
     <a href="https://github.com/carter-a-lim" target="_blank" rel="noopener noreferrer">GitHub</a>
     <span>San Luis Obispo, CA</span>
