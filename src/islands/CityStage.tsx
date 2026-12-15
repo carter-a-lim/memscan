@@ -102,11 +102,11 @@ function Stage() {
       {full && (
         <>
           <Buildings />
-          <Rooftops />
           <Traffic />
           <Rain />
           {dressed && (
             <>
+              <Rooftops />
               <Atmosphere />
               <StreetProps />
               <Steam />
