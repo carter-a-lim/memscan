@@ -22,9 +22,9 @@ export const VALUES = {
   K1: "#0B0714",
   L3: "#371B36",
   L4: "#2B3050",
-  S0: "#323D7B",
-  S1: "#B23875",
-  S2: "#DF4978"
+  S0: "#2F3D93",
+  S1: "#B63A78",
+  S2: "#CA587C"
 } as const;
 
 export const NEON = {

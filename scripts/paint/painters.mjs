@@ -24,9 +24,9 @@ const V = {
   L3: "#371B36",
   /** Far skyline, 600 m+. */
   L4: "#2B3050",
-  S0: "#323D7B",
-  S1: "#B23875",
-  S2: "#DF4978"
+  S0: "#2F3D93",
+  S1: "#B63A78",
+  S2: "#CA587C"
 };
 
 const N = {
@@ -111,47 +111,12 @@ function hueAt(x, w) {
 }
 
 /** Sky: three hard bands, a cloud strip per band edge, one lit bank. */
-function skyBase(ctx, w) {
-  rect(ctx, 0, 0, w, H * 0.44, V.S0);
-  rect(ctx, 0, H * 0.44, w, H * 0.09, V.S1);
-  rect(ctx, 0, H * 0.53, w, HORIZON - H * 0.53, V.S2);
-
-  const rnd = mulberry32(5);
-
-  for (const [edge, fill, bump] of [
-    [H * 0.44, V.S1, 0.03],
-    [H * 0.53, V.S2, 0.036]
-  ]) {
-    let x = -100;
-    while (x < w + 100) {
-      const cw = 90 + rnd() * 210;
-      const ch = H * bump * (0.5 + rnd() * 0.8);
-      rect(ctx, x, edge - ch * 0.45, cw, ch * 0.45 + 3, fill);
-      ctx.fillStyle = fill;
-      ctx.beginPath();
-      ctx.arc(x + cw * 0.22, edge - ch * 0.45, ch * 0.62, Math.PI, 0);
-      ctx.arc(x + cw * 0.52, edge - ch * 0.5, ch * 0.86, Math.PI, 0);
-      ctx.arc(x + cw * 0.8, edge - ch * 0.42, ch * 0.58, Math.PI, 0);
-      ctx.fill();
-      x += cw + 24 + rnd() * 70;
-    }
-  }
-
-  // The light: one bank of the deck is lit from above at 20 deg right of
-  // centre, and that lit edge is the sky's brightest note. Every rim in every
-  // plate is derived from this one direction.
-  const { x: lx } = LIGHT;
-  const bright = lift(V.S2, 30);
-  const y = H * 0.53;
-  ctx.fillStyle = bright;
-  ctx.beginPath();
-  ctx.arc(lx - 120, y - H * 0.05, H * 0.036, Math.PI, 0);
-  ctx.arc(lx - 20, y - H * 0.06, H * 0.052, Math.PI, 0);
-  ctx.arc(lx + 90, y - H * 0.048, H * 0.03, Math.PI, 0);
-  ctx.rect(lx - 210, y - H * 0.055, 420, H * 0.055);
-  ctx.fill();
-  rim(ctx, lx - 210, y - H * 0.055, lx - 210, y, N.cyan, 2);
-  rim(ctx, lx + 210, y - H * 0.055, lx + 210, y, N.magenta, 2);
+function skyBase() {
+  // Nothing. The sky is the art kit's plate (public/art/sky.webp: three bands
+  // stepping in L* only, vapour, no silhouette) and it is the only sky in the
+  // build. Every other plate is transparent where the sky shows through, so no
+  // painted gradient, cloud lobe or lit rectangle can double it or sit above
+  // the brightest legal band.
 }
 
 /** One silhouette from the fixed set. */
@@ -186,20 +151,24 @@ function building(ctx, rnd, x, y, w, h, kind, face, side, rimHue, weight) {
 
 /** Window blocks on a grid: rectangles that share a pitch, never dots. */
 function windows(ctx, rnd, x, y, w, h, colW, rowH, fill, litFill, density) {
-  const cols = Math.floor(w / colW);
-  const rows = Math.floor(h / rowH);
-  const ww = Math.max(8, Math.round(colW * 0.5));
-  const wh = Math.max(6, Math.round(rowH * 0.36));
-  for (let c = 0; c < cols; c += 1) {
-    for (let r = 0; r < rows; r += 1) {
-      if (rnd() > density) continue;
+  // Blocks, not dots. A storey is lit or dark as a whole and carries one colour
+  // temperature, so a building reads as floors with offices on and floors with
+  // offices off. Picking per window is what turns a facade into an LED matrix,
+  // and a lattice of single dots is the one thing that says "generated".
+  const cols = Math.max(1, Math.floor(w / colW));
+  const rows = Math.max(1, Math.floor(h / rowH));
+  const ww = Math.max(8, Math.round(colW * 0.64));
+  const wh = Math.max(6, Math.round(rowH * 0.34));
+  for (let r = 0; r < rows; r += 1) {
+    const lit = litFill && rnd() < density;
+    for (let c = 0; c < cols; c += 1) {
       rect(
         ctx,
         x + c * colW + (colW - ww) / 2,
         y + r * rowH + (rowH - wh) / 2,
         ww,
         wh,
-        rnd() < 0.28 && litFill ? litFill : fill
+        lit ? litFill : fill
       );
     }
   }
@@ -248,8 +217,11 @@ function carpet(ctx, w, rows, streetValues, blockValues) {
 
 /** L1 — sky. */
 function plateSky(ctx, w) {
-  skyBase(ctx, w);
-  rect(ctx, 0, HORIZON, w, H, V.L4);
+  // Reference only: public/art/sky.webp is the art kit's plate and is not
+  // painted here. These are the three bands it carries.
+  rect(ctx, 0, 0, w, H * 0.44, V.S0);
+  rect(ctx, 0, H * 0.44, w, H * 0.09, V.S1);
+  rect(ctx, 0, H * 0.53, w, HORIZON - H * 0.53, V.S2);
 }
 
 /**
@@ -276,7 +248,7 @@ function plateFar(ctx, w) {
     ridge.push([x, top - rh, rw]);
     x += rw;
   }
-  for (const [rx, ry, rw] of ridge) rect(ctx, rx, ry, rw + 2, H - ry, V.L4);
+  for (const [rx, ry, rw] of ridge) rect(ctx, rx, ry, rw + 2, H - ry, V.K1);
   // A second, nearer rank in front: roofs at a lower value overlapping the
   // first, so the edge reads as depth rather than as a cut-out.
   for (let i = 0; i < 9; i += 1) {
@@ -299,15 +271,15 @@ function plateFar(ctx, w) {
   // darker as it comes closer to the camera. No verticals — verticals are
   // facades, and a facade at 2000 m is the brickwork that reads as failure.
   const bands = [
-    [top, V.L3],
-    [top + (H - top) * 0.26, V.K1],
+    [top, V.K1],
+    [top + (H - top) * 0.26, V.L3],
     [top + (H - top) * 0.62, V.K0]
   ];
   for (let i = 0; i < bands.length; i += 1) {
     const [y, v] = bands[i];
     const y2 = i + 1 < bands.length ? bands[i + 1][0] : H;
     rect(ctx, 0, y, w, y2 - y, v);
-    rim(ctx, 0, y, w, y, i === 0 ? V.L4 : V.K1, 2);
+    rim(ctx, 0, y, w, y, i === 0 ? V.L3 : V.K1, 2);
   }
   // Ridges and water tanks on the roofs, flat blocks in the darkest value.
   for (let i = 0; i < 26; i += 1) {
@@ -674,15 +646,13 @@ function plateUnder(ctx, w, h) {
 /* ------------------------------------------------------------------ export */
 
 const PLATES = {
-  sky: (ctx, w) => plateSky(ctx, w),
   far: plateFar,
   mega: plateMega,
   mid: plateMid,
   near: plateNear,
   "street-floor": plateStreetFloor,
   street: plateStreet,
-  fg: plateForeground,
-  under: plateUnder
+  fg: plateForeground
 };
 
 async function paint(id) {
