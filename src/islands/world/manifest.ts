@@ -20,11 +20,11 @@ export const VALUES = {
   K0: "#05020A",
   /** The half-step a near mass sits on, so black has somewhere to sit. */
   K1: "#0B0714",
-  L3: "#371B36",
-  L4: "#2B3050",
-  S0: "#2F3D93",
-  S1: "#B63A78",
-  S2: "#CA587C"
+  L3: "#8A3A1C",
+  L4: "#3B3A6E",
+  S0: "#2A2470",
+  S1: "#C0368A",
+  S2: "#F2A23C"
 } as const;
 
 
@@ -39,19 +39,20 @@ export const VALUES = {
 export const RAMP = {
   K0: { light: "#0A0612", base: "#05020A", shade: "#020106", ao: "#000000" },
   K1: { light: "#120C1F", base: "#0B0714", shade: "#06040A", ao: "#030108" },
-  L3: { light: "#542F52", base: "#371B36", shade: "#1E0E1D", ao: "#140810" },
-  L4: { light: "#404A7E", base: "#2B3050", shade: "#18192A", ao: "#101020" },
-  S0: { light: "#3B4CB8", base: "#2F3D93", shade: "#253073", ao: "#1C2456" },
-  S1: { light: "#D2488B", base: "#B63A78", shade: "#8C2C5C", ao: "#6A2145" },
-  S2: { light: "#DE6E8E", base: "#CA587C", shade: "#A84563", ao: "#82344C" }
+  L3: { light: "#C25A2E", base: "#8A3A1C", shade: "#4E1F0E", ao: "#2A1007" },
+  L4: { light: "#5A58A0", base: "#3B3A6E", shade: "#22213F", ao: "#131228" },
+  S0: { light: "#3A3395", base: "#2A2470", shade: "#1C184C", ao: "#120F33" },
+  S1: { light: "#D9549F", base: "#C0368A", shade: "#8C2663", ao: "#5E1942" },
+  S2: { light: "#FFBE62", base: "#F2A23C", shade: "#C07A28", ao: "#8A561C" },
+  INK: { light: "#120712", base: "#120712", shade: "#120712", ao: "#120712" }
 } as const;
 
 export const NEON = {
-  cyan: "#00E5FF",
-  magenta: "#FF2A6D",
-  acid: "#FCEE0A",
-  sodium: "#FF9A3D",
-  paper: "#EFEBE4"
+  cyan: "#35E0E0",
+  magenta: "#FF2A5A",
+  acid: "#F5E23A",
+  sodium: "#FFC24A",
+  paper: "#FFF4DC"
 } as const;
 
 export interface Part {

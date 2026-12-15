@@ -21,20 +21,20 @@ const V = {
   /** The half-step a near mass sits on so the black has somewhere to sit. */
   K1: "#0B0714",
   /** Mid city, 120-600 m. */
-  L3: "#371B36",
+  L3: "#8A3A1C",
   /** Far skyline, 600 m+. */
-  L4: "#2B3050",
-  S0: "#2F3D93",
-  S1: "#B63A78",
-  S2: "#CA587C"
+  L4: "#3B3A6E",
+  S0: "#2A2470",
+  S1: "#C0368A",
+  S2: "#F2A23C"
 };
 
 const N = {
-  cyan: "#00E5FF",
-  magenta: "#FF2A6D",
-  acid: "#FCEE0A",
-  sodium: "#FF9A3D",
-  paper: "#EFEBE4"
+  cyan: "#35E0E0",
+  magenta: "#FF2A5A",
+  acid: "#F5E23A",
+  sodium: "#FFC24A",
+  paper: "#FFF4DC"
 };
 
 /** The 2.5D register: ink, print texture, and a ladder that is not synthwave. */
@@ -531,8 +531,8 @@ function plateNear(ctx, w) {
  */
 const CEL = {
   K1: { light: "#120C1F", base: "#0B0714", shade: "#06040A", ao: "#030108" },
-  L3: { light: "#542F52", base: "#371B36", shade: "#1E0E1D", ao: "#140810" },
-  L4: { light: "#404A7E", base: "#2B3050", shade: "#18192A", ao: "#101020" },
+  L3: { light: "#C25A2E", base: "#8A3A1C", shade: "#4E1F0E", ao: "#2A1007" },
+  L4: { light: "#5A58A0", base: "#3B3A6E", shade: "#22213F", ao: "#131228" },
   S0: { light: "#3B4CB8", base: "#2F3D93", shade: "#253073", ao: "#1C2456" }
 };
 
