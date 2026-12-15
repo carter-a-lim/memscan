@@ -91,8 +91,11 @@ for (const r of results) {
   // enough for the posterise on decode to snap a lit face back onto its base:
   // that is exactly how the first cel pass disappeared. PNG keeps the hexes
   // exact, and flat art compresses well enough to stay inside the budget.
+  // Always .png, because the runtime asks for .png: choosing the extension by
+  // size wrote mega.webp while artUrl requested mega.png, so the plate the
+  // camera was looking at never changed and every art pass looked like a no-op.
   const bytes = png.length <= 400 * 1024 ? png : webp;
-  const name = `${r.id}.${png.length <= 400 * 1024 ? "png" : "webp"}`;
+  const name = `${r.id}.png`;
   await writeFile(join(outDir, name), bytes);
   total += bytes.length;
   console.log(
