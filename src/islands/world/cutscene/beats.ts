@@ -20,7 +20,7 @@ export { ALT_SCALE };
 export const FRAME = {
   deckY: 575,
   /** The deck: it runs back from the tower, and off to the right. */
-  deck: { x0: -12, x1: 90, z0: 24, z1: 114 },
+  deck: { x0: -12, x1: 90, z0: 24, z1: 60 },
   memsFace: 0,
   memsHalfWidth: 33,
   memsTip: 620,
@@ -117,20 +117,20 @@ export type Vec3 = [number, number, number];
 export const AT = { boardUp: 0.16, backedUp: 0.23, edge: 0.3, cleared: 0.4, land: 0.78 } as const;
 
 const BODY_KEYS: Array<[number, Vec3, Pose]> = [
-  [0, [-4, 575, 44], "hide"],
+  [0, [-4, 575, 46], "hide"],
   // He is the camera through beat 1 and the walk to the edge. The hand-off is
   // the jump: the camera stays on the parapet and he keeps going, which is the
   // only reason a first-person opening works at all.
-  [0.28, [-12.4, 575.4, 30], "hide"],
-  [0.3, [-12.6, 575.6, 26], "leap"],
-  [0.34, [-14.4, 566, 60], "fall"],
-  [0.4, [-15.5, 545, 300], "fall"]
+  [0.28, [-8, 575.2, 56], "hide"],
+  [0.3, [-9, 575.6, 61], "leap"],
+  [0.34, [-9.6, 520, 92], "fall"],
+  [0.4, [-12, 470, 340], "fall"]
 ];
 
 /** The arc: his ground track as a function of altitude, launch to landing. */
 export function arcAt(alt: number): Vec3 {
   const f = Math.min(1, Math.max(0, (575 - alt) / 573));
-  return [-15 + 15 * f, alt, 26 + (FRAME.land.z - 26) * f];
+  return [-9 + 9 * f, alt, 61 + (FRAME.land.z - 61) * f];
 }
 
 /** Where he is and what he is doing, before the fall has its own state. */
@@ -238,23 +238,24 @@ export interface CamKey {
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 
 export const CAM_KEYS: CamKey[] = [
-  // 01 — first person, and the camera *is* his head: the sign, then a glance
-  // left, a glance right, then down over the edge he is walking at.
-  { k: 0, pos: [0, FRAME.deckY + FRAME.eye, 48.5], look: [0, 604, 1] },
-  { k: 0.05, pos: [0, FRAME.deckY + FRAME.eye, 48.4], look: [0, 604, 1] },
-  { k: 0.07, pos: [-0.4, FRAME.deckY + FRAME.eye, 48.2], look: [-52, 596, 12] },
-  { k: 0.1, pos: [-0.4, FRAME.deckY + FRAME.eye, 47.9], look: [0, 602, 1] },
-  { k: 0.12, pos: [0.4, FRAME.deckY + FRAME.eye, 47.6], look: [46, 598, 10] },
-  { k: 0.16, pos: [0.2, FRAME.deckY + FRAME.eye, 46.5], look: [4, 512, 22] },
+  // 01 — first person, and the camera *is* his head: the sign above the deck's
+  // far edge, then a glance left, a glance right, then down over the edge he is
+  // walking at.
+  { k: 0, pos: [-4, FRAME.deckY + FRAME.eye, 46], look: [-4, 604, 1] },
+  { k: 0.05, pos: [-4, FRAME.deckY + FRAME.eye, 46.2], look: [-4, 602, 1] },
+  { k: 0.07, pos: [-4.2, FRAME.deckY + FRAME.eye, 46.4], look: [-56, 592, 14] },
+  { k: 0.1, pos: [-4.2, FRAME.deckY + FRAME.eye, 47], look: [-4, 600, 1] },
+  { k: 0.12, pos: [-3.6, FRAME.deckY + FRAME.eye, 47.6], look: [42, 596, 12] },
+  { k: 0.16, pos: [-4, FRAME.deckY + FRAME.eye, 49], look: [-4, 520, 26] },
 
-  // 02 — a walk to the edge, head down at the drop, and the hand-off: the
+  // 02 — the walk to the edge, head down at the drop, and the hand-off: the
   // camera stops at the parapet while he does not.
-  { k: 0.22, pos: [-2, FRAME.deckY + FRAME.eye, 40], look: [0, 520, 18] },
-  { k: 0.27, pos: [-6.5, FRAME.deckY + FRAME.eye, 33], look: [-7, 500, 16] },
-  { k: 0.3, pos: [-12.2, FRAME.deckY + 1.8, 27], look: [-14, 470, 14] },
-  { k: 0.33, pos: [-12.2, FRAME.deckY + 1.8, 25.6], look: [-15, 400, 16] },
-  { k: 0.36, pos: [-12.1, FRAME.deckY + 1.6, 25.6], look: [-16, 300, 34] },
-  { k: 0.4, pos: [-12, FRAME.deckY + 1.4, 25.8], look: [-18, 210, 62] },
+  { k: 0.22, pos: [-6, FRAME.deckY + FRAME.eye, 53], look: [-6, 512, 34] },
+  { k: 0.27, pos: [-8, FRAME.deckY + FRAME.eye, 57], look: [-8, 470, 46] },
+  { k: 0.3, pos: [-9, FRAME.deckY + 1.8, 59.2], look: [-9, 520, 76] },
+  { k: 0.33, pos: [-9, FRAME.deckY + 1.8, 59.8], look: [-9.4, 470, 96] },
+  { k: 0.36, pos: [-9, FRAME.deckY + 1.6, 60.2], look: [-9.8, 430, 140] },
+  { k: 0.4, pos: [-9, FRAME.deckY + 1.4, 60.6], look: [-11, 400, 230] },
 
   // 05–06 — the street plate, once he has landed. The look-up is a fishbowl.
   { k: 0.78, pos: [4.2, 1.5, FRAME.land.z - 3.4], look: [0, 1.6, FRAME.land.z + 3] },
@@ -276,7 +277,7 @@ export const CAM_KEYS: CamKey[] = [
  * wall behind him is the record.
  */
 function fallRide(_alt: number): { off: Vec3; aim: Vec3 } {
-  return { off: [-6.5, 0.6, 0], aim: [0, 0.2, 0] };
+  return { off: [-6.5, 0.9, 0], aim: [0, 4.5, 0] };
 }
 
 /** Vertical fov, keyed on the camera phase. Beat 5 is the fishbowl. */
