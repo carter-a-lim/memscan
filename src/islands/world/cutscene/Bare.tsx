@@ -64,19 +64,26 @@ export function Bare() {
         <boxGeometry args={[w, STREET / 2, 0.06]} />
       </mesh>
       <Batched items={bands} />
-      {/* The street, and the two blocks that make it a slot rather than a plain. */}
+      {/* The street, the cross-block it empties into, and the 9 m slot through
+          it — the same masses the dressed alley has, so the last shot has walls
+          to converge and a light to walk at instead of a flat face. */}
       <mesh position={[0, -STREET - 0.5, ALLEY.z - 20]} rotation={[-Math.PI / 2, 0, 0]} material={slab}>
         <planeGeometry args={[400, 400]} />
       </mesh>
-      <mesh position={[40, -STREET / 2, ALLEY.z + 12]} material={slab}>
-        <boxGeometry args={[80, STREET, 24]} />
-      </mesh>
-      <mesh position={[-40, -STREET / 2, ALLEY.z + 12]} material={slab}>
-        <boxGeometry args={[80, STREET, 24]} />
-      </mesh>
-      {/* One lit line at the alley mouth: the only warm thing, and the beat's cue. */}
-      <mesh position={[0, -STREET + 4, ALLEY.z + 4]} material={led}>
-        <boxGeometry args={[9, 8, 0.2]} />
+      {[-1, 1].map((side) => (
+        <mesh key={side} position={[side * 46, -STREET / 2, ALLEY.z + 14.5]} material={slab}>
+          <boxGeometry args={[83, STREET, 28]} />
+        </mesh>
+      ))}
+      {/* The slot's own walls, and the shopfront closing it 16 m in: one lit face,
+          which is the only warm thing in the frame and the beat's cue. */}
+      {[-1, 1].map((side) => (
+        <mesh key={side} position={[side * (ALLEY.width / 2 + 1), -STREET + 7, ALLEY.z + 8]} material={slab}>
+          <boxGeometry args={[2, 14, 16]} />
+        </mesh>
+      ))}
+      <mesh position={[0, -STREET + 4.4, ALLEY.z + 15.6]} material={led}>
+        <boxGeometry args={[ALLEY.width - 0.4, 8.6, 0.3]} />
       </mesh>
     </group>
   );

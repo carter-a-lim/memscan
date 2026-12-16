@@ -290,12 +290,12 @@ function gazeAt(body: V3, launch: number): { pos: V3; look: V3 } {
 }
 
 /**
- * The fall rides him: out in the street air, below and to his side, looking back
- * at him with the face behind.
+ * The fall rides him: out in the street air, below his line, looking back at him
+ * with the face behind.
  *
  * The rig used to sit under and behind him in the avenue, which is why the drop
  * read sideways: the only motion cue it had was a wall 25 m off the lens streaked
- * diagonally by 33 m/s of drift. Now the wall is 3 m behind him and the camera
+ * diagonally by 33 m/s of drift. Now the wall is 11 m behind him and the camera
  * looks at it, so as he drops the cells and belts streak upward past him — the
  * fall's own direction, not a diagonal. The camera descends with him, so the
  * figure holds his place in frame and the wall carries the motion.
@@ -303,6 +303,17 @@ function gazeAt(body: V3, launch: number): { pos: V3; look: V3 } {
  * Height matters here as much as direction: looking slightly up from below him
  * keeps the street out of the bottom of the frame for the whole band, and that is
  * the shot — there is nothing to land on until he lands.
+ *
+ * The rig sits on **his own x line**, and that is not a detail. A world-horizontal
+ * line on the face projects horizontally only when the aim carries no component
+ * across the face: the belts converge on the vanishing point of the wall's own
+ * horizontal, and with any yaw that point leaves the frame's centre line, so every
+ * belt arrives at an angle — steepest at the top of the frame, and the figure's
+ * own vertical arrives at the opposite angle. Measured on the bare tier, a rig
+ * 2.4 m off his line put 15.5–19.2 deg of yaw in, which laid the belts 2–6 deg
+ * off level and swung them through 40 deg during the pull-out. With the aim in
+ * the wall's normal plane the belts are horizontal at any pitch, exactly, and the
+ * pull-out cannot tilt them because both ends of that blend are in the plane too.
  */
 function ride(body: V3): { pos: V3; look: V3 } {
   return {
@@ -310,11 +321,11 @@ function ride(body: V3): { pos: V3; look: V3 } {
     // grid and near enough that he is 7–12 m away for the whole band. The rig
     // holds its distance from the wall rather than from him, so as he drifts out
     // he grows in frame instead of the shot sliding sideways with him.
-    pos: [body[0] - 2.4, body[1] - 1.5, DECK.z1 + 11.5],
+    pos: [body[0] + 0.1, body[1] - 1.5, DECK.z1 + 11.5],
     // Aimed below him, not at him: at 13.4 deg of upward pitch the wall's flow
     // fans +/-14 deg across the frame, which is where "within a few degrees"
-    // stops being true at the edges. At 7.1 deg the fan is +/-10 and he sits in
-    // the upper third with the belts below him.
+    // stops being true at the edges. At 4 deg the fan is +/-6 and he sits above
+    // the belts rather than in the middle of them.
     look: [body[0] + 0.1, body[1] - 0.85, body[2]]
   };
 }
@@ -412,16 +423,31 @@ function handShot(time: number, cut: boolean, drift: { roll: number }): Shot {
   const body = filmBody(time);
   const eye = gazeAt(body, clamp((time - RUN.tEnd - 1.15) / 0.35));
   if (time < RELEASE) {
-    return { pos: addDrift(eye.pos, time), look: eye.look, fov: 50, roll: drift.roll * 0.6, pose: "hide", body, cut };
+    // The drift moves the whole rig, look point included. Adding it to the eye
+    // alone re-aims the camera by a hundredth of a degree, which is nothing until
+    // the aim's across-the-face component has to be exactly zero for the belts to
+    // sit level — so it is spent on both ends and never on the direction.
+    return {
+      pos: addDrift(eye.pos, time),
+      look: add(eye.look, operatorDrift(time).pos),
+      fov: 50,
+      roll: drift.roll * 0.6,
+      pose: "hide",
+      body,
+      cut
+    };
   }
   const rig = ride(body);
   const u = clamp((time - RELEASE) / PULL);
   const s = u * u * (3 - 2 * u);
   const pos = mix3(eye.pos, rig.pos, s);
   const dir = slerp3(norm(sub(eye.look, eye.pos)), norm(sub(rig.look, rig.pos)), s);
+  // Drift lifts the whole rig, look point and all, so it never re-aims a move
+  // whose aim is square to the wall by construction.
+  const lifted = addDrift(pos, time);
   return {
-    pos: addDrift(pos, time),
-    look: add(pos, mul(dir, 10)),
+    pos: lifted,
+    look: add(lifted, mul(dir, 10)),
     fov: 50,
     roll: drift.roll * (0.6 + 0.4 * s),
     // He is not drawn while the lens is inside him; the star clip is pinned to
