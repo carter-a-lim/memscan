@@ -251,10 +251,10 @@ const pct = (a, b) => `${(((b - a) / a) * 100).toFixed(1)}%`;
 const verdict = (ok) => (ok ? "pass" : "FAIL");
 
 console.log(`seam-flow  ${W}x${H}  ${NX}x${NY} rays  cut at ${M.WIPE.swap.toFixed(2)} s (frame ${Math.round(M.WIPE.swap * FPS)})`);
-console.log(`  before the cover  frames ${PRE.from}–${PRE.to}`);
-console.log(`  after the reveal  frames ${POST.from}–${POST.to}`);
+console.log(`  before the cut   frames ${PRE.from}–${PRE.to}`);
+console.log(`  after the cut    frames ${POST.from}–${POST.to}  (both inside the cover: the cut is what the eye reads)`);
 console.log("");
-console.log("                             pre-cover        post-reveal      change      gate");
+console.log("                              before cut        after cut       change      gate");
 const row = (name, a, b, fmt, gate) => {
   const okk = gate === null ? true : gate(a, b);
   console.log(
@@ -273,12 +273,15 @@ console.log(
 results.push(dirDiff <= 10);
 results.push(row("mean luma", pre.luma, post.luma, (v) => `${v.toFixed(1)}/255`, (a, b) => Math.abs(b / a - 1) <= 0.05));
 console.log("");
-console.log("  material share of the frame");
-for (const tone of ["body", "inner", "ledge"]) {
-  const a = pre.shares[tone] ?? 0;
-  const b = post.shares[tone] ?? 0;
-  console.log(`    ${TONE[tone].label.padEnd(14)} ${(a * 100).toFixed(1).padStart(6)}%  ->  ${(b * 100).toFixed(1).padStart(6)}%`);
-}
+// Shares by VALUE, not by piece: two different surfaces in the same flat value are
+// the same picture, and comparing them by name would report a composition change
+// that nobody can see.
+console.log("  material share of the frame, by value");
+const flatPre = (pre.shares.body ?? 0) + (pre.shares.inner ?? 0);
+const flatPost = (post.shares.body ?? 0) + (post.shares.inner ?? 0);
+console.log(`    flat value     ${(flatPre * 100).toFixed(1).padStart(6)}%  ->  ${(flatPost * 100).toFixed(1).padStart(6)}%`);
+console.log(`    rib            ${((pre.shares.ledge ?? 0) * 100).toFixed(1).padStart(6)}%  ->  ${((post.shares.ledge ?? 0) * 100).toFixed(1).padStart(6)}%`);
+console.log(`    open (sky)     ${((pre.shares.open ?? 0) * 100).toFixed(1).padStart(6)}%  ->  ${((post.shares.open ?? 0) * 100).toFixed(1).padStart(6)}%`);
 
 /* ---------------------------------------------- the cut itself, frame by frame */
 
