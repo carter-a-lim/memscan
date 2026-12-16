@@ -29,6 +29,9 @@ import {
   type Pose
 } from "./scene";
 
+/** The camera brakes this far short of him and watches him go over. */
+const STANDOFF = 5.0;
+
 const GREY = {
   deck: "#4a4f56",
   mass: "#31353a",
@@ -280,12 +283,14 @@ function Set() {
         </mesh>
       ))}
       {[-1, 1].map((side) => (
-        <mesh key={side} position={[ALLEY.x + side * (ALLEY.width / 2 + 11), -STREET + 26, ALLEY.z + ALLEY.depth / 2]}>
-          <boxGeometry args={[22, 52, ALLEY.depth]} />
+        <mesh key={side} position={[ALLEY.x + side * (ALLEY.width / 2 + 11), -STREET + 9, ALLEY.z + ALLEY.depth / 2]}>
+          <boxGeometry args={[22, 18, ALLEY.depth]} />
           <meshBasicMaterial color={GREY.mass} />
         </mesh>
       ))}
-      <mesh position={[ALLEY.x, -STREET + 5, ALLEY.z + ALLEY.depth - 2]}>
+      {/* The lit shopfront: the last thing in the film, so it has to be in
+          frame at the end of the alley and not fifty metres past its mouth. */}
+      <mesh position={[ALLEY.x, -STREET + 5, ALLEY.z + 16]}>
         <boxGeometry args={[ALLEY.width, 10, 0.6]} />
         <meshBasicMaterial color={GREY.warm} />
       </mesh>
@@ -477,31 +482,30 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       const c = track.current.at(t);
       return { pos: addDrift(c.pos, t), look: c.look, fov: 50 + 4 * (1 - Math.min(1, t / 2.6)), roll: drift.roll, pose: "hide", body: [RUN.x, 0, RUN.z0] };
     }
-    if (t < RUN.jump) {
-      // Full speed from the first frame: the descent hands over at 5.5 m/s, so
-      // there is no acceleration out of rest and no seam to hear.
+    if (t < RUN.tEnd) {
       // Constant speed out of the handover, then one linear brake that lands him
       // on the parapet at rest exactly at RUN.tEnd. The brake is geometry, not a
       // clamp: a clamp would stop 5.5 m/s dead in a frame.
-      const T = RUN.tEnd - RUN.t0;
-      const tb = Math.min(T * 0.6, (2 * RUN.brakeDist) / RUN.vmax);
-      const cruiseEnd = T - tb;
+      // The camera brakes five metres short of him: he runs on into frame and
+      // goes over the edge in shot, while the camera holds the parapet and
+      // watches him go. That is the beat, so the camera never leaves the roof.
       const tr = t - RUN.t0;
-      const sCruise = RUN.dist - (RUN.vmax * tb) / 2;
-      let s: number;
-      let v: number;
-      if (tr <= 0) {
-        s = 0;
-        v = RUN.vmax;
-      } else if (tr < cruiseEnd) {
-        s = RUN.vmax * tr;
-        v = RUN.vmax;
-      } else {
-        const u = Math.min(1, (tr - cruiseEnd) / tb);
-        s = sCruise + RUN.vmax * tb * (u - (u * u) / 2);
-        v = RUN.vmax * (1 - u);
-      }
-      s = Math.min(s, RUN.dist);
+      const T = RUN.tEnd - RUN.t0;
+      const travel = (D: number) => {
+        // A longer brake for the shorter run: the ramp is what makes the
+        // distance land exactly on RUN.tEnd at rest.
+        const brakeT = Math.min(T * 0.6, 2 * (T - D / RUN.vmax));
+        const cruiseEnd = T - brakeT;
+        const sCruise = D - (RUN.vmax * brakeT) / 2;
+        if (tr <= 0) return { s: 0, v: RUN.vmax };
+        if (tr < cruiseEnd) return { s: RUN.vmax * tr, v: RUN.vmax };
+        const u2 = Math.min(1, (tr - cruiseEnd) / brakeT);
+        return { s: sCruise + RUN.vmax * brakeT * (u2 - (u2 * u2) / 2), v: RUN.vmax * (1 - u2) };
+      };
+      const cam = travel(RUN.dist - STANDOFF);
+      const bod = travel(RUN.dist);
+      const s = cam.s;
+      const v = cam.v;
       let turned = 0;
       let yawOff = 0;
       let pitchOff = 0;
@@ -522,39 +526,74 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       const ph = Math.PI * 2 * RUN.stride * tr;
       const amp = (v / RUN.vmax) * (1 - (1 - RUN.turnedBob) * turned);
       const sway = RUN.sway * Math.sin(ph / 2) * amp;
-      let lift = 0;
-      const push = RUN.push;
-      const p = t - RUN.tEnd;
-      if (p > 0) {
-        const c1 = push.crouch;
-        const c2 = c1 + push.extend;
-        const c3 = c2 + push.hang;
-        const c4 = c3 + push.catch;
-        if (p < c1) lift = -push.down * ARRIVE(p / c1);
-        else if (p < c2) lift = -push.down + (push.down + push.up) * ACROSS((p - c1) / push.extend);
-        else if (p < c3) lift = push.up;
-        else if (p < c4) lift = push.up - push.land * ARRIVE((p - c3) / push.catch);
-        else lift = push.up - push.land;
-      }
-      // Over the edge with him for a fifth of a second before the cut: the
-      // fall rig is already diving when the edit lands, so the edit is invisible.
-      const overEdge = t > RUN.tEnd + RUN.push.crouch + RUN.push.extend + RUN.push.hang + RUN.push.catch ? t - (RUN.tEnd + RUN.push.crouch + RUN.push.extend + RUN.push.hang + RUN.push.catch) : 0;
-      const dropped = -0.5 * 60 * overEdge * overEdge;
-      const arrive = Math.min(1, Math.max(0, (s - RUN.dist * 0.55) / (RUN.dist * 0.45)));
+      const arrive = Math.min(1, Math.max(0, (s - (RUN.dist - STANDOFF) * 0.55) / ((RUN.dist - STANDOFF) * 0.45)));
       const ahead = 14 - 4 * arrive;
       const yaw = rad(yawOff);
-      const eye = [RUN.x + sway, EYE + RUN.bob * Math.sin(ph) * amp + lift - 0.02 * arrive + dropped, RUN.z0 + s + overEdge * 3];
+      const eye = [RUN.x + sway, EYE + RUN.bob * Math.sin(ph) * amp - 0.02 * arrive, RUN.z0 + s];
+      // He is in shot from the moment the camera starts braking on him, and the
+      // look leaves the deck ahead and goes to his chest.
+      const seen = clamp((t - 7.55) / 0.3);
+      const bodyY = 0;
+      const bodyZ = RUN.z0 + bod.s;
+      const chest = [RUN.x, bodyY + 1.1, bodyZ] as [number, number, number];
+      const aheadLook: [number, number, number] = [
+        eye[0] + Math.sin(yaw) * ahead - 5 * arrive,
+        EYE - 0.26 + ahead * Math.tan(rad(pitchOff)) - 2.4 * arrive,
+        RUN.z0 + s + Math.cos(yaw) * ahead
+      ];
+      const look: [number, number, number] = [
+        aheadLook[0] + (chest[0] - aheadLook[0]) * seen,
+        aheadLook[1] + (chest[1] - aheadLook[1]) * seen,
+        aheadLook[2] + (chest[2] - aheadLook[2]) * seen
+      ];
       return {
         pos: addDrift(eye as [number, number, number], t),
-        look: [eye[0] + Math.sin(yaw) * ahead - 5 * arrive, EYE - 0.26 + ahead * Math.tan(rad(pitchOff)) - 2.4 * arrive - overEdge * 30, RUN.z0 + s + Math.cos(yaw) * ahead],
+        look,
         fov: 50 + RUN.widen * (v / RUN.vmax),
         roll: drift.roll + rad(RUN.roll) * Math.sin(ph / 2 + 0.6) * amp * (1 - 2 * turned) + headRoll,
-        pose: "hide",
-        body: [RUN.x, 0, RUN.z0 + s]
+        pose: t < 7.55 ? "hide" : "run",
+        body: [RUN.x, bodyY, bodyZ]
       };
     }
-    // The cut: no lerp. The fall rig is already moving when the edit lands.
-    const fall = [RUN.x - 1, -(t - RUN.jump) * 26, RUN.z0 + RUN.dist + (t - RUN.jump) * 16] as [number, number, number];
+    if (t < AT.fallStart) {
+      // The parapet. He crouches, pushes, hangs and drops through the frame and
+      // the camera stays on the roof: the beat is watching him go, not going
+      // with him. The cut to the fall lands after he has left the picture.
+      const p = t - RUN.tEnd;
+      const push = RUN.push;
+      const c1 = push.crouch;
+      const c2 = c1 + push.extend;
+      const c3 = c2 + push.hang;
+      const c4 = c3 + push.catch;
+      let lift = 0;
+      if (p < c1) lift = -push.down * ARRIVE(p / c1);
+      else if (p < c2) lift = -push.down + (push.down + push.up) * ACROSS((p - c1) / push.extend);
+      else if (p < c3) lift = push.up;
+      else if (p < c4) lift = push.up - push.land * ARRIVE((p - c3) / push.catch);
+      else lift = push.up - push.land;
+      const stepOff = Math.max(0, t - (RUN.jump + 0.12));
+      const bodyX = RUN.x - 0.62 * stepOff;
+      const bodyY = -26 * stepOff;
+      const bodyZ = RUN.z0 + RUN.dist + 3.1 * stepOff;
+      // The look follows him only while he is still above the parapet. Past it
+      // the frame stays on the roof and the drop, so he leaves through the
+      // bottom of the picture instead of dragging it down into flat deck.
+      const creep = Math.min(0.55, Math.max(0, t - RUN.tEnd)) * 1.1;
+      const watch = [RUN.x + creep * 0.2, EYE - creep * 0.18, RUN.z0 + RUN.dist - 5.0 + creep] as [number, number, number];
+      const chest: [number, number, number] = [bodyX, Math.max(-1.2, bodyY + 1.1 + lift), Math.min(bodyZ, RUN.z0 + RUN.dist + 1.4)];
+      return {
+        pos: addDrift(watch, t),
+        look: chest,
+        fov: 50 + RUN.widen * (1 - clamp(stepOff / 0.5)),
+        roll: drift.roll * 0.6 + stepOff * 0.05,
+        pose: stepOff > 0.16 ? "fall" : t > RUN.jump ? "leap" : "stand",
+        body: [bodyX, bodyY, bodyZ]
+      };
+    }
+    // The cut: no lerp, and it lands after he has left the parapet picture, on
+    // a body already falling at the speed the fall rig starts at.
+    const drop = t - AT.fallStart;
+    const fall = [RUN.x - 0.7 - drop * 2.2, -16.4 - drop * 26, RUN.z0 + RUN.dist + 1.5 + drop * 16] as [number, number, number];
     const ride = rideFall(fall);
     return { pos: addDrift(ride.pos, t), look: ride.look, fov: 50, roll: drift.roll, pose: "fall", body: fall };
   };
@@ -628,11 +667,18 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
     } else if (mode.current === "fall" || (mode.current === "lead" && pos > BAND.lead)) {
       mode.current = "fall";
       band = "fall";
-      const u = (pos - BAND.lead) / BAND.fall + extra.current / vh(BAND.fall);
-      // Asymptotic: he never reaches the street on his own.
-      const alt = -STREET + 40 + (STREET - 40) * (1 - clamp(u / 0.9));
-      const z = 96 + (592 - 96) * clamp(alt === -STREET + 40 ? 1 : (96 - alt) / 96);
-      bodyPos = [-10, alt, z];
+      const u = clamp((pos - BAND.lead) / BAND.fall + extra.current / vh(BAND.fall));
+      // He never reaches the street on his own: the fall is held until the
+      // visitor lands it. Two rules keep a held fall from reading as a hang —
+      // neither the descent nor the drift is allowed to reach zero, and he
+      // drifts and tumbles against the camera so the frame has motion in it.
+      const down = -16.4 - (STREET - 64 - 16.4) * Math.pow(u, 0.92);
+      const drift = u < 0.86 ? 451 * Math.pow(u / 0.86, 0.9) : 451 + (u - 0.86) * 30;
+      bodyPos = [
+        -4.6 - drift * 0.012 + 1.05 * Math.sin(u * 19.4),
+        down + 0.34 * Math.sin(u * 21.7 + 1.1),
+        141.3 + Math.min(drift, 451)
+      ];
       pose = "fall";
       const ride = rideFall(bodyPos);
       camPos = addDrift(ride.pos, tRef.current + u * 12);
@@ -642,21 +688,27 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
     } else if (mode.current === "street") {
       band = "street";
       const u = clamp((pos - (BAND.lead + BAND.fall)) / BAND.street);
-      const fish = SHOTS.find((s) => s.id === "fishbowl")!;
-      const alley = SHOTS.find((s) => s.id === "alley")!;
-      const f = u < 0.62 ? u / 0.62 : (u - 0.62) / 0.38;
-      const a = u < 0.62 ? fish : alley;
-      const b = u < 0.62 ? fish : alley;
-      void b;
-      camPos = [a.pos[0], a.pos[1], a.pos[2] + u * 6];
-      camLook = [
-        a.look[0] * (u < 0.62 ? 1 : 1 - f),
-        a.look[1] + (u < 0.62 ? 0 : -a.look[1] * f),
-        a.look[2] + (u < 0.62 ? 0 : (alley.look[2] - a.look[2]) * f)
-      ];
-      fov = u < 0.62 ? 62 + 24 * f : 86 - 24 * f;
+      const fish = SHOTS.find((s2) => s2.id === "fishbowl")!;
+      const alley = SHOTS.find((s2) => s2.id === "alley")!;
+      const last = CRASH[CRASH.length - 1];
+      // One move, no cut: it starts on the asphalt the crash ended on, tilts up
+      // through the crowns, and comes down the alley to the lit shopfront.
+      const TURN = 0.45;
+      const mix3 = (a: number[], b: number[], k: number) =>
+        [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k] as [number, number, number];
+      if (u < TURN) {
+        const k = ACROSS(u / TURN);
+        camPos = mix3(last.pos, fish.pos, k);
+        camLook = mix3(last.look, fish.look, k);
+        fov = 50 + (fish.fov! - 50) * k;
+      } else {
+        const k = ARRIVE((u - TURN) / (1 - TURN));
+        camPos = mix3(fish.pos, alley.pos, k);
+        camLook = mix3(fish.look, alley.look, k);
+        fov = fish.fov! + (alley.fov! - fish.fov!) * k;
+      }
       pose = "up";
-      bodyPos = [2, -STREET, 470 + u * 30];
+      bodyPos = [0, -STREET, 592];
     } else {
       // Beats 1–3: one path. The descent is a spline, the run is a distance,
       // and they meet with the same velocity in both — see leadAt below.
@@ -688,7 +740,10 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       h.rotation.set(0, YAW[pose] ?? Math.PI, 0);
       h.rotateX(TILT[pose] ?? 0);
       const sq = SQUASH[pose] ?? [1, 1, 1];
-      const k = 1 - Math.exp(-16 * dt);
+      // Stepped capture: blend on the frame's own clock, not the wall clock, or
+      // a pose change lands as a single-frame swap in the recording.
+      const sdt = forced.current !== null ? 1 / 60 : dt;
+      const k = 1 - Math.exp(-16 * sdt);
       h.scale.set(
         h.scale.x + (sq[0] - h.scale.x) * k,
         h.scale.y + (sq[1] - h.scale.y) * k,
@@ -698,9 +753,10 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       for (const [name, group] of Object.entries(joints.current)) {
         if (!group) continue;
         const want = target[name] ?? [0, 0, 0];
-        group.rotation.x += (rad(want[0]) - group.rotation.x) * (1 - Math.exp(-14 * dt));
-        group.rotation.y += (rad(want[1]) - group.rotation.y) * (1 - Math.exp(-14 * dt));
-        group.rotation.z += (rad(want[2]) - group.rotation.z) * (1 - Math.exp(-14 * dt));
+        const jk = 1 - Math.exp(-14 * (forced.current !== null ? 1 / 60 : dt));
+        group.rotation.x += (rad(want[0]) - group.rotation.x) * jk;
+        group.rotation.y += (rad(want[1]) - group.rotation.y) * jk;
+        group.rotation.z += (rad(want[2]) - group.rotation.z) * jk;
       }
     }
 
@@ -714,7 +770,9 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
     stats.roll = Math.round((camRoll * 180) / Math.PI * 10) / 10;
     stats.fov = fov;
     stats.frame = {
-      t: tRef.current,
+      // The sequence clock, not a band-local one that stops advancing when the
+      // band does: a dead column in the sidecar poisons every claim made from it.
+      t: forced.current !== null ? forced.current : tRef.current,
       band,
       pose,
       pos: [camera.position.x, camera.position.y, camera.position.z].map((n) => Math.round(n * 1000) / 1000),

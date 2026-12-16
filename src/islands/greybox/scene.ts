@@ -16,15 +16,21 @@ export const STREET = 170;
 export const EYE = 1.65;
 export const PARAPET = 1.0;
 
-/** The sign tower stands across a gap from the deck; the board is on its face. */
+/**
+ * The sign tower stands across the gap past the parapet, so the descent settles
+ * with the name filling the top of the picture and he runs **under it** to the
+ * edge he jumps from — one direction, no swivel, the name never passing behind
+ * the camera. The board sits low enough on the tower to stay in frame from eye
+ * height on the deck.
+ */
 export const SIGN = {
   x: 0,
-  z: -55,
+  z: 205,
   width: 64,
   depth: 40,
   /** Above the deck. */
   height: 130,
-  board: { x0: -28, x1: 28, y0: 34, y1: 62, z: -34.4 }
+  board: { x0: -28, x1: 28, y0: 14, y1: 40, z: 184.4 }
 };
 
 /** The wall the fall runs against: a window grid, endless enough. */
@@ -39,7 +45,7 @@ export const TOWERS: Array<[number, number, number, number]> = [
   [40, 600, 36, 104],
   [66, 540, 28, 78]
 ];
-export const ALLEY = { x: -30, z: 470, width: 9, depth: 60 };
+export const ALLEY = { x: 0, z: 596, width: 9, depth: 60 };
 
 export type Pose = "hide" | "stand" | "run" | "leap" | "fall" | "splat" | "land" | "keel" | "sit" | "up";
 
@@ -71,18 +77,20 @@ export const SHOTS: Shot[] = [
   // 1 — the opening descent, arriving on the deck already moving: the last key
   // is four metres past the settle, so there is no still frame between the
   // descent and the run.
-  { id: "drop-in", t: 0.0, pos: [-4, 88, 130], look: [-4, 26, 30], fov: 56 },
-  { id: "drop-in", t: 1.6, pos: [-4, 26, 118], look: [-4, 3, 96], fov: 52 },
-  { id: "settle", t: 2.35, pos: [-4, 2.05, 113.1], look: [-4, 1.4, 128], fov: 52 },
-  { id: "settle", t: 2.6, pos: [-4, EYE, 114.5], look: [-4, 1.5, 130], fov: 52 },
+  { id: "drop-in", t: 0.0, pos: [-4, 88, 130], look: [-4, 30, 190], fov: 56 },
+  { id: "drop-in", t: 1.6, pos: [-4, 26, 118], look: [-4, 22, 190], fov: 52 },
+  { id: "settle", t: 2.35, pos: [-4, 2.05, 113.1], look: [-4, 8, 190], fov: 52 },
+  { id: "settle", t: 2.6, pos: [-4, EYE, 114.5], look: [-4, 4, 192], fov: 52 },
 
   // 3 — the jump and the hand-off. Beats 2 and 3 between them are the run.
   { id: "hand-off", t: 8.75, pos: [-4.6, EYE - 0.1, 143.4], look: [-4.8, -60, 159.8] },
   { id: "hand-off", t: 9.55, pos: [-5.2, EYE - 1.6, 147.8], look: [-7, -150, 193.8] },
 
   // 6 — the fishbowl, and the alley with no transition.
-  { id: "fishbowl", t: 0, pos: [2, EYE, 470], look: [0, 130, 200], fov: 86 },
-  { id: "alley", t: 0, pos: [2, EYE, 476], look: [ALLEY.x, 6, ALLEY.z + 20], fov: 62 }
+  // Heights here are street-relative, not deck-relative: a street shot placed at
+  // eye height above the deck is 170 m up in the air and sees nothing.
+  { id: "fishbowl", t: 0, pos: [3.2, -STREET + 3.4, 583.2], look: [0, -60, 690], fov: 86 },
+  { id: "alley", t: 0, pos: [0, -STREET + 1.8, 596], look: [ALLEY.x, -STREET + 5, ALLEY.z + 16], fov: 62 }
 ];
 
 /**
