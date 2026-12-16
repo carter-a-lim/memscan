@@ -64,7 +64,11 @@ def grey_set() -> None:
 
     bpy.ops.mesh.primitive_plane_add(size=14, location=(0, 0, 0))
     bpy.context.active_object.data.materials.append(dark)
-    bpy.ops.mesh.primitive_plane_add(size=14, location=(0, 0, -3), rotation=(math.pi / 2, 0, 0))
+    # Behind him, not through him. A vertical plane rotated into the XZ plane
+    # sits at whatever Y it is placed at, so at (0, 0, -3) it stands in the
+    # figure's own coronal plane and hides everything behind his mid-depth. The
+    # camera looks along +Y, so the wall belongs at +Y.
+    bpy.ops.mesh.primitive_plane_add(size=14, location=(0, 3.4, 0), rotation=(math.pi / 2, 0, 0))
     bpy.context.active_object.data.materials.append(mat)
 
     # A one-metre scale bar on the floor, so a frame can be measured by eye.
