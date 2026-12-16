@@ -2,6 +2,9 @@ import { defineConfig } from "astro/config";
 import react from "@astrojs/react";
 
 export default defineConfig({
+  // The dev toolbar is a DOM widget pinned over the canvas: in a capture it is
+  // burned into every frame, in front of the scene. Off everywhere.
+  devToolbar: { enabled: false },
   site: "https://carter-a-lim.github.io",
   base: process.env.BASE_PATH || "/",
   integrations: [react()],
