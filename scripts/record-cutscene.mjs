@@ -24,6 +24,7 @@
  *   --headless 0 to watch it                          headless by default
  */
 import { chromium } from "playwright";
+import { claim, luma, lumaLine, provenance } from "./provenance.mjs";
 import { mkdir, writeFile, rm, rename, readdir } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -229,12 +230,32 @@ if (!framesOk || !sizeOk || !secondsOk) {
   process.exit(1);
 }
 
+// The commit this window was drawn from, written beside it before anything is
+// reported: a capture is deliverable only if its sidecar names the commit and
+// that commit is the head being described.
 await rename(tmpMp4, outAbs);
 await rm(workDir, { recursive: true, force: true });
+
+const prov = provenance();
+const lum = luma(outAbs, { stride: 5 });
+const claimed = claim(outAbs, prov, {
+  tier: "master",
+  evidence: true,
+  route,
+  size: `${W}x${H}`,
+  frames: { from: frames[0] ?? 1, to: frames[frames.length - 1] ?? 1, drawn: got.frames },
+  seconds: got.seconds,
+  telemetry: jsonl,
+  luma: lum
+}, { strict: argv.strict === "1" });
 
 const bandAt = (f) => rows.find((r) => r.i === f);
 console.log(`\nfilm    ${out}  accepted: ${got.frames} frames at ${got.fps}, ${got.seconds} s, ${got.width}x${got.height}`);
 console.log(`sidecar ${jsonl}  (${rows.length} row(s))`);
+console.log(`commit  ${prov.short}${prov.dirty ? " (dirty worktree)" : " (clean worktree)"}`);
+console.log(lumaLine(lum));
+if (claimed.stale) console.log(`STALE   replaced a capture written from ${String(claimed.before?.commit).slice(0, 8)}`);
+console.log(`capture ${claimed.sidecar}`);
 if (quick) {
   console.log(`        this is a QUICK pass: stations ${STATIONS.join(", ")} and cuts ${CUTS.join(", ")}, ${frames.length} of 1824 frames. It is not the film.`);
 }

@@ -34,6 +34,7 @@
  * One Chrome at a time, same as the master tier.
  */
 import { chromium } from "playwright";
+import { claim, luma, lumaLine, provenance } from "./provenance.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
@@ -155,8 +156,15 @@ if (mp4) {
   );
 }
 
+const prov = provenance();
+const lum = mp4 ? luma(mp4) : null;
 const sidecar = {
   tier: "preview",
+  commit: prov.commit,
+  short: prov.short,
+  dirty: prov.dirty,
+  at: prov.at,
+  luma: lum,
   evidence: false,
   route,
   size: `${w}x${h}`,
@@ -173,12 +181,27 @@ const sidecar = {
   note: "Real-time canvas capture. Frames are whatever rAF delivered: not frame-exact, never evidence. Use record-cutscene.mjs for the master."
 };
 await writeFile(out.replace(/\.webm$/, ".preview.json"), JSON.stringify(sidecar, null, 2));
+// The commit goes into the CAPTURE sidecar too, beside the file a report points
+// at, so nothing downstream can mistake a 13:30 render for tonight's.
+const claimed = claim(mp4 ?? out, prov, {
+  tier: "preview",
+  evidence: false,
+  route,
+  size: `${w}x${h}`,
+  frames_drawn: result.frames,
+  probe: duration,
+  luma: lum
+}, { strict: argv.strict === "1" });
 
 report(`tier      preview (not evidence)`);
 report(`gpu       ${renderer}`);
 report(`drawn     ${result.frames} frames in ${result.wall.toFixed(1)} s of wall clock at ${speed}x`);
 report(`webm      ${out}`);
 if (mp4) report(`mp4       ${mp4}${duration ? `  ${duration.nb_read_frames ?? "?"} frames  ${duration.duration ?? "?"} s  ${duration.width}x${duration.height}` : ""}`);
+report(`commit    ${prov.short}${prov.dirty ? " (dirty worktree)" : " (clean worktree)"}`);
+report(lumaLine(lum));
+if (claimed.stale) report(`STALE     replaced a capture written from ${String(claimed.before?.commit).slice(0, 8)}`);
+report(`capture   ${claimed.sidecar}`);
 report(`total     ${Math.round((Date.now() - t0) / 100) / 10} s`);
 if (errors.length) report(`console   ${errors.length} error(s): ${errors[0]}`);
 await browser.close();
