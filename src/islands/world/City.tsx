@@ -17,6 +17,7 @@ import { massMaterial } from "./toon";
 import { hazeFade } from "./hazeFade";
 import { NEON } from "./manifest";
 import { world } from "./state";
+import { FarCarpet } from "./FarCarpet";
 
 /**
  * The city, rendered from the building grammar.
@@ -189,6 +190,7 @@ export function City() {
           <mesh key={i} geometry={geometries[i]} material={materials[i]} />
         ))}
       </group>
+      <FarCarpet />
       <group ref={emissive}>
         <Instanced pieces={data.shop} color={NEON.sodium} />
         {/* Marker lights and crown strips, one call, each with its own colour:

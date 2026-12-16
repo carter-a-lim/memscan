@@ -528,9 +528,10 @@ for (const entry of files) {
   console.log(`  1  value count      ${v1}  ${judged1} ${result.geoValueCount === null ? "" : "on geometry"}${exempt1}  [${result.values.join(" ")}]`);
   // No interior probes at all (a frame of nothing but edges) is unmeasurable,
   // not a failure: 0/0 is not a ratio.
-  const [flatN, probeN] = result.flatness.split("/").map(Number);
-  const flatnessVerdict = probeN === 0 ? "N/A  " : pass(flatN / probeN >= 0.8);
-  console.log(`  2  flatness         ${flatnessVerdict}  ${result.flatness} probes interior +-1 L*, ${result.probesSky} exempt on air`);
+  // Retired as a pass/fail. With the geometry exemption it judges nothing at any
+  // station -- every interior run in these frames is air -- and a gate that
+  // always reports N/A is a gate that is not there. Kept as a measurement.
+  console.log(`  2  flatness        no verdict  ${result.flatness} interior runs flat, ${result.probesSky} exempt on air`);
   console.log(`  4  shadow purity    ${pass(Number(result.shadowSd) < 3)}  sd ${result.shadowSd}`);
   console.log(
     `  7  accent owns      ${pass(result.owns)}  ${result.lead[0]} ${result.lead[1].toFixed(2)}% vs ${result.next[0] ?? "-"} ${result.next[1].toFixed(2)}% = ${result.ratio.toFixed(2)}x, ${result.accentHues} competing`
