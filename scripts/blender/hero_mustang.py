@@ -494,7 +494,7 @@ def _plane(scene, name, size, z, hexstr, mul, rough):
     remap.inputs["From Max"].default_value = 0.92
     haze = nt.nodes.new("ShaderNodeEmission")
     haze.inputs["Color"].default_value = _lin("241733", 1.0)
-    haze.inputs["Strength"].default_value = 0.18
+    haze.inputs["Strength"].default_value = 0.30
     mix = nt.nodes.new("ShaderNodeMixShader")
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     nt.links.new(facing.outputs["Facing"], remap.inputs["Value"])
@@ -570,7 +570,7 @@ def render(spec, solid, root):
     scene.world.mist_settings.falloff = "LINEAR"
     _material("L3", PAL["L3"], 3.0, 0.86)
     _material("L4", PAL["L4"], 2.8, 0.88)
-    _material("LIT", PAL["LIT"], 1.0, 0.5, PAL["LIT"], 1.2)
+    _material("LIT", PAL["LIT"], 1.0, 0.5, PAL["LIT"], 1.0)
     _material("RED", PAL["RED"], 1.0, 0.5, PAL["RED"], 1.5)
 
     _plane(scene, "ground", 400000.0, -0.15, "01030A", 0.6, 0.95)
@@ -588,7 +588,7 @@ def render(spec, solid, root):
     _point(scene, "pad-light", (47.0, 0.0, roof + 7.0), PAL["LIT"], 4200.0, 9.0, shadow=False)
     _point(scene, "pad-under", (44.0, 0.0, roof - 12.0), PAL["RED"], 2200.0, 10.0, shadow=False)
     _point(scene, "pad-rim", (63.0, 0.0, roof + 6.0), PAL["CYAN"], 1600.0, 5.0, shadow=False)
-    _point(scene, "pad-top", (34.0, 0.0, roof + 23.0), PAL["LIT"], 2600.0, 8.0, shadow=False)
+    _point(scene, "pad-top", (34.0, 0.0, roof + 23.0), PAL["LIT"], 4200.0, 8.0, shadow=False)
 
     _glare(scene)
 
