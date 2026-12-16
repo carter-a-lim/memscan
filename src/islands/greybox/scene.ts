@@ -1,0 +1,142 @@
+/**
+ * The greybox spine, standalone: the numbers first, the boxes after.
+ *
+ * Nothing here imports the city, the ink pass, the RAMP or the hero models.
+ * Meters, one frame: x right, y up from the roof deck (the deck's top is y = 0),
+ * z toward the plaza. The street is STREET metres below the deck.
+ *
+ * The camera keys and the durations in this file are the deliverable: they lift
+ * straight into the real spine once the timing is agreed, and if the greybox and
+ * the real build ever disagree about a duration, this table is what settles it.
+ */
+
+export const DECK = { x0: -60, x1: 60, z0: 0, z1: 80 };
+export const STREET = 170;
+export const EYE = 1.7;
+
+/** The sign tower stands across a gap from the deck; the board is on its face. */
+export const SIGN = {
+  x: 0,
+  z: -55,
+  width: 64,
+  depth: 40,
+  /** Above the deck. */
+  height: 130,
+  board: { x0: -28, x1: 28, y0: 34, y1: 62, z: -34.4 }
+};
+
+/** The wall the fall runs against: a window grid, endless enough. */
+export const WALL = { x: 20, z0: -40, z1: 140, cols: 7, rows: 46, cell: { w: 3.2, h: 3.4 } };
+
+/** Five tower boxes for the fishbowl, and the alley mouth between two of them. */
+export const TOWERS: Array<[number, number, number, number]> = [
+  // x, z, width, height (all at the street)
+  [-46, 520, 34, 120],
+  [-16, 640, 40, 92],
+  [8, 700, 30, 150],
+  [40, 600, 36, 104],
+  [66, 540, 28, 78]
+];
+export const ALLEY = { x: -30, z: 470, width: 9, depth: 60 };
+
+export type Pose = "hide" | "stand" | "run" | "leap" | "fall" | "land" | "keel" | "sit" | "up";
+
+/** Where he is and what he is doing, in seconds along the sequence. */
+export const BODY: Array<[number, number, number, number, Pose]> = [
+  // t, x, y, z, pose
+  [0, -4, 0, 46, "hide"],
+  [6.6, -4, 0, 48, "hide"],
+  [7.2, -8, 0, 54, "run"],
+  [7.6, -9, 0.6, 60.5, "leap"],
+  [8.4, -10, -60, 96, "fall"],
+  [8.6, -11, -90, 130, "fall"]
+];
+
+export interface Shot {
+  id: string;
+  /** Seconds into the sequence. */
+  t: number;
+  /** Camera position and the point it aims at, in metres. */
+  pos: [number, number, number];
+  look: [number, number, number];
+  fov?: number;
+}
+
+/**
+ * The camera, keyed on time. Beats 1–3 and 6 are staged; the fall rides him
+ * (see `rideFall`), and the crash has its own table.
+ */
+export const SHOTS: Shot[] = [
+  // 1 — the opening descent, settling on the sign.
+  { id: "drop-in", t: 0.0, pos: [-4, 88, 120], look: [-4, 40, -30], fov: 56 },
+  { id: "drop-in", t: 1.6, pos: [-4, 16, 62], look: [-4, 44, -30], fov: 52 },
+  { id: "settle", t: 2.6, pos: [-4, EYE, 96], look: [-4, 40, SIGN.z], fov: 50 },
+  { id: "settle", t: 3.4, pos: [-4, EYE, 94], look: [-4, 38, SIGN.z], fov: 50 },
+
+  // 2 — the head turns: left, back, right, back, then down at the edge.
+  { id: "glance-left", t: 4.0, pos: [-4.4, EYE, 94], look: [-80, -40, 60], fov: 50 },
+  { id: "back", t: 4.4, pos: [-4.2, EYE, 93], look: [-4, 38, SIGN.z], fov: 50 },
+  { id: "glance-right", t: 5.0, pos: [-3.6, EYE, 92], look: [90, 10, 80], fov: 50 },
+  { id: "back", t: 5.4, pos: [-4, EYE, 90], look: [-4, 34, SIGN.z], fov: 50 },
+  { id: "edge-down", t: 6.2, pos: [-6, EYE, 84], look: [-7, -90, 40], fov: 50 },
+
+  // 3 — the walk to the edge, the jump, and the hand-off.
+  { id: "walk", t: 6.6, pos: [-7, EYE, 78], look: [-8, -100, 44], fov: 50 },
+  { id: "edge", t: 7.0, pos: [-9, EYE, 58.4], look: [-9.4, -90, 62], fov: 50 },
+  { id: "hand-off", t: 7.6, pos: [-9, EYE, 59.4], look: [-9.6, -110, 80], fov: 50 },
+  { id: "hand-off", t: 8.4, pos: [-9, EYE, 59.6], look: [-10.4, -140, 130], fov: 50 },
+
+  // 6 — the fishbowl, and the alley with no transition.
+  { id: "fishbowl", t: 0, pos: [2, STREET > 0 ? EYE : EYE, 470], look: [0, 130, 200], fov: 86 },
+  { id: "alley", t: 0, pos: [2, EYE, 476], look: [ALLEY.x, 6, ALLEY.z + 20], fov: 62 }
+];
+
+/** The fall rides him: parallel, level, six and a half metres out. */
+export function rideFall(body: [number, number, number]): { pos: [number, number, number]; look: [number, number, number] } {
+  return {
+    pos: [body[0] - 15, body[1] + 2.5, body[2] + 6],
+    look: [body[0] + 1, body[1] + 4, body[2] + 2]
+  };
+}
+
+/** The crash: the camera lands first, catches itself, and only then looks up. */
+export interface CrashKey {
+  t: number;
+  pos: [number, number, number];
+  look: [number, number, number];
+}
+export const CRASH: CrashKey[] = [
+  { t: 0.0, pos: [-26, -70, 560], look: [0, -140, 620] },
+  { t: 0.7, pos: [-14, -110, 600], look: [0, -160, 640] },
+  { t: 1.4, pos: [4, -168.4, 618], look: [-1, -168, 624] },
+  { t: 1.9, pos: [4.2, -168.3, 618.4], look: [-0.6, -160, 624] },
+  { t: 2.4, pos: [4.4, -168.2, 618.6], look: [0, -120, 624] },
+  { t: 3.4, pos: [4.6, -168.1, 618.4], look: [0, -168, 626] },
+  { t: 4.6, pos: [4.4, -167.6, 618.2], look: [0, -166, 628] }
+];
+
+export interface Beat {
+  id: string;
+  title: string;
+  /** Scroll band in viewport heights, or a fixed duration in seconds. */
+  vh?: number;
+  seconds?: number;
+  note: string;
+}
+
+export const BEATS: Beat[] = [
+  { id: "1", title: "the opening descent, settling on the sign", vh: 240, note: "3.4 s of settle after a 1.6 s drop-in" },
+  { id: "2", title: "the head turns, then down at the edge", vh: 300, note: "left, back, right, back, down" },
+  { id: "3", title: "the jump, and the camera stays behind", vh: 180, note: "walk, launch, hand-off" },
+  { id: "4", title: "the fall, held", vh: 1400, note: "parallel side-track, no ground in frame, ends only on the landing input" },
+  { id: "5", title: "the crash: camera first, then him", seconds: 4.6, note: "lands at 1.4 s and catches itself; he arrives at 2.4 s" },
+  { id: "6", title: "the fishbowl, then the alley with no transition", vh: 260, note: "fov 86 at the look-up, head down to the alley, 62 at the end" }
+];
+
+export const AT = {
+  settle: 3.4,
+  edge: 6.2,
+  handOff: 7.6,
+  fallStart: 8.4,
+  crash: 4.6
+};

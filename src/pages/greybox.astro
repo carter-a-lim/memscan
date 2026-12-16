@@ -1,0 +1,52 @@
+---
+import Base from "../layouts/Base.astro";
+import Greybox from "../islands/greybox/Greybox";
+---
+
+<Base
+  title="MEMSCAN — greybox spine"
+  description="A greybox motion pass: six beats of camera and one box figure. Timing only."
+>
+  <div id="gb"><Greybox client:only="react" /></div>
+  <div class="gb-scroll" aria-hidden="true"></div>
+</Base>
+
+<style>
+  :root {
+    --doc-vh: 2120vh;
+  }
+  html,
+  body {
+    margin: 0;
+    background: #16181c;
+  }
+  .gb-scroll {
+    height: var(--doc-vh);
+  }
+  .gb-hud {
+    position: fixed;
+    right: 18px;
+    bottom: 18px;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font: 500 13px/1 ui-monospace, monospace;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #d8dade;
+  }
+  .gb-hud button {
+    appearance: none;
+    background: #23262b;
+    border: 1px solid #7b828b;
+    color: #e2e4e8;
+    font: inherit;
+    padding: 9px 16px;
+    cursor: pointer;
+  }
+  .gb-hud button:focus-visible {
+    outline: 2px solid #e2e4e8;
+    outline-offset: 3px;
+  }
+</style>

@@ -1,0 +1,459 @@
+/**
+ * The greybox cutscene: flat boxes, one light, no post, no ink.
+ *
+ * The whole point is the motion, so this file is the camera and the figure and
+ * nothing else. Six beats on one scroll; the fall is held and ends only when the
+ * visitor lands. Every number lives in `scene.ts`.
+ */
+
+import { useEffect, useMemo, useRef } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { BoxGeometry, Group, PerspectiveCamera, Vector3 } from "three";
+import {
+  ALLEY,
+  AT,
+  BEATS,
+  BODY,
+  CRASH,
+  DECK,
+  EYE,
+  SHOTS,
+  SIGN,
+  STREET,
+  TOWERS,
+  WALL,
+  rideFall,
+  type Pose
+} from "./scene";
+
+const GREY = {
+  deck: "#4a4f56",
+  mass: "#31353a",
+  far: "#2a2d31",
+  wall: "#3a3e44",
+  window: "#9aa2ab",
+  lit: "#e6e8ec",
+  warm: "#e2cf9e",
+  body: "#c6c9ce"
+};
+
+const BAND = { lead: 720, fall: 1400, street: 260 };
+const TOTAL_DOC = BAND.lead + BAND.fall + BAND.street;
+
+export interface Stats {
+  ready: boolean;
+  band: string;
+  t: number;
+  alt: number;
+  calls: number;
+  fps: number;
+  n?: number;
+  scrollTo: (vh: number) => void;
+  feed: (px: number) => void;
+  land: () => void;
+}
+
+export const stats: Stats = {
+  ready: false,
+  band: "lead",
+  t: 0,
+  alt: 0,
+  calls: 0,
+  fps: 0,
+  scrollTo: () => undefined,
+  feed: () => undefined,
+  land: () => undefined
+};
+
+declare global {
+  interface Window {
+    __greybox?: Stats;
+  }
+}
+
+const vh = (n: number) => (n / 100) * window.innerHeight;
+
+/* ---------------------------------------------------------------- the set */
+
+function Set() {
+  const deckW = DECK.x1 - DECK.x0;
+  const deckD = DECK.z1 - DECK.z0;
+  const wall = useMemo(() => {
+    const cells: Array<[number, number, number]> = [];
+    for (let c = 0; c < WALL.cols; c += 1) {
+      for (let r = 0; r < WALL.rows; r += 1) {
+        cells.push([WALL.z0 + r * WALL.cell.h * 1.05, -20 - r * WALL.cell.h, c * WALL.cell.w * 1.2]);
+      }
+    }
+    return cells;
+  }, []);
+
+  return (
+    <group name="greybox-set">
+      {/* The roof he stands on, and its edge. */}
+      <mesh position={[(DECK.x0 + DECK.x1) / 2, -0.6, (DECK.z0 + DECK.z1) / 2]}>
+        <boxGeometry args={[deckW, 1.2, deckD]} />
+        <meshBasicMaterial color={GREY.deck} />
+      </mesh>
+      <mesh position={[(DECK.x0 + DECK.x1) / 2, 0.5, DECK.z0 + 0.2]}>
+        <boxGeometry args={[deckW, 1.0, 0.4]} />
+        <meshBasicMaterial color={GREY.mass} />
+      </mesh>
+      {/* Bulkhead and tank, so the roof edge has something beside it. */}
+      <mesh position={[-30, 2.6, 52]}>
+        <boxGeometry args={[10, 4, 9]} />
+        <meshBasicMaterial color={GREY.mass} />
+      </mesh>
+      <mesh position={[30, 3.4, 44]}>
+        <boxGeometry args={[5, 6, 5]} />
+        <meshBasicMaterial color={GREY.mass} />
+      </mesh>
+
+      {/* The tower the name is on, across the gap. */}
+      <mesh position={[SIGN.x, SIGN.height / 2, SIGN.z]}>
+        <boxGeometry args={[SIGN.width, SIGN.height, SIGN.depth]} />
+        <meshBasicMaterial color={GREY.mass} />
+      </mesh>
+      {/* The board: flat, lit, with blocks where the letters go. */}
+      <mesh position={[0, (SIGN.board.y0 + SIGN.board.y1) / 2, SIGN.board.z]}>
+        <boxGeometry args={[SIGN.board.x1 - SIGN.board.x0, SIGN.board.y1 - SIGN.board.y0, 0.6]} />
+        <meshBasicMaterial color={GREY.warm} />
+      </mesh>
+      {[-21, -12, -3, 7, 17].map((x, i) => (
+        <mesh key={i} position={[x, (SIGN.board.y0 + SIGN.board.y1) / 2 + 4, SIGN.board.z + 0.5]}>
+          <boxGeometry args={[7, 14, 0.5]} />
+          <meshBasicMaterial color={GREY.mass} />
+        </mesh>
+      ))}
+
+      {/* The wall the fall runs against: a grid of window boxes. */}
+      <mesh position={[WALL.x + 2, -60, (WALL.z0 + WALL.z1) / 2]}>
+        <boxGeometry args={[4, 160, WALL.z1 - WALL.z0]} />
+        <meshBasicMaterial color={GREY.wall} />
+      </mesh>
+      {wall.map(([z, y, x], i) => (
+        <mesh key={i} position={[WALL.x - 0.4, y, z]}>
+          <boxGeometry args={[0.6, 1.9, 2.2]} />
+          <meshBasicMaterial color={GREY.window} />
+        </mesh>
+      ))}
+
+      {/* The street, the five crowns, and the alley mouth. */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -STREET, 400]}>
+        <planeGeometry args={[1400, 1400]} />
+        <meshBasicMaterial color={GREY.far} />
+      </mesh>
+      {TOWERS.map(([x, z, w, h], i) => (
+        <mesh key={i} position={[x, -STREET + h / 2, z]}>
+          <boxGeometry args={[w, h, w]} />
+          <meshBasicMaterial color={GREY.mass} />
+        </mesh>
+      ))}
+      {[-1, 1].map((side) => (
+        <mesh key={side} position={[ALLEY.x + side * (ALLEY.width / 2 + 11), -STREET + 26, ALLEY.z + ALLEY.depth / 2]}>
+          <boxGeometry args={[22, 52, ALLEY.depth]} />
+          <meshBasicMaterial color={GREY.mass} />
+        </mesh>
+      ))}
+      <mesh position={[ALLEY.x, -STREET + 5, ALLEY.z + ALLEY.depth - 2]}>
+        <boxGeometry args={[ALLEY.width, 10, 0.6]} />
+        <meshBasicMaterial color={GREY.warm} />
+      </mesh>
+    </group>
+  );
+}
+
+/* -------------------------------------------------------------- the figure */
+
+type Joints = Record<string, Group | null>;
+
+const POSE = (pose: Pose): Record<string, [number, number, number]> => {
+  switch (pose) {
+    case "run":
+      return { chest: [-6, 0, 0], armL: [-50, 0, 12], foreL: [-60, 0, 0], armR: [50, 0, -12], foreR: [-40, 0, 0], legL: [-46, 0, 0], shinL: [56, 0, 0], legR: [46, 0, 0], shinR: [10, 0, 0] };
+    case "leap":
+      return { chest: [10, 0, 0], armL: [-120, 0, 24], foreL: [-20, 0, 0], armR: [-120, 0, -24], foreR: [-20, 0, 0], legL: [-40, 0, 6], shinL: [80, 0, 0], legR: [-20, 0, -6], shinR: [60, 0, 0] };
+    case "fall":
+      // The star: arms and legs out, and the root lays the body flat.
+      return { chest: [0, 0, 0], armL: [-8, 0, 88], foreL: [-4, 0, 0], armR: [-8, 0, -88], foreR: [-4, 0, 0], legL: [6, 0, 26], shinL: [10, 0, 0], legR: [6, 0, -26], shinR: [10, 0, 0] };
+    case "land":
+      return { chest: [22, 0, 0], armL: [-40, 0, 30], foreL: [-10, 0, 0], armR: [-10, 0, -46], foreR: [-70, 0, 0], legL: [-90, 0, 10], shinL: [100, 0, 0], legR: [-90, 0, -10], shinR: [100, 0, 0] };
+    case "keel":
+      return { chest: [-4, 0, 0], armL: [-140, 0, 70], foreL: [-10, 0, 0], armR: [-140, 0, -70], foreR: [-10, 0, 0], legL: [10, 0, 30], shinL: [20, 0, 0], legR: [10, 0, -30], shinR: [20, 0, 0] };
+    case "sit":
+      return { chest: [-14, 0, 0], armL: [-20, 0, 30], foreL: [-90, 0, 0], armR: [-20, 0, -30], foreR: [-90, 0, 0], legL: [-80, 0, 14], shinL: [80, 0, 0], legR: [-80, 0, -14], shinR: [80, 0, 0] };
+    case "up":
+      return { chest: [-4, 0, 0], armL: [-6, 0, 8], foreL: [-14, 0, 0], armR: [-6, 0, -8], foreR: [-14, 0, 0], legL: [2, 0, 3], shinL: [-4, 0, 0], legR: [-2, 0, -3], shinR: [0, 0, 0] };
+    default:
+      return { chest: [-2, 0, 0], armL: [-5, 0, 8], foreL: [-14, 0, 0], armR: [-5, 0, -8], foreR: [-14, 0, 0], legL: [2, 0, 3], shinL: [-4, 0, 0], legR: [-2, 0, -3], shinR: [0, 0, 0] };
+  }
+};
+
+const TILT: Partial<Record<Pose, number>> = { fall: -Math.PI / 2, keel: -Math.PI / 2 };
+
+function Figure({ joints, host }: { joints: React.RefObject<Joints>; host: React.RefObject<Group | null> }) {
+  const box = (color: string) => <meshBasicMaterial color={color} />;
+  return (
+    <group ref={host} visible={false}>
+      <group ref={(n) => void (joints.current.root = n)}>
+        <group ref={(n) => void (joints.current.hips = n)} position={[0, 0.92, 0]}>
+          <mesh position={[0, -0.1, 0]}><boxGeometry args={[0.34, 0.26, 0.22]} />{box(GREY.body)}</mesh>
+          <group ref={(n) => void (joints.current.legL = n)} position={[0.11, -0.06, 0]}>
+            <mesh position={[0, -0.22, 0]}><boxGeometry args={[0.16, 0.44, 0.16]} />{box(GREY.body)}</mesh>
+            <group ref={(n) => void (joints.current.shinL = n)} position={[0, -0.44, 0]}>
+              <mesh position={[0, -0.21, 0]}><boxGeometry args={[0.14, 0.42, 0.14]} />{box(GREY.body)}</mesh>
+            </group>
+          </group>
+          <group ref={(n) => void (joints.current.legR = n)} position={[-0.11, -0.06, 0]}>
+            <mesh position={[0, -0.22, 0]}><boxGeometry args={[0.16, 0.44, 0.16]} />{box(GREY.body)}</mesh>
+            <group ref={(n) => void (joints.current.shinR = n)} position={[0, -0.44, 0]}>
+              <mesh position={[0, -0.21, 0]}><boxGeometry args={[0.14, 0.42, 0.14]} />{box(GREY.body)}</mesh>
+            </group>
+          </group>
+          <group ref={(n) => void (joints.current.chest = n)} position={[0, 0.3, 0]}>
+            <mesh position={[0, 0.1, 0]}><boxGeometry args={[0.44, 0.38, 0.24]} />{box(GREY.body)}</mesh>
+            <group ref={(n) => void (joints.current.head = n)} position={[0, 0.3, 0]}>
+              <mesh position={[0, 0.14, 0]}><boxGeometry args={[0.24, 0.28, 0.26]} />{box(GREY.body)}</mesh>
+            </group>
+            <group ref={(n) => void (joints.current.armL = n)} position={[0.24, 0.22, 0]}>
+              <mesh position={[0, -0.16, 0]}><boxGeometry args={[0.12, 0.32, 0.12]} />{box(GREY.body)}</mesh>
+              <group ref={(n) => void (joints.current.foreL = n)} position={[0, -0.32, 0]}>
+                <mesh position={[0, -0.15, 0]}><boxGeometry args={[0.1, 0.3, 0.1]} />{box(GREY.body)}</mesh>
+              </group>
+            </group>
+            <group ref={(n) => void (joints.current.armR = n)} position={[-0.24, 0.22, 0]}>
+              <mesh position={[0, -0.16, 0]}><boxGeometry args={[0.12, 0.32, 0.12]} />{box(GREY.body)}</mesh>
+              <group ref={(n) => void (joints.current.foreR = n)} position={[0, -0.32, 0]}>
+                <mesh position={[0, -0.15, 0]}><boxGeometry args={[0.1, 0.3, 0.1]} />{box(GREY.body)}</mesh>
+              </group>
+            </group>
+          </group>
+        </group>
+      </group>
+    </group>
+  );
+}
+
+/* --------------------------------------------------------------- the drive */
+
+const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const rad = (d: number) => (d * Math.PI) / 180;
+
+function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React.RefObject<Group | null> }) {
+  const camera = useThree((s) => s.camera) as PerspectiveCamera;
+  const gl = useThree((s) => s.gl);
+  const tRef = useRef(0);
+  const mode = useRef<"lead" | "fall" | "crash" | "street">("lead");
+  const crashT = useRef(0);
+  const extra = useRef(0);
+  const fps = useRef({ at: 0, n: 0 });
+
+  useEffect(() => {
+    const land = () => {
+      if (mode.current !== "fall") return;
+      mode.current = "crash";
+      crashT.current = 0;
+    };
+    stats.scrollTo = (target: number) => {
+      window.scrollTo({ top: Math.round(vh(target)), behavior: "instant" as ScrollBehavior });
+    };
+    stats.feed = (px: number) => {
+      extra.current += px;
+    };
+    stats.land = land;
+    window.__greybox = stats;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === "l") land();
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (mode.current !== "fall") return;
+      const bottom = window.scrollY >= document.documentElement.scrollHeight - window.innerHeight - 2;
+      if (bottom) extra.current += e.deltaY;
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("wheel", onWheel, { passive: true });
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("wheel", onWheel);
+      delete window.__greybox;
+    };
+  }, []);
+
+  useFrame((state, raw) => {
+    const dt = Math.min(raw, 0.05);
+    const docVh = mode.current === "street" || mode.current === "crash" ? TOTAL_DOC : BAND.lead + BAND.fall;
+    document.documentElement.style.setProperty("--doc-vh", `${docVh}vh`);
+    const pos = clamp((window.scrollY / window.innerHeight) * 100, 0, docVh);
+
+    let camPos: [number, number, number] = [0, 0, 0];
+    let camLook: [number, number, number] = [0, 0, -1];
+    let fov = 50;
+    let pose: Pose = "hide";
+    let bodyPos: [number, number, number] = [0, 0, 0];
+    let band = "lead";
+
+    if (mode.current === "crash") {
+      crashT.current = Math.min(AT.crash, crashT.current + dt);
+      band = "crash";
+      const t = crashT.current;
+      let i = 1;
+      while (i < CRASH.length && t > CRASH[i].t) i += 1;
+      const a = CRASH[i - 1];
+      const b = CRASH[Math.min(i, CRASH.length - 1)];
+      const f = b.t === a.t ? 0 : clamp((t - a.t) / (b.t - a.t));
+      const e = 0.5 - 0.5 * Math.cos(Math.PI * f);
+      const mix = (u: number[], w: number[]) => [u[0] + (w[0] - u[0]) * e, u[1] + (w[1] - u[1]) * e, u[2] + (w[2] - u[2]) * e] as [number, number, number];
+      camPos = mix(a.pos, b.pos);
+      camLook = mix(a.look, b.look);
+      // The lens taking the floor, 0.12 s of it.
+      if (t > 1.4 && t < 1.52) camPos[1] += Math.sin((t - 1.4) * 180) * 0.06 * (1 - (t - 1.4) / 0.12);
+      pose = t < 2.4 ? "fall" : t < 3.3 ? "land" : t < 3.9 ? "keel" : t < 4.3 ? "sit" : "up";
+      bodyPos = t < 2.4 ? [0, -STREET + 40 * (1 - (t / 2.4) ** 2), 620] : [0, -STREET, 620];
+      if (crashT.current >= AT.crash) {
+        mode.current = "street";
+        stats.scrollTo(BAND.lead + BAND.fall + 2);
+      }
+    } else if (mode.current === "fall" || (mode.current === "lead" && pos > BAND.lead)) {
+      mode.current = "fall";
+      band = "fall";
+      const u = (pos - BAND.lead) / BAND.fall + extra.current / vh(BAND.fall);
+      // Asymptotic: he never reaches the street on his own.
+      const alt = -STREET + 40 + (STREET - 40) * (1 - clamp(u / 0.9));
+      const z = 96 + (620 - 96) * clamp(alt === -STREET + 40 ? 1 : (96 - alt) / 96);
+      bodyPos = [-10, alt, z];
+      pose = "fall";
+      const ride = rideFall(bodyPos);
+      camPos = ride.pos;
+      camLook = ride.look;
+      band = "fall";
+      void BEATS;
+    } else if (mode.current === "street") {
+      band = "street";
+      const u = clamp((pos - (BAND.lead + BAND.fall)) / BAND.street);
+      const fish = SHOTS.find((s) => s.id === "fishbowl")!;
+      const alley = SHOTS.find((s) => s.id === "alley")!;
+      const f = u < 0.62 ? u / 0.62 : (u - 0.62) / 0.38;
+      const a = u < 0.62 ? fish : alley;
+      const b = u < 0.62 ? fish : alley;
+      void b;
+      camPos = [a.pos[0], a.pos[1], a.pos[2] + u * 6];
+      camLook = [
+        a.look[0] * (u < 0.62 ? 1 : 1 - f),
+        a.look[1] + (u < 0.62 ? 0 : -a.look[1] * f),
+        a.look[2] + (u < 0.62 ? 0 : (alley.look[2] - a.look[2]) * f)
+      ];
+      fov = u < 0.62 ? 62 + 24 * f : 86 - 24 * f;
+      pose = "up";
+      bodyPos = [2, -STREET, 470 + u * 30];
+    } else {
+      // Beats 1–3: time comes straight off the scroll.
+      band = "lead";
+      const t = (pos / BAND.lead) * AT.fallStart;
+      tRef.current = t;
+      let i = 1;
+      while (i < SHOTS.length && SHOTS[i].t <= t) i += 1;
+      const a = SHOTS[Math.max(0, i - 1)];
+      const b = SHOTS[Math.min(i, SHOTS.length - 1)];
+      const f = b.t === a.t ? 0 : clamp((t - a.t) / (b.t - a.t));
+      const e = 0.5 - 0.5 * Math.cos(Math.PI * f);
+      const mix = (u: number[], w: number[]) => [u[0] + (w[0] - u[0]) * e, u[1] + (w[1] - u[1]) * e, u[2] + (w[2] - u[2]) * e] as [number, number, number];
+      camPos = mix(a.pos, b.pos);
+      camLook = mix(a.look, b.look);
+      fov = (a.fov ?? 50) + ((b.fov ?? 50) - (a.fov ?? 50)) * e;
+
+      // The figure is the camera until the jump; after it, he is the subject.
+      let j = 1;
+      while (j < BODY.length && BODY[j][0] <= t) j += 1;
+      const p = BODY[Math.max(0, j - 1)];
+      const q = BODY[Math.min(j, BODY.length - 1)];
+      const g = q[0] === p[0] ? 0 : clamp((t - p[0]) / (q[0] - p[0]));
+      bodyPos = [p[1] + (q[1] - p[1]) * g, p[2] + (q[2] - p[2]) * g, p[3] + (q[3] - p[3]) * g];
+      pose = q[4];
+    }
+
+    camera.position.set(camPos[0], camPos[1], camPos[2]);
+    camera.lookAt(camLook[0], camLook[1], camLook[2]);
+    if (Math.abs(camera.fov - fov) > 0.01) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
+
+    // The figure.
+    const h = host.current;
+    if (h) {
+      h.visible = pose !== "hide";
+      h.position.set(bodyPos[0], bodyPos[1], bodyPos[2]);
+      h.rotation.set(0, Math.PI, 0);
+      h.rotateX(TILT[pose] ?? 0);
+      const target = POSE(pose);
+      for (const [name, group] of Object.entries(joints.current)) {
+        if (!group) continue;
+        const want = target[name] ?? [0, 0, 0];
+        group.rotation.x += (rad(want[0]) - group.rotation.x) * (1 - Math.exp(-14 * dt));
+        group.rotation.y += (rad(want[1]) - group.rotation.y) * (1 - Math.exp(-14 * dt));
+        group.rotation.z += (rad(want[2]) - group.rotation.z) * (1 - Math.exp(-14 * dt));
+      }
+    }
+
+    stats.band = band;
+    stats.t = tRef.current;
+    stats.alt = -bodyPos[1];
+    stats.calls = gl.info.render.calls;
+    stats.n = (stats.n ?? 0) + 1;
+    const now = state.clock.elapsedTime;
+    fps.current.n += 1;
+    if (now - fps.current.at > 0.5) {
+      stats.fps = Math.round(fps.current.n / (now - fps.current.at));
+      fps.current = { at: now, n: 0 };
+    }
+    stats.ready = true;
+  });
+
+  return null;
+}
+
+/* ------------------------------------------------------------------- route */
+
+function Hud() {
+  const alt = useRef<HTMLSpanElement | null>(null);
+  const band = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      if (alt.current) alt.current.textContent = `${Math.max(0, Math.round(stats.alt))} m`;
+      if (band.current) band.current.textContent = stats.band;
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return (
+    <div className="gb-hud">
+      <p>
+        <span ref={alt}>0 m</span> · <span ref={band}>lead</span>
+      </p>
+      <button type="button" onClick={() => stats.land()}>
+        Land
+      </button>
+    </div>
+  );
+}
+
+export default function Greybox() {
+  const joints = useRef<Joints>({});
+  const host = useRef<Group | null>(null);
+  return (
+    <>
+    <Canvas camera={{ fov: 50, near: 0.1, far: 4000 }} style={{ position: "fixed", inset: 0 }}>
+      <color attach="background" args={["#16181c"]} />
+      <hemisphereLight args={["#c9ced6", "#22252a", 1.15]} />
+      <directionalLight position={[60, 120, 30]} intensity={1.5} />
+      <directionalLight position={[-80, 40, -60]} intensity={0.5} />
+      <Set />
+      <Figure joints={joints} host={host} />
+      <Driver joints={joints} host={host} />
+    </Canvas>
+    <Hud />
+    </>
+  );
+}
