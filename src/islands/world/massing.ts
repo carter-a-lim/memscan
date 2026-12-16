@@ -335,7 +335,7 @@ const streetWall = (ctx: Ctx, rnd: () => number, bx: number, bz: number, facing:
   return y;
 };
 
-export type Archetype = "spire" | "mega" | "gap" | "cantilever" | "truss" | "needle";
+export type Archetype = "spire" | "mega" | "gap" | "cantilever" | "truss" | "needle" | "monolith";
 
 /**
  * The tower language — grammar §9.
@@ -704,6 +704,43 @@ const needle = (ctx: Ctx, rnd: () => number, bx: number, bz: number, h: number, 
   signage(ctx, rnd, roofVolume(ctx), true);
 };
 
+
+/**
+ * The plaza's monolith: one straight shaft, four slight setbacks, a lit crown.
+ *
+ * It is a mass like every other tower, on the same material and the same pane
+ * lattice, because that lattice is what makes a wall read as a building at 2 m
+ * and again at 2000. Its proportions are the point — 60 x 60 m in plan against
+ * 620 m of height — so no setback is allowed to widen it and nothing is hung on
+ * the shaft but a crown band.
+ */
+const monolith = (ctx: Ctx, rnd: () => number, bx: number, bz: number, h: number, w: number, d: number) => {
+  let y = volume(ctx, bx, 0, bz, w * 1.34, h * 0.032, d * 1.34, false);
+  const body = h * 0.955 - y;
+  const shares = [0.34, 0.28, 0.22, 0.16];
+  let ww = w;
+  let dd = d;
+  for (let i = 0; i < shares.length; i += 1) {
+    const hh = body * shares[i];
+    const y0 = y;
+    y = volume(ctx, bx, y0, bz, ww, hh, dd, i === shares.length - 1);
+    // The setback is a joint, not a terrace: a band 0.6 deep and 1.5 wide, so
+    // the silhouette steps in rather than stepping out.
+    box(ctx, bx, y0 + 0.3, bz, ww + 1.4, 0.6, dd + 1.4);
+    ctx.lights.push({ x: bx, y: y0 + 0.6, z: bz + dd / 2 + 0.6, w: ww + 1.2, h: 0.22, d: 0.24, color: NEON.sodium });
+    ctx.lights.push({ x: bx + ww / 2 + 0.6, y: y0 + 0.6, z: bz, w: 0.24, h: 0.22, d: dd + 1.2, color: NEON.sodium });
+    ww *= 0.955;
+    dd *= 0.955;
+  }
+  const roof = y;
+  // The crown: a lit band round the top, then the mast the lore puts on it.
+  ctx.lights.push({ x: bx, y: roof + 0.5, z: bz + dd / 2 - 0.3, w: ww * 0.96, h: 0.9, d: 0.4, color: NEON.magenta });
+  ctx.lights.push({ x: bx + ww / 2 - 0.3, y: roof + 0.5, z: bz, w: 0.4, h: 0.9, d: dd * 0.9, color: NEON.magenta });
+  box(ctx, bx, roof + 3.4, bz, 0.5, 6.6, 0.5);
+  ctx.lights.push({ x: bx, y: roof + 7, z: bz, w: 0.9, h: 0.9, d: 0.9, color: NEON.magenta });
+  void rnd;
+};
+
 const buildArchetype = (
   ctx: Ctx,
   rnd: () => number,
@@ -726,6 +763,9 @@ const buildArchetype = (
       break;
     case "cantilever":
       cantilever(ctx, rnd, bx, bz, h, w, d);
+      break;
+    case "monolith":
+      monolith(ctx, rnd, bx, bz, h, w, d);
       break;
     case "truss":
       truss(ctx, rnd, bx, bz, h, w, d);
@@ -789,6 +829,15 @@ interface Landmark {
  * tower can stand off the 56-unit lattice without a neighbour growing in it.
  */
 const TOWERS: Landmark[] = [
+  // The plaza's monolith: 60 x 60 m in plan, 620 m tall, on the centre's axis.
+  { x: PLAZA.x, z: PLAZA.z, h: 194.4, w: 18.8, d: 18.8, kind: "monolith", tone: "L3", cell: [4, 16] },
+  // The five on the ring, 235 m out, on the two flanking bearings and the far
+  // three: their plinths and gates are the plaza's, their walls are masses.
+  { x: PLAZA.x + Math.cos(Math.PI / 5) * 74, z: PLAZA.z + Math.sin(Math.PI / 5) * 74, h: 119, w: 20, d: 18, kind: "needle", tone: "L3", cell: [2, 16] },
+  { x: PLAZA.x + Math.cos((3 * Math.PI) / 5) * 74, z: PLAZA.z + Math.sin((3 * Math.PI) / 5) * 74, h: 78, w: 17, d: 16, kind: "gap", tone: "L4", cell: [6, 16] },
+  { x: PLAZA.x + Math.cos(Math.PI) * 74, z: PLAZA.z + Math.sin(Math.PI) * 74, h: 50, w: 15, d: 15, kind: "spire", tone: "L3", cell: [4, 17] },
+  { x: PLAZA.x + Math.cos((7 * Math.PI) / 5) * 74, z: PLAZA.z + Math.sin((7 * Math.PI) / 5) * 74, h: 96, w: 18, d: 17, kind: "truss", tone: "L4", cell: [2, 17] },
+  { x: PLAZA.x + Math.cos((9 * Math.PI) / 5) * 74, z: PLAZA.z + Math.sin((9 * Math.PI) / 5) * 74, h: 63, w: 16, d: 16, kind: "cantilever", tone: "L3", cell: [6, 17] },
   // the avenue's own shoulders
   { x: 86, z: -260, h: 78, w: 38, d: 32, kind: "spire", tone: "L3", cell: [6, 5] },
   { x: -92, z: -430, h: 120, w: 32, d: 28, kind: "truss", tone: "L4", cell: [3, 8] },
@@ -830,6 +879,14 @@ const inPlaza = (bx: number, bz: number) => {
   const dz = bz - PLAZA.z;
   return dx * dx + dz * dz < (PLAZA.ring + 6) * (PLAZA.ring + 6);
 };
+/**
+ * The boulevard's own corridor: the last 300 m of the avenue is a straight run
+ * into the ring, not a canyon that closes before it. The walls stand either
+ * side of it; the road itself stays open so the monolith is visible from the
+ * district station and the eye has something to travel down.
+ */
+const onBoulevard = (bx: number, bz: number) =>
+  Math.abs(bx) < 13 && bz > PLAZA.z + 54 && bz < PLAZA.z + 330;
 
 /** True when a footprint would stand in a model's plaza. */
 const inSlot = (bx: number, bz: number) =>
@@ -883,7 +940,7 @@ export function makeCity(detail = true): Building[] {
       const bz = tower ? tower.z : 30 - cz * SPACING + mix(rnd, -3, 3);
       // A model's plaza is kept clear the way a megabuilding's setback clears
       // its neighbours, and a named tower is placed rather than rolled.
-      if (!tower && (inSlot(bx, bz) || nearTower(bx, bz) || inPlaza(bx, bz))) continue;
+      if (!tower && (inSlot(bx, bz) || nearTower(bx, bz) || inPlaza(bx, bz) || onBoulevard(bx, bz))) continue;
       const tone: Tone = tower ? tower.tone : rnd() < 0.42 ? "L3" : "L4";
       const ctx: Ctx = { pieces: [], lights: [], signs: [], shop: [], volumes: [], tone, detail };
       let h: number;
