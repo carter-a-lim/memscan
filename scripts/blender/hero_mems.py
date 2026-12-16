@@ -60,10 +60,10 @@ SPEC = {
 # slender instead of fattening it. At 620 m the comments give the metres.
 R = 620.0
 TIER_Z = (0.403, 0.652, 0.839, 0.884)       # 250, 404, 520, 548 m
-SHELF = (0.0677, 0.0581, 0.0484, 0.0387)     # 42, 36, 30, 24 half-width X
-DEPTH = (0.0581, 0.0484, 0.0387, 0.0315)     # 36, 30, 24, 19.5 half-depth Y
-OFF_X = (0.0, 5.0, 2.0, -6.0)                # the plan drifts at each setback
-OFF_Y = (0.0, -3.0, 4.0, -5.0)
+SHELF = (0.0677, 0.0581, 0.0710, 0.0387)     # 42, 36, 44, 24 half-width X
+DEPTH = (0.0581, 0.0484, 0.0548, 0.0315)     # 36, 30, 34, 19.5 half-depth Y
+OFF_X = (0.0, 5.0, 10.0, -6.0)               # the plan drifts at each setback
+OFF_Y = (0.0, -3.0, -9.0, -5.0)
 PODIUM_W = 0.0903                            # 56 half-width
 PODIUM_D = 0.0790                            # 49 half-depth
 GATE_H = 0.1355                              # 84 m
@@ -82,6 +82,26 @@ def _plate(s, pts, mat, outward):
     s.faces.append((base, base + 1, base + 2, base + 3))
     s.mats.append(kit.SLOTS.index(mat))
     s.plates += 1
+
+
+def wedge(s, center, bottom, top, z0, z1, mat="L3"):
+    """A battered block: a rectangular frustum, the same 12 triangles as a box.
+
+    Used for the podium wings, where the outer face leans in as it rises so the
+    base reads as fortification rather than another box.
+    """
+    cx, cy = center
+    bx, by = bottom[0] / 2, bottom[1] / 2
+    tx, ty = top[0] / 2, top[1] / 2
+    base = len(s.verts)
+    s.verts.extend([
+        (cx - bx, cy - by, z0), (cx + bx, cy - by, z0), (cx + bx, cy + by, z0), (cx - bx, cy + by, z0),
+        (cx - tx, cy - ty, z1), (cx + tx, cy - ty, z1), (cx + tx, cy + ty, z1), (cx - tx, cy + ty, z1),
+    ])
+    for q in ((0, 3, 2, 1), (4, 5, 6, 7), (0, 4, 7, 3), (1, 2, 6, 5), (0, 1, 5, 4), (3, 7, 6, 2)):
+        s.faces.append(tuple(base + i for i in q))
+        s.mats.append(kit.SLOTS.index(mat))
+    s.boxes += 1
 
 
 def band(s, side, a0, a1, z0, z1, wall, out, mat):
@@ -196,6 +216,24 @@ def podium(s, h, ph, fam, dark, rng):
     s.box((0, 0, base_h / 2), (2 * pw, 2 * pd, base_h), dark)
     s.box((0, 0, (base_h + ph) / 2), (2 * pw * 0.94, 2 * pd * 0.94, ph - base_h), fam)
 
+    # Wings: a fortress base that projects past the shaft on the two faces the
+    # camera sees, with battered outer faces and a lit cap line.
+    for sx in (-1.0, 1.0):
+        wx = sx * 59.0 * (h / R)
+        wedge(s, (wx, -42.0 * (h / R)), (34, 26), (22, 14), 0, 54.0 * (h / R), fam)
+        s.box((wx, -42.0 * (h / R), 55.5 * (h / R)), (24.0, 16.0, 3.0), dark)
+        _plate(s, [(wx - 11.0, -42.0 * (h / R) - 8.4, 54.2 * (h / R)),
+                   (wx + 11.0, -42.0 * (h / R) - 8.4, 54.2 * (h / R)),
+                   (wx + 11.0, -42.0 * (h / R) - 8.4, 55.8 * (h / R)),
+                   (wx - 11.0, -42.0 * (h / R) - 8.4, 55.8 * (h / R))], "LIT", (0, -1, 0))
+    wx = 59.0 * (h / R)
+    wedge(s, (wx, 2.0 * (h / R)), (34, 66), (22, 46), 0, 54.0 * (h / R), fam)
+    s.box((wx, 2.0 * (h / R), 55.5 * (h / R)), (24.0, 48.0, 3.0), dark)
+    _plate(s, [(wx + 11.6, 2.0 * (h / R) - 22.0, 54.2 * (h / R)),
+               (wx + 11.6, 2.0 * (h / R) + 22.0, 54.2 * (h / R)),
+               (wx + 11.6, 2.0 * (h / R) + 22.0, 55.8 * (h / R)),
+               (wx + 11.6, 2.0 * (h / R) - 22.0, 55.8 * (h / R))], "LIT", (1, 0, 0))
+
     # The gate: two legs through the podium and 48 m of shaft, a lintel, and
     # a dark plane inside so the opening is a void rather than a painted door.
     s.box((0, -pd * 0.94 + 0.4, gate * 0.5), (0.50 * pw * 2, 1.6, gate), dark)
@@ -282,20 +320,36 @@ def shaft(s, h, ph, fam, dark, rng):
 
         corner_neon(s, i, cx, cy, w, d, z0, z1)
 
-        # Setback collar: a 4.5 m overhanging terrace with a lit edge.
+        # Setbacks: the second one cantilevers instead of stepping in. Its
+        # shadow reveal is a dark fascia under the T3 lip; the third carries
+        # the big collar; the first is the ordinary 4.5 m terrace.
         if i < 3:
-            reach = 9.0 if i == 1 else 4.5
-            thick = 3.6 if i == 1 else 2.8
-            s.ring(-w - reach + cx, w + reach + cx, -d - reach + cy, d + reach + cy,
-                   z1 - thick, thick, 1.8, dark)
-            _plate(s, [(-w - reach - 0.7 + cx, -d - reach - 1.5 + cy, z1 - 0.2),
-                       (w + reach + 0.7 + cx, -d - reach - 1.5 + cy, z1 - 0.2),
-                       (w + reach + 0.7 + cx, -d - reach - 1.5 + cy, z1 + 0.55),
-                       (-w - reach - 0.7 + cx, -d - reach - 1.5 + cy, z1 + 0.55)], "LIT", (0, -1, 0))
-            _plate(s, [(w + reach + 1.5 + cx, -d - reach - 0.7 + cy, z1 - 0.2),
-                       (w + reach + 1.5 + cx, d + reach + 0.7 + cy, z1 - 0.2),
-                       (w + reach + 1.5 + cx, d + reach + 0.7 + cy, z1 + 0.55),
-                       (w + reach + 1.5 + cx, -d - reach - 0.7 + cy, z1 + 0.55)], "LIT", (1, 0, 0))
+            if i == 1:
+                nw, nd = widths[2], depths[2]
+                ncx, ncy = OFF_X[2] * (h / R), OFF_Y[2] * (h / R)
+                s.ring(ncx - nw - 0.8, ncx + nw + 0.8, ncy - nd - 0.8, ncy + nd + 0.8,
+                       z1, 2.6, 1.0, dark)
+                _plate(s, [(ncx - nw - 1.4, ncy - nd - 2.0, z1 - 0.2),
+                           (ncx + nw + 1.4, ncy - nd - 2.0, z1 - 0.2),
+                           (ncx + nw + 1.4, ncy - nd - 2.0, z1 + 0.6),
+                           (ncx - nw - 1.4, ncy - nd - 2.0, z1 + 0.6)], "LIT", (0, -1, 0))
+                _plate(s, [(ncx + nw + 2.0, ncy - nd - 1.4, z1 - 0.2),
+                           (ncx + nw + 2.0, ncy + nd + 1.4, z1 - 0.2),
+                           (ncx + nw + 2.0, ncy + nd + 1.4, z1 + 0.6),
+                           (ncx + nw + 2.0, ncy - nd - 1.4, z1 + 0.6)], "LIT", (1, 0, 0))
+            else:
+                reach = 9.0 if i == 2 else 4.5
+                thick = 3.6 if i == 2 else 2.8
+                s.ring(-w - reach + cx, w + reach + cx, -d - reach + cy, d + reach + cy,
+                       z1 - thick, thick, 1.8, dark)
+                _plate(s, [(-w - reach - 0.7 + cx, -d - reach - 1.5 + cy, z1 - 0.2),
+                           (w + reach + 0.7 + cx, -d - reach - 1.5 + cy, z1 - 0.2),
+                           (w + reach + 0.7 + cx, -d - reach - 1.5 + cy, z1 + 0.55),
+                           (-w - reach - 0.7 + cx, -d - reach - 1.5 + cy, z1 + 0.55)], "LIT", (0, -1, 0))
+                _plate(s, [(w + reach + 1.5 + cx, -d - reach - 0.7 + cy, z1 - 0.2),
+                           (w + reach + 1.5 + cx, d + reach + 0.7 + cy, z1 - 0.2),
+                           (w + reach + 1.5 + cx, d + reach + 0.7 + cy, z1 + 0.55),
+                           (w + reach + 1.5 + cx, -d - reach - 0.7 + cy, z1 + 0.55)], "LIT", (1, 0, 0))
 
         # Fins: the full-height vertical read. Front and camera flank carry
         # most of them; the far two faces carry a pair each for the silhouette.
@@ -305,13 +359,13 @@ def shaft(s, h, ph, fam, dark, rng):
         front = {
             0: (-40.0, -33.0, -26.0, 26.0, 33.0, 40.0),
             1: (-31.0, -22.0, 22.0, 31.0),
-            2: (-24.0, -16.0, 16.0, 24.0),
+            2: (-34.0, -26.0, -16.0, 16.0, 26.0, 34.0),
             3: (-19.0, -9.0, 9.0, 19.0),
         }[i]
         flank = {
             0: (-30.0, -15.0, 15.0, 30.0),
             1: (-25.0, -13.0, 13.0, 25.0),
-            2: (-19.0, -10.0, 10.0, 19.0),
+            2: (-30.0, -19.0, 19.0, 30.0),
             3: (-15.0, -7.0, 7.0, 15.0),
         }[i]
         for c in front:
@@ -333,6 +387,9 @@ def shaft(s, h, ph, fam, dark, rng):
                 th = 1.8 if mat == "LIT" else 1.05
                 band(s, "-y", cx - w + 1.0, cx + w - 1.0, z, z + th, cy - d, 0.62, mat)
                 band(s, "+x", cy - d + 1.0, cy + d - 1.0, z, z + th, cx + w, 0.62, mat)
+                if mat == "LIT":
+                    band(s, "-y", cx - w + 1.0, cx + w - 1.0, z + 2.2, z + 2.9,
+                         cy - d, 0.48, dark)
                 if i == 2:
                     band(s, "-y", cx - w + 1.0, cx + w - 1.0, z + 2.0, z + 2.6,
                          cy - d, 0.50, dark)
@@ -349,6 +406,51 @@ def shaft(s, h, ph, fam, dark, rng):
                            (cx + w + 0.7, cy + c + 0.6, z0 + 2),
                            (cx + w + 0.7, cy + c + 0.6, z1 - 2),
                            (cx + w + 0.7, cy + c - 0.6, z1 - 2)], "LIT", (1, 0, 0))
+    # Recessed service bays on the +X flank, between the flank fins.
+    for i, yc, hw in ((0, 22.0, 4.0), (1, 19.0, 3.6)):
+        w, d = widths[i], depths[i]
+        cx, cy = OFF_X[i] * (h / R), OFF_Y[i] * (h / R)
+        z0, z1 = zs[i] + 8.0, zs[i + 1] - 8.0
+        face = cx + w
+        yy = cy + yc * (h / R)
+        hh = hw * (h / R)
+        _plate(s, [(face + 0.18, yy - hh, z0), (face + 0.18, yy + hh, z0),
+                   (face + 0.18, yy + hh, z1), (face + 0.18, yy - hh, z1)],
+               dark, (1, 0, 0))
+        for sgn in (-1.0, 1.0):
+            _plate(s, [(face + 0.26, yy + sgn * hh - 0.4, z0),
+                       (face + 0.26, yy + sgn * hh + 0.4, z0),
+                       (face + 0.26, yy + sgn * hh + 0.4, z1),
+                       (face + 0.26, yy + sgn * hh - 0.4, z1)], "LIT", (1, 0, 0))
+        s.box((face + 0.9, yy - hh + 0.6, (z0 + z1) / 2),
+              (1.8, 1.8, z1 - z0 - 2.0), dark)
+
+    # Two pipe runs up the +X flank, with lit slots.
+    for i, yc in ((0, -22.0), (1, -19.0)):
+        w, d = widths[i], depths[i]
+        cx, cy = OFF_X[i] * (h / R), OFF_Y[i] * (h / R)
+        z0, z1 = zs[i] + 4.0, zs[i + 1] - 4.0
+        yy = cy + yc * (h / R)
+        s.box((cx + w + 1.2, yy, (z0 + z1) / 2), (2.4, 2.4, z1 - z0), dark)
+        for k in range(4):
+            z = z0 + (z1 - z0) * (k + 0.6) / 4
+            _plate(s, [(cx + w + 2.45, yy - 0.7, z - 2.0),
+                       (cx + w + 2.45, yy + 0.7, z - 2.0),
+                       (cx + w + 2.45, yy + 0.7, z - 0.4),
+                       (cx + w + 2.45, yy - 0.7, z - 0.4)], "LIT", (1, 0, 0))
+
+    # Greeble cluster in the lower front bay, clear of the boards and bands.
+    w1, d1 = widths[0], depths[0]
+    for (gx, gz, gsx, gsy, gsz) in ((-10.0, 168.0, 6.0, 4.0, 12.0),
+                                     (12.0, 196.0, 5.0, 3.0, 8.0),
+                                     (-18.0, 214.0, 4.0, 3.0, 10.0)):
+        s.box((gx * (h / R), -d1 - 1.6 * (h / R), gz * (h / R)),
+              (gsx * (h / R), gsy * (h / R), gsz * (h / R)), dark)
+    _plate(s, [(-13.0 * (h / R), -d1 - 3.7 * (h / R), 220.0 * (h / R)),
+               (-7.0 * (h / R), -d1 - 3.7 * (h / R), 220.0 * (h / R)),
+               (-7.0 * (h / R), -d1 - 3.7 * (h / R), 221.4 * (h / R)),
+               (-13.0 * (h / R), -d1 - 3.7 * (h / R), 221.4 * (h / R))], "LIT", (0, -1, 0))
+
     return zs, widths, depths
 
 
@@ -411,11 +513,6 @@ def screens(s, h, zs, widths, depths, rng):
     screen(s, OFF_Y[2] * (h / R) - d3, OFF_X[2] * (h / R), zs[2] + 0.22 * (zs[3] - zs[2]),
            zs[2] + 0.40 * (zs[3] - zs[2]), 22.0 * (h / R), rng, blocks=2)
 
-    # The neck board: the light the plaza sees just under the crown.
-    w4, d4 = widths[3], depths[3]
-    screen(s, OFF_Y[3] * (h / R) - d4, OFF_X[3] * (h / R), zs[3] + 0.06 * (zs[4] - zs[3]) + 4.0,
-           zs[4] - 2.0, 10.0 * (h / R), rng, blocks=2)
-
     # A corner blade-sign ladder climbing the +X/-Y corner of the lower shaft.
     for i in range(4):
         z = 54.0 * (h / R) + i * 17.0 * (h / R)
@@ -424,21 +521,43 @@ def screens(s, h, zs, widths, depths, rng):
                    (w1 - 1.0, -d1 - 0.8, z + 3.4), (w1 - 1.0, -d1 - 5.75, z + 3.4)],
                "LIT", (1, 0, 0))
 
+    # A second ladder on the far corner: the left face gets a vertical rhythm.
+    for i in range(4):
+        z = 54.0 * (h / R) + i * 17.0 * (h / R)
+        s.box((-w1 + 9.0, -d1 - 3.0, z), (0.6, 5.4, 8.0), "L3")
+        _plate(s, [(-w1 + 9.35, -d1 - 5.75, z - 3.4),
+                   (-w1 + 9.35, -d1 - 0.8, z - 3.4),
+                   (-w1 + 9.35, -d1 - 0.8, z + 3.4),
+                   (-w1 + 9.35, -d1 - 5.75, z + 3.4)], "LIT", (1, 0, 0))
+
 
 def crown(s, h, zs, widths, depths, fam, dark, rng):
     w4, d4 = widths[3], depths[3]
     zc = TIER_Z[3] * h
 
-    # Overhanging deck and lit ring: the crown breaks the shaft's silhouette.
-    s.box((0, 0, zc + 2.2), (2 * (w4 + 14.0), 2 * (d4 + 11.0), 4.4), fam)
-    s.ring(-w4 - 15.0, w4 + 15.0, -d4 - 12.0, d4 + 12.0, zc + 3.6, 1.8, 1.2, "LIT")
+    # Asymmetric overhanging deck on a visible diagonal truss, with the
+    # largest board hanging under it. The head is the read at 120 px.
+    ccx, ccy = 8.0 * (h / R), -8.0 * (h / R)
+    hx, hy = w4 + 26.0 * (h / R), d4 + 16.0 * (h / R)
+    s.box((ccx, ccy, zc + 2.5), (2 * hx, 2 * hy, 5.0), fam)
+    s.ring(ccx - hx - 1.0, ccx + hx + 1.0, ccy - hy - 1.0, ccy + hy + 1.0,
+           zc + 4.0, 1.8, 1.2, "LIT")
     for sx in (-1.0, 1.0):
         for sy in (-1.0, 1.0):
-            s.box((sx * (w4 + 13.5), sy * (d4 + 10.5), zc + 10.0), (1.2, 1.2, 12.0), dark)
-            s.box((sx * (w4 + 13.5), sy * (d4 + 10.5), zc + 16.5), (1.8, 1.8, 1.8), "RED")
-    _plate(s, [(-w4 - 11.6, -d4 - 10.4, zc + 3.7), (w4 + 11.6, -d4 - 10.4, zc + 3.7),
-               (w4 + 11.6, -d4 - 10.4, zc + 4.3), (-w4 - 11.6, -d4 - 10.4, zc + 4.3)],
-           "LIT", (0, -1, 0))
+            px, py = ccx + sx * (hx - 2.0), ccy + sy * (hy - 2.0)
+            s.box((px, py, zc + 10.0), (1.5, 1.5, 12.0), dark)
+            s.box((px, py, zc + 16.5), (2.0, 2.0, 2.0), "RED")
+    _plate(s, [(ccx - hx - 1.6, ccy - hy - 2.2, zc + 4.1),
+               (ccx + hx + 1.6, ccy - hy - 2.2, zc + 4.1),
+               (ccx + hx + 1.6, ccy - hy - 2.2, zc + 4.7),
+               (ccx - hx - 1.6, ccy - hy - 2.2, zc + 4.7)], "LIT", (0, -1, 0))
+    for by in (-22.0, 10.0):
+        s.beam((18.0 * (h / R), by * (h / R), 521.0 * (h / R)),
+               (ccx + hx - 2.0, by * (h / R), zc + 4.0), 1.4, 1.4, dark)
+    for bx in (-20.0, 26.0):
+        s.beam((bx * (h / R), -24.5 * (h / R), 521.0 * (h / R)),
+               (bx * (h / R), ccy - hy + 2.0, zc + 4.0), 1.4, 1.4, dark)
+    screen(s, ccy - hy - 1.0, ccx, zc - 9.0, zc + 3.0, 60.0 * (h / R), rng, blocks=2)
     s.box((0, 0, zc + 9.0), (2 * w4 * 1.06, 2 * d4 * 1.06, 6.0), dark)
     s.box((0, 0, zc + 16.0), (2 * w4 * 0.82, 2 * d4 * 0.82, 8.0), fam)
     s.box((0, 0, zc + 24.0), (2 * w4 * 0.55, 2 * d4 * 0.62, 8.0), dark)
