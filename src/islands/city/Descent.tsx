@@ -89,8 +89,12 @@ export function Descent() {
         event.preventDefault();
         jump(clamp(index - 1, 0, 2));
       } else if (event.key === "e" || event.key === "E") {
-        // The artefact slot advertises E · OPEN, so E has to open it.
-        const active = document.querySelector<HTMLElement>(".artefact-item:not([hidden]) a");
+        // The artefact slot advertises E · OPEN, so E has to open it. The slot
+        // is the anchor itself and it is shown by CSS keyed on the station, so
+        // the visible one is the one whose data-station matches.
+        const active = document.querySelector<HTMLElement>(
+          `.artefact-item[data-station="${world.station}"]`
+        );
         if (active) {
           event.preventDefault();
           active.click();

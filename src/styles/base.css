@@ -168,7 +168,15 @@ html[data-mode="descent"] .poster figcaption {
 html[data-mode="stacked"] .poster {
   position: static;
   display: block;
-  padding: clamp(24px, 5vw, 56px) var(--gut) 0;
+  /* The descent's poster is a fixed window behind the canvas; the stacked
+     document's is a figure in the flow. Without this the figure keeps the
+     100vh window and leaves a screen of dead space under the still. */
+  height: auto;
+  /* The still is the one thing allowed to be wider than the measure: a hero
+     image above a column is a hierarchy, not a misalignment. */
+  width: min(100% - 2 * var(--gut), 62rem);
+  margin-inline: auto;
+  padding: clamp(24px, 5vw, 56px) 0 0;
 }
 
 .poster img {
@@ -255,6 +263,13 @@ html[data-mode="stacked"] .masthead {
 
 /* --------------------------------------------------------------- spine */
 
+/*
+ * The stacked document is a document, not the descent with the camera taken
+ * out. One measure carries the masthead, the panels and the footer, so the
+ * page reads as a column with margins instead of a panel pinned to the left of
+ * a wide empty screen. The poster stays full width above it: a hero image
+ * wider than the text column is the one place the page raises its voice.
+ */
 .spine {
   position: relative;
   z-index: 20;
@@ -264,8 +279,19 @@ html[data-mode="descent"] .spine {
   height: 330vh;
 }
 
-html[data-mode="stacked"] .spine {
-  display: block;
+html[data-mode="stacked"] .masthead,
+html[data-mode="stacked"] .spine,
+html[data-mode="stacked"] .site-foot {
+  width: min(100% - 2 * var(--gut), calc(33rem + 2rem + 1.5rem));
+  margin-inline: auto;
+}
+
+html[data-mode="stacked"] .masthead {
+  padding-inline: 0;
+}
+
+html[data-mode="stacked"] .site-foot {
+  padding-inline: 0;
 }
 
 .station {
@@ -273,8 +299,20 @@ html[data-mode="stacked"] .spine {
   padding: clamp(56px, 9vw, 112px) var(--gut);
 }
 
+html[data-mode="stacked"] .station {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 33rem);
+  gap: 1.5rem;
+  align-items: start;
+  padding: clamp(44px, 7vw, 88px) 0;
+}
+
 html[data-mode="stacked"] .station + .station {
   border-top: 1px solid var(--hair);
+}
+
+html[data-mode="stacked"] .panel {
+  width: 100%;
 }
 
 html[data-mode="descent"] .station {

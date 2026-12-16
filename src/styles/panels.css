@@ -89,6 +89,24 @@ html[data-mode="descent"] .station-no {
   font-variant-numeric: tabular-nums;
 }
 
+/* In the stacked document the index is a rail beside the panel, the way the
+   descent puts it beside the frame. It is the one piece of the descent's
+   chrome that survives without the camera, because it is still true: it is
+   the station's position in the record. */
+html[data-mode="stacked"] .station-no {
+  display: block;
+  position: static;
+  transform: none;
+  writing-mode: vertical-rl;
+  justify-self: end;
+  padding-top: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.34em;
+  color: var(--acid);
+  font-variant-numeric: tabular-nums;
+}
+
 /* --------------------------------------------------------------- display */
 
 .display {
@@ -267,8 +285,24 @@ html[data-mode="descent"] .station-no {
 /* ------------------------------------------------------------ responsive */
 
 @media (max-width: 1080px) {
-  .station-no {
+  html[data-mode="descent"] .station-no {
     display: none !important;
+  }
+}
+
+/* Below the measure the rail would cost more than it says, so the index
+   turns into a line above the panel. */
+@media (max-width: 700px) {
+  html[data-mode="stacked"] .station {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  html[data-mode="stacked"] .station-no {
+    writing-mode: horizontal-tb;
+    justify-self: start;
+    padding-top: 0;
+    letter-spacing: 0.3em;
   }
 }
 
