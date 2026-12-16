@@ -1,0 +1,42 @@
+---
+/**
+ * The skinned-ink gate. A capture route, not a page: the real character on the
+ * real post pass at the fall's framing, measured from the frame it draws.
+ *
+ *   /ink-gate?pose=run|stand&mat=skin|plain&figure=on|off&matte=1
+ */
+import InkGate from "../islands/world/cutscene/InkGate";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MEMSCAN — ink gate</title>
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="dark" />
+  </head>
+  <body>
+    <div id="inkgate"><InkGate client:only="react" /></div>
+  </body>
+</html>
+
+<style>
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    background: #05060f;
+    overflow: hidden;
+  }
+  #inkgate {
+    position: fixed;
+    inset: 0;
+  }
+  #inkgate canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+</style>
