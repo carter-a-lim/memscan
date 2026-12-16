@@ -55,6 +55,28 @@ const PULL_OUT_SHOW = 0.3;
 /** Seconds each fixed-length band runs when the film drives itself. */
 const SPAN = { fall: 13.5, crash: 4.6, street: 2.6 };
 
+/* --------------------------------------------------------- the lip and the run */
+
+/** His last full stride, 0.2 m inside the face; the coping is at `DECK.z1`. */
+export const LIP = 141.3;
+/** Full sprint, which is also the speed he leaves the deck at. */
+const SPRINT = 5.5;
+/** Over the face, to where the fall's own path starts: `FALL.z0` is `LIP + LEAP`. */
+const LEAP = 2.1;
+/** The leap's own seconds at full sprint: 0.382 s. */
+const LEAP_S = LEAP / SPRINT;
+/** He leaves the deck here, 0.382 s before the fall band takes him. */
+const LEAP_T0 = BAND.watch - LEAP_S;
+/**
+ * Where the deck run starts. **Derived**, not typed. He runs at `SPRINT` from the
+ * band's start to the lip and never brakes, so the start line is whatever makes
+ * `LIP - z0` fit the 6.72 s between 2.60 and the leap. The brake was Carter's
+ * note — "the camera still seems to slow down before the jump off" — and no brake
+ * short enough to fit the last few metres avoids reading as a walk.
+ */
+const DECK_S = 9.7 - LEAP_S - BAND.descent;
+export const RUN_Z0 = LIP - SPRINT * DECK_S;
+
 export function bandAt(t: number): Band {
   if (t < BAND.watch) return "lead";
   if (t < BAND.fall) return "fall";
@@ -83,8 +105,8 @@ interface CamKey {
 const DESCENT: CamKey[] = [
   { t: 0.0, pos: [-4, 88, 130], look: [-4, 30, 190] },
   { t: 1.6, pos: [-4, 26, 118], look: [-4, 22, 190] },
-  { t: 2.35, pos: [-4, 2.05, 113.1], look: [-4, 8, 190] },
-  { t: 2.6, pos: [-4, EYE, 114.5], look: [-4, 4, 192] }
+  { t: 2.35, pos: [-4, 2.05, RUN_Z0 - 1.4], look: [-4, 8, 190] },
+  { t: 2.6, pos: [-4, EYE, RUN_Z0], look: [-4, 4, 192] }
 ];
 
 /** Tangents from the neighbouring keys, scaled by the local time step. */
@@ -181,8 +203,6 @@ const ACROSS = bezier(0.77, 0, 0.175, 1);
  * him running past a stationary lens; the hand-off now happens over the lip and
  * in first person, so there is nothing to stand off from.
  */
-const STANDOFF = 0;
-
 /** The run, in metres and seconds, from `scene.ts`'s RUN. */
 export const RUN = {
   t0: BAND.descent,
@@ -191,10 +211,9 @@ export const RUN = {
    * where the star clip starts: one instant, not three. */
   jump: 9.58,
   x: -4,
-  z0: 114.5,
-  dist: 26.8,
-  vmax: 5.5,
-  brakeDist: 4,
+  z0: RUN_Z0,
+  dist: SPRINT * DECK_S,
+  vmax: SPRINT,
   stride: 2.9,
   bob: 0.028,
   sway: 0.02,
@@ -205,18 +224,13 @@ export const RUN = {
 };
 
 /**
- * The run as a distance: constant 5.5 m/s, then one linear brake that comes to
- * rest exactly at tEnd — geometry, not a clamp, so nothing stops in a frame.
+ * The deck run, as a pure function of time: one constant 5.5 m/s from the band's
+ * start to the lip, and he leaves the deck at that speed. Nothing decelerates.
  */
-function travel(D: number, tr: number): { s: number; v: number } {
-  const T = RUN.tEnd - RUN.t0;
-  const brakeT = Math.min(T * 0.6, 2 * (T - D / RUN.vmax));
-  const cruiseEnd = T - brakeT;
-  const sCruise = D - (RUN.vmax * brakeT) / 2;
-  if (tr <= 0) return { s: 0, v: RUN.vmax };
-  if (tr < cruiseEnd) return { s: RUN.vmax * tr, v: RUN.vmax };
-  const u = Math.min(1, (tr - cruiseEnd) / brakeT);
-  return { s: sCruise + RUN.vmax * brakeT * (u - (u * u) / 2), v: RUN.vmax * (1 - u) };
+export function deckAt(t: number): { s: number; v: number } {
+  const T = (LIP - RUN.z0) / RUN.vmax;
+  const tr = clamp(t - RUN.t0, 0, T);
+  return { s: RUN.vmax * tr, v: tr < T ? RUN.vmax : RUN.vmax };
 }
 
 /* ----------------------------------------------------------------- the crash */
@@ -294,19 +308,19 @@ const ALLEY_SHOT = {
  * body leaning on a parapet — and tips to 62 deg. The coping then sits across the
  * bottom of the frame and the drop is a wall descending out of the bottom edge.
  *
- * The tip is **part of the run, not a stop before it**. It used to start at 8.34,
- * 0.14 s after the band boundary, so the camera arrived first and leaned second,
- * and the beat read as two shots. The glance pair is back in his hands at 6.92,
- * which leaves the last stride free, so the ramp now spans 6.80 to 8.20: the drop
- * arrives under him at 4.3 m/s of forward speed, is two thirds open while he is
- * still moving, and is fully down on the frame the run band ends. He goes over
- * out of that stride — the leap window starts at 9.20 and the last step onto the
- * coping (0.2 m, `filmBody`) closes under the same held 62 deg.
+ * The tip is **part of the run, not a stop before it**, and it happens at full
+ * sprint. It used to start at 8.34, after he had already stopped, so the camera
+ * arrived first and leaned second and the beat read as two shots; the version
+ * after that opened it while he braked, which read as slowing down before the
+ * jump. The run no longer brakes at all (see `RUN_Z0`), so the ramp now spans
+ * 7.45 to 9.20 — 1.75 s at a flat 5.5 m/s — the drop arrives under him while he
+ * is running at sprint, is fully down 0.12 s before he leaves the deck, and the
+ * leap takes off out of that stride at the same 5.5 m/s.
  *
  * The azimuth stays on his own line: a coping and a street are world-horizontal,
  * and anything level in this frame has to be level on screen.
  */
-const EDGE = { t0: 6.80, t1: 8.20, lean: 0.06, drop: 0.12, pitch: 62 };
+const EDGE = { t0: 7.45, t1: 9.20, lean: 0.06, drop: 0.12, pitch: 62 };
 
 /** 0..1 across the tip, smoothstepped: the run band and the gaze share this curve. */
 function edgeEase(t: number): number {
@@ -380,7 +394,7 @@ function ride(body: V3): { pos: V3; look: V3 } {
  * never a body that jumps. The whole drop is 118 m of the wall's 170, because the
  * crash beat owns the last 40 and always did.
  */
-export const FALL = { y0: 0.3, y1: -STREET + 40, x0: RUN.x, x1: 0, z0: RUN.z0 + RUN.dist + 2.1, z1: CRASH_Z };
+export const FALL = { y0: 0.3, y1: -STREET + 40, x0: RUN.x, x1: 0, z0: LIP + LEAP, z1: CRASH_Z };
 
 /**
  * The fall's staging: a drop past the tower's own face.
@@ -404,7 +418,13 @@ export function fallBody(u: number): V3 {
   // face rather than away from it: 1.9 m off the wall at the lip, 5.7 m at the
   // halfway mark, 12.5 m at the contact. A fall that leaves the wall immediately
   // has nothing to streak past it.
-  const along = FALL.z0 + (FALL.z1 - FALL.z0) * Math.pow(k, 1.5);
+  // Out under its own momentum, then vertical. The old curve was `k^1.5`, which
+  // starts at zero horizontal speed — so the frame after the release killed the
+  // 5.5 m/s he left the deck with, and that dead instant is what read as a
+  // stutter. This one starts at exactly the leap's 5.5 m/s (tau = 0.035 of the
+  // band's 13.5 s, 0.47 s of film) and lands on the same 2.6 m of drift.
+  const TAU = 0.035;
+  const along = FALL.z0 + ((FALL.z1 - FALL.z0) * (1 - Math.exp(-k / TAU))) / (1 - Math.exp(-1 / TAU));
   const wob = (v: number, phase: number) => Math.sin(v * 21.7 + phase) - Math.sin(phase);
   return [
     FALL.x0 + (FALL.x1 - FALL.x0) * k + 0.16 * (Math.sin(k * 17.2) - 0),
@@ -422,30 +442,21 @@ export function fallBody(u: number): V3 {
  * 0.2 m inside it, so a body that fell from where he stands would spend its first
  * second inside the tower. He goes over because he jumps over.
  */
-/** His last full stride, 0.2 m inside the face; the coping is at `DECK.z1`. */
-const LIP = RUN.z0 + RUN.dist;
-/** The last step onto the coping. */
-const STEP = 0.2;
-/** Over the face, to where the fall's own path starts: `FALL.z0` is `LIP + LEAP`. */
-const LEAP = 2.1;
-/** The leap leaves off the last step rather than out of a standstill. */
-const LEAP_T0 = 9.2;
-/** Smoothstep, flattened at both ends: a leap is a push, not a lurch. */
-const eased = (x: number): number => {
-  const c = clamp(x);
-  return c * c * (3 - 2 * c);
-};
-
 export function filmBody(t: number): V3 {
+  if (t < LEAP_T0) {
+    // One constant 5.5 m/s from the band's start to the lip. The brake is gone:
+    // it was the "camera slows down before the jump" note, and no brake short
+    // enough to fit the last few metres can avoid reading as a walk.
+    const { s } = deckAt(t);
+    return [RUN.x, 0, RUN.z0 + s];
+  }
   if (t < BAND.watch) {
-    // Two moves and no standstill. He used to arrive at 8.20 and stand still for
-    // 1.15 s before being jumped 2.1 m in 0.35 s, which is why the release read
-    // as a pose. Now the last step closes onto the coping under the held 62 deg
-    // (8.20 → 9.20), and the leap takes off from that step with the run's drive
-    // still on him.
-    const step = STEP * eased((t - RUN.tEnd) / (LEAP_T0 - RUN.tEnd));
-    const off = eased((t - LEAP_T0) / (BAND.watch - LEAP_T0));
-    return [RUN.x, 0.3 * off, LIP + step + (LEAP - STEP) * off];
+    // Off the lip at the speed he arrived with, over the face. The vertical is a
+    // parabola whose end velocity is the fall's own entry velocity (-3.36 m/s),
+    // so the release has no kink in either axis: he rises 0.26 m over the lip and
+    // is already coming down when the fall band takes him.
+    const u = clamp((t - LEAP_T0) / LEAP_S);
+    return [RUN.x, 1.883 * u - 1.583 * u * u, LIP + LEAP * u];
   }
   return fallBody(fallU(t));
 }
@@ -583,10 +594,7 @@ export function shotAt(t: number): Shot {
   // at 8.20. He runs on into frame and the camera watches him go over.
   if (time < RUN.tEnd) {
     const tr = time - RUN.t0;
-    const cam = travel(RUN.dist - STANDOFF, tr);
-    const bod = travel(RUN.dist, tr);
-    const s = cam.s;
-    const v = cam.v;
+    const { s, v } = deckAt(time);
     // A full 90° each side, as one pure curve: anticipation, eased sweep, hold,
     // and a return that is quicker than the sweep. `pan.ts` owns the shape; the
     // names below are the ones the rest of the run band was written against.
@@ -598,7 +606,7 @@ export function shotAt(t: number): Shot {
     const ph = Math.PI * 2 * RUN.stride * tr;
     const amp = (v / RUN.vmax) * (1 - (1 - RUN.turnedBob) * turned);
     const sway = RUN.sway * Math.sin(ph / 2) * amp;
-    const arrive = clamp((s - (RUN.dist - STANDOFF) * 0.55) / ((RUN.dist - STANDOFF) * 0.45));
+    const arrive = clamp((s - RUN.dist * 0.55) / (RUN.dist * 0.45));
     const ahead = 14 - 4 * arrive;
     const yaw = rad(yawOff);
     // The tip belongs to this band, not to the beat after it: the same curve
@@ -610,13 +618,13 @@ export function shotAt(t: number): Shot {
     const down = (Math.atan2(0.26, ahead) - rad(pitchOff)) * (1 - e) + rad(EDGE.pitch) * e;
     const eye: V3 = [
       RUN.x + sway,
-      EYE + RUN.bob * Math.sin(ph) * amp - 0.02 * arrive - EDGE.drop * e,
+      EYE + RUN.bob * Math.sin(ph) * amp - EDGE.drop * e,
       RUN.z0 + s + EDGE.lean * e
     ];
     // He is not in the picture at all: the lens is his eyes until it leaves his
     // head, which is the note. `hide` is a state, not a scale of zero.
     const seen = 0;
-    const bodyZ = RUN.z0 + bod.s;
+    const bodyZ = RUN.z0 + s;
     const chest: V3 = [RUN.x, 1.1, bodyZ];
     // The lens is his eyes, so the look is where he is going: straight down the
     // deck, with the glance on it. The old convergence on his chest is gone — he
