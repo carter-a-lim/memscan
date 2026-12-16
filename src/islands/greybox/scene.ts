@@ -12,7 +12,9 @@
 
 export const DECK = { x0: -60, x1: 60, z0: 0, z1: 80 };
 export const STREET = 170;
-export const EYE = 1.7;
+/** Eye height over the deck, and the parapet he looks over in beat 1. */
+export const EYE = 1.65;
+export const PARAPET = 1.0;
 
 /** The sign tower stands across a gap from the deck; the board is on its face. */
 export const SIGN = {
@@ -44,12 +46,13 @@ export type Pose = "hide" | "stand" | "run" | "leap" | "fall" | "splat" | "land"
 /** Where he is and what he is doing, in seconds along the sequence. */
 export const BODY: Array<[number, number, number, number, Pose]> = [
   // t, x, y, z, pose
-  [0, -4, 0, 46, "hide"],
-  [6.6, -4, 0, 48, "hide"],
-  [7.2, -8, 0, 54, "run"],
-  [7.6, -9, 0.6, 60.5, "leap"],
-  [8.4, -10, -60, 96, "fall"],
-  [8.6, -11, -90, 130, "fall"]
+  [0, -4, 0, 70, "hide"],
+  [6.55, -4, 0, 71, "hide"],
+  [6.9, -4, 0, 74, "run"],
+  [8.4, -4.4, 0, 80, "run"],
+  [8.9, -5, 0.5, 80.6, "leap"],
+  [9.4, -6, -60, 96, "fall"],
+  [9.7, -7, -90, 130, "fall"]
 ];
 
 export interface Shot {
@@ -67,29 +70,72 @@ export interface Shot {
  * (see `rideFall`), and the crash has its own table.
  */
 export const SHOTS: Shot[] = [
-  // 1 — the opening descent, settling on the sign.
+  // 1 — the opening descent, settling on the sign at eye height.
   { id: "drop-in", t: 0.0, pos: [-4, 88, 120], look: [-4, 40, -30], fov: 56 },
   { id: "drop-in", t: 1.6, pos: [-4, 16, 62], look: [-4, 44, -30], fov: 52 },
-  { id: "settle", t: 2.6, pos: [-4, EYE, 96], look: [-4, 40, SIGN.z], fov: 50 },
-  { id: "settle", t: 3.4, pos: [-4, EYE, 94], look: [-4, 38, SIGN.z], fov: 50 },
+  { id: "settle", t: 2.6, pos: [-4, EYE, 70], look: [-4, 40, SIGN.z], fov: 50 },
+  { id: "settle", t: 3.05, pos: [-4, EYE, 70], look: [-4, 40, SIGN.z], fov: 50 },
 
-  // 2 — the head turns: left, back, right, back, then down at the edge.
-  { id: "glance-left", t: 4.0, pos: [-4.4, EYE, 94], look: [-80, -40, 60], fov: 50 },
-  { id: "back", t: 4.4, pos: [-4.2, EYE, 93], look: [-4, 38, SIGN.z], fov: 50 },
-  { id: "glance-right", t: 5.0, pos: [-3.6, EYE, 92], look: [90, 10, 80], fov: 50 },
-  { id: "back", t: 5.4, pos: [-4, EYE, 90], look: [-4, 34, SIGN.z], fov: 50 },
-  { id: "edge-down", t: 6.2, pos: [-6, EYE, 84], look: [-7, -90, 40], fov: 50 },
+  // 2 — the head turns. Each one is authored the way a head actually moves:
+  // a few degrees the wrong way first, a fast sweep, a slight overshoot, a
+  // settle, and a hold long enough to read the sign — then the return.
+  { id: "anticipate", t: 3.16, pos: [-4, EYE, 70], look: [-1.2, 41, -53] },
+  { id: "glance-left", t: 3.34, pos: [-4, EYE, 70], look: [-46, 31, 6] },
+  { id: "over-left", t: 3.43, pos: [-4, EYE, 70], look: [-88, 24, 43] },
+  { id: "glance-left", t: 3.49, pos: [-4, EYE, 70], look: [-80, 24, 40] },
+  { id: "glance-left", t: 4.06, pos: [-4, EYE, 70], look: [-80, 24, 40] },
+  { id: "back", t: 4.18, pos: [-4, EYE, 70], look: [-4, 40, SIGN.z] },
 
-  // 3 — the walk to the edge, the jump, and the hand-off.
-  { id: "walk", t: 6.6, pos: [-7, EYE, 78], look: [-8, -100, 44], fov: 50 },
-  { id: "edge", t: 7.0, pos: [-9, EYE, 58.4], look: [-9.4, -90, 62], fov: 50 },
-  { id: "hand-off", t: 7.6, pos: [-9, EYE, 59.4], look: [-9.6, -110, 80], fov: 50 },
-  { id: "hand-off", t: 8.4, pos: [-9, EYE, 59.6], look: [-10.4, -140, 130], fov: 50 },
+  { id: "anticipate", t: 4.28, pos: [-4, EYE, 70], look: [-7.2, 41, -57] },
+  { id: "glance-right", t: 4.42, pos: [-4, EYE, 70], look: [42, 27, 12] },
+  { id: "over-right", t: 4.5, pos: [-4, EYE, 70], look: [95, 16, 68] },
+  { id: "glance-right", t: 4.56, pos: [-4, EYE, 70], look: [90, 14, 62] },
+  { id: "glance-right", t: 5.08, pos: [-4, EYE, 70], look: [90, 14, 62] },
+
+  { id: "anticipate", t: 5.18, pos: [-4, EYE, 70], look: [-4, 44, -56] },
+  { id: "edge-down", t: 5.36, pos: [-4, EYE, 70], look: [-4, 2, 62] },
+  { id: "over-down", t: 5.44, pos: [-4, EYE, 70], look: [-4, -21, 112] },
+  { id: "edge-down", t: 5.5, pos: [-4, EYE, 70], look: [-4, -14, 100] },
+  { id: "edge-down", t: 6.15, pos: [-4, EYE, 70], look: [-4, -14, 100] },
+
+  // 3 — the jump and the hand-off. The run between them is driven by distance.
+  { id: "hand-off", t: 8.9, pos: [-4.6, EYE - 0.1, 80.4], look: [-4.8, -60, 96] },
+  { id: "hand-off", t: 9.7, pos: [-5.2, EYE - 1.6, 84], look: [-7, -150, 130] },
 
   // 6 — the fishbowl, and the alley with no transition.
-  { id: "fishbowl", t: 0, pos: [2, STREET > 0 ? EYE : EYE, 470], look: [0, 130, 200], fov: 86 },
+  { id: "fishbowl", t: 0, pos: [2, EYE, 470], look: [0, 130, 200], fov: 86 },
   { id: "alley", t: 0, pos: [2, EYE, 476], look: [ALLEY.x, 6, ALLEY.z + 20], fov: 62 }
 ];
+
+/** The turn windows, for the counter-roll and the dip a real head turn carries. */
+export const TURNS: Array<{ t0: number; t1: number; dir: number }> = [
+  { t0: 3.16, t1: 3.5, dir: -1 },
+  { t0: 4.28, t1: 4.58, dir: 1 },
+  { t0: 5.18, t1: 5.52, dir: 0 }
+];
+
+/**
+ * The approach, in metres and seconds, because a run is a distance before it is
+ * a camera move: nine metres back from the edge, full speed 5.5 m/s reached in
+ * three, then a last short step that dips and holds before the jump.
+ */
+export const RUN = {
+  t0: 6.2,
+  tEnd: 8.4,
+  jump: 8.9,
+  x: -4,
+  z0: 71,
+  dist: 8.2,
+  vmax: 5.5,
+  accelDist: 3,
+  /** Stride frequency at full run, and the head it moves. */
+  stride: 2.9,
+  bob: 0.028,
+  sway: 0.02,
+  roll: 0.8,
+  widen: 6,
+  settle: 0.06
+};
 
 /** The fall rides him: parallel, level, six and a half metres out. */
 /**
@@ -143,9 +189,9 @@ export const BEATS: Beat[] = [
 ];
 
 export const AT = {
-  settle: 3.4,
-  edge: 6.2,
-  handOff: 7.6,
-  fallStart: 8.4,
+  settle: 3.05,
+  edge: 6.15,
+  handOff: 8.9,
+  fallStart: 9.7,
   crash: 4.6
 };

@@ -17,10 +17,12 @@ import {
   CRASH,
   DECK,
   EYE,
+  RUN,
   SHOTS,
   SIGN,
   STREET,
   TOWERS,
+  TURNS,
   WALL,
   rideFall,
   type Pose
@@ -39,7 +41,7 @@ const GREY = {
   body: "#c6c9ce"
 };
 
-const BAND = { lead: 720, fall: 1400, street: 260 };
+const BAND = { lead: 830, fall: 1400, street: 260 };
 const TOTAL_DOC = BAND.lead + BAND.fall + BAND.street;
 
 export interface Stats {
@@ -52,6 +54,9 @@ export interface Stats {
   cam?: number[];
   body?: number[];
   pose?: string;
+  look?: number[];
+  roll?: number;
+  fov?: number;
   n?: number;
   scrollTo: (vh: number) => void;
   feed: (px: number) => void;
@@ -105,6 +110,52 @@ function WallCells({ cells }: { cells: Array<[number, number, number, number]> }
   );
 }
 
+/**
+ * The floor, so the run has speed. Paving seams, lane dashes and a few cracks,
+ * all instanced into one draw call: a plane of one grey shows nothing about
+ * forward motion, and the eye needs something streaming under the camera.
+ */
+function DeckMarks() {
+  const ref = useRef<InstancedMesh | null>(null);
+  const marks = useMemo(() => {
+    const out: Array<[number, number, number, number, number, number, string]> = [];
+    // x, z, width, depth, yaw, height, colour
+    for (let z = 20; z <= 82; z += 2.4) out.push([-14, z, 46, 0.07, 0, 0.01, GREY.mass]);
+    for (let x = -36; x <= 18; x += 3) out.push([x, 52, 0.06, 62, 0, 0.01, GREY.mass]);
+    // Two lane dashes running the way he runs, so the deck streams past.
+    for (let z = 24; z <= 82; z += 4) {
+      out.push([-9.5, z, 0.16, 2.2, 0, 0.012, GREY.windowDark]);
+      out.push([1.5, z, 0.16, 2.2, 0, 0.012, GREY.windowDark]);
+    }
+    // Cracks: short, off-axis, and only a few.
+    const cracks: Array<[number, number, number]> = [[-18, 61, 0.5], [-2, 74, -0.7], [7, 47, 0.9], [-24, 70, 0.3], [12, 66, -0.4]];
+    for (const [x, z, r] of cracks) out.push([x, z, 0.05, 5.5, r, 0.011, GREY.mass]);
+    return out;
+  }, []);
+
+  useEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const m = new Matrix4();
+    const q = new Quaternion();
+    marks.forEach(([x, z, w, d, yaw, y, colour], i) => {
+      q.setFromAxisAngle(new Vector3(0, 1, 0), yaw);
+      m.compose(new Vector3(x, y, z), q, new Vector3(w, 1, d));
+      mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, new Color(colour));
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }, [marks]);
+
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, marks.length]}>
+      <boxGeometry args={[1, 0.012, 1]} />
+      <meshBasicMaterial vertexColors />
+    </instancedMesh>
+  );
+}
+
 function Set() {
   const deckW = DECK.x1 - DECK.x0;
   const deckD = DECK.z1 - DECK.z0;
@@ -128,6 +179,12 @@ function Set() {
       <mesh position={[(DECK.x0 + DECK.x1) / 2, -0.6, (DECK.z0 + DECK.z1) / 2]}>
         <boxGeometry args={[deckW, 1.2, deckD]} />
         <meshBasicMaterial color={GREY.deck} />
+      </mesh>
+      <DeckMarks />
+      {/* The lip: without it the deck and the void are the same dark value. */}
+      <mesh position={[(DECK.x0 + DECK.x1) / 2, 0.04, DECK.z1 - 0.35]}>
+        <boxGeometry args={[deckW, 0.09, 0.7]} />
+        <meshBasicMaterial color={GREY.windowDark} />
       </mesh>
       <mesh position={[(DECK.x0 + DECK.x1) / 2, 0.5, DECK.z0 + 0.2]}>
         <boxGeometry args={[deckW, 1.0, 0.4]} />
@@ -286,12 +343,46 @@ function Figure({ joints, host }: { joints: React.RefObject<Joints>; host: React
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const rad = (d: number) => (d * Math.PI) / 180;
 
+/**
+ * Cubic-bezier easing, solved the way the browser does it. The built-in curves
+ * are too weak for a camera: `ease` is almost symmetric, and a symmetric curve
+ * is why an equal-in-and-out pan reads as machinery.
+ */
+const bezier = (x1: number, y1: number, x2: number, y2: number) => {
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  const sx = (u: number) => ((ax * u + bx) * u + cx) * u;
+  const sy = (u: number) => ((ay * u + by) * u + cy) * u;
+  const dx = (u: number) => (3 * ax * u + 2 * bx) * u + cx;
+  return (x: number) => {
+    let u = clamp(x);
+    for (let n = 0; n < 6; n += 1) {
+      const d = dx(u);
+      if (Math.abs(d) < 1e-4) break;
+      u -= (sx(u) - x) / d;
+    }
+    return sy(clamp(u));
+  };
+};
+/** Settling into place, and the drawer that brings the opening descent in. */
+const ARRIVE = bezier(0.23, 1, 0.32, 1);
+const DRAWER = bezier(0.32, 0.72, 0, 1);
+/** Movement across the frame: fast out of the gate, long tail into the settle. */
+const ACROSS = bezier(0.77, 0, 0.175, 1);
+const easeSegment = (id: string) => (id === "settle" ? DRAWER : id === "hand-off" ? ARRIVE : id === "back" ? ACROSS : ACROSS);
+
 function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React.RefObject<Group | null> }) {
   const camera = useThree((s) => s.camera) as PerspectiveCamera;
   const gl = useThree((s) => s.gl);
   const tRef = useRef(0);
   const mode = useRef<"lead" | "fall" | "crash" | "street">("lead");
   const crashT = useRef(0);
+  const bobPh = useRef(0);
+  const speed = useRef(0);
   const extra = useRef(0);
   const fps = useRef({ at: 0, n: 0 });
 
@@ -338,6 +429,7 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
     let pose: Pose = "hide";
     let bodyPos: [number, number, number] = [0, 0, 0];
     let band = "lead";
+    let camRoll = 0;
 
     if (mode.current === "crash") {
       crashT.current = Math.min(AT.crash, crashT.current + dt);
@@ -404,11 +496,48 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       const a = SHOTS[Math.max(0, i - 1)];
       const b = SHOTS[Math.min(i, SHOTS.length - 1)];
       const f = b.t === a.t ? 0 : clamp((t - a.t) / (b.t - a.t));
-      const e = 0.5 - 0.5 * Math.cos(Math.PI * f);
+      const e = easeSegment(b.id)(f);
       const mix = (u: number[], w: number[]) => [u[0] + (w[0] - u[0]) * e, u[1] + (w[1] - u[1]) * e, u[2] + (w[2] - u[2]) * e] as [number, number, number];
       camPos = mix(a.pos, b.pos);
       camLook = mix(a.look, b.look);
       fov = (a.fov ?? 50) + ((b.fov ?? 50) - (a.fov ?? 50)) * e;
+
+      // A head turn carries two things a pan on rails does not: a counter-roll
+      // that rolls out as the turn settles, and a dip while it is travelling.
+      for (const turn of TURNS) {
+        if (t > turn.t0 && t < turn.t1) {
+          const w = clamp((t - turn.t0) / (turn.t1 - turn.t0));
+          const bell = Math.sin(Math.PI * w);
+          camRoll = rad(-1.8 * turn.dir) * bell;
+          camPos[1] -= 0.014 * bell;
+        }
+      }
+
+      // Beat 3 is a distance before it is a camera move: nine metres of deck
+      // covered at 5.5 m/s, with a head that bobs at stride frequency.
+      if (t >= RUN.t0 && t < RUN.jump) {
+        const accel = (RUN.vmax * RUN.vmax) / (2 * RUN.accelDist);
+        const ta = RUN.vmax / accel;
+        const tr = Math.min(t - RUN.t0, RUN.tEnd - RUN.t0);
+        const travelled = tr < ta ? 0.5 * accel * tr * tr : RUN.accelDist + RUN.vmax * (tr - ta);
+        const s = Math.min(travelled, RUN.dist);
+        const stop = t > RUN.tEnd ? 1 - clamp((t - RUN.tEnd) / 0.16) : 1;
+        const v = (tr < ta ? accel * tr : RUN.vmax) * stop;
+        speed.current += (v / RUN.vmax - speed.current) * (1 - Math.exp(-14 * dt));
+        bobPh.current += Math.PI * 2 * RUN.stride * dt * speed.current;
+        const ph = bobPh.current;
+        const amp = speed.current;
+        const hold = clamp((t - RUN.tEnd) / (RUN.jump - RUN.tEnd));
+        const settle = RUN.settle * (0.5 - 0.5 * Math.cos(Math.PI * hold));
+        const sway = RUN.sway * Math.sin(ph / 2) * amp;
+        camPos = [RUN.x + sway, EYE + RUN.bob * Math.sin(ph) * amp - settle, RUN.z0 + s];
+        const arrive = clamp((s - RUN.dist * 0.55) / (RUN.dist * 0.45));
+        camLook = [RUN.x + sway * 0.35 - 5 * arrive, EYE - 0.26 - 2.4 * arrive + 0.005 * Math.sin(ph + 0.9) * amp, RUN.z0 + s + 14 - 3 * arrive];
+        camRoll = rad(RUN.roll) * Math.sin(ph / 2 + 0.6) * amp;
+        fov = 50 + RUN.widen * amp;
+        pose = "hide";
+        bodyPos = [RUN.x, 0, RUN.z0 + s];
+      }
 
       // The figure is the camera until the jump; after it, he is the subject.
       let j = 1;
@@ -416,12 +545,15 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       const p = BODY[Math.max(0, j - 1)];
       const q = BODY[Math.min(j, BODY.length - 1)];
       const g = q[0] === p[0] ? 0 : clamp((t - p[0]) / (q[0] - p[0]));
-      bodyPos = [p[1] + (q[1] - p[1]) * g, p[2] + (q[2] - p[2]) * g, p[3] + (q[3] - p[3]) * g];
-      pose = q[4];
+      if (t < RUN.t0 || t >= RUN.jump) {
+        bodyPos = [p[1] + (q[1] - p[1]) * g, p[2] + (q[2] - p[2]) * g, p[3] + (q[3] - p[3]) * g];
+        pose = q[4];
+      }
     }
 
     camera.position.set(camPos[0], camPos[1], camPos[2]);
     camera.lookAt(camLook[0], camLook[1], camLook[2]);
+    if (camRoll !== 0) camera.rotateZ(camRoll);
     if (Math.abs(camera.fov - fov) > 0.01) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
@@ -457,6 +589,9 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
     stats.cam = camPos.map((n) => Math.round(n * 10) / 10);
     stats.body = bodyPos.map((n) => Math.round(n * 10) / 10);
     stats.pose = pose;
+    stats.look = camLook.map((n) => Math.round(n * 10) / 10);
+    stats.roll = Math.round((camRoll * 180) / Math.PI * 10) / 10;
+    stats.fov = fov;
     stats.calls = gl.info.render.calls;
     stats.n = (stats.n ?? 0) + 1;
     const now = state.clock.elapsedTime;
