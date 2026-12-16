@@ -1,7 +1,7 @@
 ---
 import Base from "../layouts/Base.astro";
 import Prototype from "../islands/world/cutscene/Prototype";
-import { CONTENT, PROJECTS, TOWER_LABEL } from "../islands/world/cutscene/content";
+import { CONTENT, PROJECTS, SIDE_QUESTS, STORIES, TOWER_LABEL } from "../islands/world/cutscene/content";
 ---
 
 <Base
@@ -31,7 +31,23 @@ import { CONTENT, PROJECTS, TOWER_LABEL } from "../islands/world/cutscene/conten
         </li>
       ))}
     </ul>
-    <p class="cut-todo">TODO(carter) — the side street's section list, and every line above.</p>
+    <h2>The side street</h2>
+    <ul class="cut-projects">
+      {SIDE_QUESTS.map((q) => (
+        <li id={q.id}>
+          <span class="cut-todo">TODO(carter)</span>
+        </li>
+      ))}
+    </ul>
+    <ol class="cut-stories">
+      {STORIES.map((story) => (
+        <li id={story.id}>
+          {story.todo ? <span class="cut-todo">TODO(carter) — {story.heading}</span> : <h3>{story.heading}</h3>}
+          <p class="cut-todo">TODO(carter) — three paragraphs and one image.</p>
+        </li>
+      ))}
+    </ol>
+    <p class="cut-todo">TODO(carter) — every line above, the sign's subtitle, the three bio lines, and the character's face.</p>
   </section>
 
   <script>
