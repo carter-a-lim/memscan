@@ -21,7 +21,7 @@ import { DECK, PARAPET, STREET } from "./frame";
 const podium = mass("L4", { facade: true });
 const deckTop = mass("L3");
 const cap = mass("L4");
-const line = new emitter(NEON.sodium);
+const line = emitter(NEON.sodium);
 
 /** Paving seams, his lane's two dashes, five cracks: one call, flat values. */
 const GROUND = (() => {
