@@ -267,6 +267,9 @@ interface Measure {
     litPeriod: number;
     litSnr: number;
     litSd: number;
+    litFaceSnr: number;
+    litFacePeriod: number;
+    litFacePx: number;
   };
   flexion: { kneeL: number; kneeR: number; elbowL: number; elbowR: number };
 }
@@ -339,7 +342,7 @@ function measure(
     precision: 0,
     centroid: null,
     edges: [],
-    halftone: { windows: 0, period: 0, snr: 0, baseL: 0, baseSd: 0, basePx: 0, litN: 0, dotPx: 0, litPatch: 0, litPx: 0, litPeriod: 0, litSnr: 0, litSd: 0 },
+    halftone: { windows: 0, period: 0, snr: 0, baseL: 0, baseSd: 0, basePx: 0, litN: 0, dotPx: 0, litPatch: 0, litPx: 0, litPeriod: 0, litSnr: 0, litSd: 0, litFaceSnr: 0, litFacePeriod: 0, litFacePx: 0 },
     flexion
   };
   const bbox = massMask.bbox;
@@ -725,6 +728,30 @@ function measure(
     }
   }
 
+  // The lit face carries no screen — measured where a face is big enough to
+  // hold the filter: a lit plane of the same material program, on the backdrop,
+  // at the same altitude and pixel scale as the body.
+  let litFaceSnr = 0;
+  let litFacePeriod = 0;
+  let litFacePx = 0;
+  for (let y = 8; y + T < H - 8 && !litFacePx; y += 6) {
+    for (let x = 8; x + T < W - 8; x += 6) {
+      let hit = 0;
+      for (let j = 0; j < T; j += 1) {
+        for (let i = 0; i < T; i += 1) {
+          const c = px(A, off(x + i, y + j));
+          if (near(c, L4.light, 4) || near(c, [42, 30, 59], 4)) hit += 1;
+        }
+      }
+      if (hit / (T * T) < 0.97) continue;
+      const r = periodAt(x, y);
+      litFaceSnr = r.snr;
+      litFacePeriod = r.d;
+      litFacePx = hit;
+      break;
+    }
+  }
+
   return {
     ...empty,
     drawn: { bbox: drawnBox, px: drawnCount },
@@ -759,7 +786,10 @@ function measure(
       litPx,
       litPeriod,
       litSnr,
-      litSd
+      litSd,
+      litFaceSnr,
+      litFacePeriod,
+      litFacePx
     }
   };
 }
