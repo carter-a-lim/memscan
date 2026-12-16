@@ -282,9 +282,13 @@ const MASS_FRAGMENT = /* glsl */ `
         // is what stops a run of windows reading as a painted stripe.
         lit *= step(0.16, hash21(id + vec2(vSite * 7.0, 3.3)));
 
+        // One lamp per room, and the room decides: sodium is what a city at
+        // night is mostly made of, paper is a tenth of it, and cyan is rare
+        // because a wall with cyan scattered through it at every third window
+        // is the confetti this pass exists to remove.
         float fam = hash21(vec2(room * 3.3 + vSite * 23.0, id.y * 2.1));
-        vec3 lamp = fam > 0.80 ? uLitPaper : (fam > 0.94 ? uLitCool : uLitWarm);
-        if (ribbon > 0.5) lamp = fam > 0.66 ? (fam > 0.92 ? uLitPaper : uLitCool) : uLitWarm;
+        vec3 lamp = fam > 0.86 ? uLitPaper : (fam > 0.94 ? uLitCool : uLitWarm);
+        if (ribbon > 0.5) lamp = fam > 0.70 ? (fam > 0.88 ? uLitWarm : uLitCool) : uLitWarm;
 
         // A dark pane is not one value: some hold the mass opposite in them,
         // some are void, some a dim room behind the glass.

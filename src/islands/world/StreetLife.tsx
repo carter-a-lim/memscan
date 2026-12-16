@@ -1,132 +1,131 @@
 import { useMemo } from "react";
-import { BoxGeometry, Color, InstancedMesh, MeshBasicMaterial, Object3D } from "three";
 import { Batched, type Box } from "./batch";
-import { ALT_SCALE, NEON, RAMP, VALUES } from "./manifest";
+import { NEON, RAMP, mixHex } from "./manifest";
 
 /**
- * Street-level life at the landing, in world units.
+ * The street's own life on the avenue, in world units.
  *
- * At 2 m the frame is a slot about two units wide between the landing's two
- * blocks, with the city visible above them. Everything at eye level lives in
- * that slot: a lit shopfront either side, an awning over it, a doorway, a
- * vending glow, a kerb, cables, and steam crossing the gap. It is built beside
- * `Landing.tsx` and reads the same yardstick, so the shopfront sits on the wall
- * the window already sits on instead of floating near it.
+ * At 2 m the frame stands at the plaza's rim and looks back up the road the
+ * descent came down; at 47 m it looks along that road into the circle. Either
+ * way the avenue is the only surface close enough to hold anything at eye
+ * level, so this is where the props go: bollards at the kerb, bins, a hydrant,
+ * planters, cars left against the pavement, a shelter with a lit panel, and two
+ * vents of steam that catch the sodium.
  *
- * Flat values, hard edges: a lit band is a strip of an accent, never a glow.
- * Steam is the one soft thing in the frame, because weather is not a plane.
- *
- * The reflections are streaks, not tiles: long down the slot, thin across it,
- * and thinner than the pane that throws them. The whole set is two batches and
- * one instanced pass.
+ * Everything is flat values on hard edges in one batch, plus the steam in a
+ * second: two draw calls for the whole kerbside, and nothing soft but weather.
  */
 
-const U = ALT_SCALE;
-const m = (metres: number) => metres * U;
+/** The kerb line this pavement runs behind, kept clear of the road's own kerb. */
+const EDGE = 9.4;
+/** The stretch of avenue the camera stands in or looks down. */
+const FROM = -846;
+const TO = -560;
 
-/** The landing's two blocks: fronts at z -3.16, right block from x 1, left to x -1. */
-const FRONT = -3.2;
+const flat = (x: number, z: number, w: number, d: number, y: number, color: string): Box => ({
+  x,
+  y,
+  z,
+  w,
+  h: 0.03,
+  d,
+  color
+});
 
-/**
- * A run of light-thinned streaks on the road, the way a wet surface holds light:
- * a line broken into dashes, never a tile. The width is a fraction of the pane
- * that throws it and it narrows with distance, so a reflection is always thinner
- * than the light above it, and the run stops short of the camera's feet where a
- * single streak would be a wedge across the bottom of the frame.
- */
-function pool(x: number, z: number, w: number, d: number, colour: string, count: number) {
-  const tone = new Color(colour);
-  const base = new Color(RAMP.K0.base);
-  const out = [];
-  const run = Math.min(d, 2.1);
-  for (let i = 0; i < count; i += 1) {
-    const t = i / count;
+const up = (x: number, z: number, w: number, h: number, d: number, base: number, color: string): Box => ({
+  x,
+  y: base + h / 2,
+  z,
+  w,
+  h,
+  d,
+  color
+});
+
+function kerbside(): Box[] {
+  const out: Box[] = [];
+  let state = 4071;
+  const rnd = () => {
+    state = (state * 16807) % 2147483647;
+    return state / 2147483647;
+  };
+
+  // The pavement itself: one plate a rung above the road, so a prop has a
+  // surface to stand on and the kerb has a step behind it.
+  for (const side of [-1, 1]) {
+    out.push(flat(side * (EDGE + 1.4), (FROM + TO) / 2, 3.6, TO - FROM, 0.016, RAMP.K0.shade));
+    out.push(flat(side * (EDGE - 0.3), (FROM + TO) / 2, 0.5, TO - FROM, 0.026, mixHex(NEON.sodium, RAMP.L4.light, 0.5)));
+  }
+
+  for (let z = FROM; z < TO; z += 16) {
+    const side = ((z / 16) | 0) % 2 === 0 ? -1 : 1;
+    const x = side * (EDGE + 0.9);
+    const roll = rnd();
+    if (roll < 0.3) {
+      // Bollards in a short run: three, with sodium caps, the commonest thing a
+      // kerb has on it.
+      for (let k = 0; k < 3; k += 1) {
+        out.push(up(x, z + k * 1.5, 0.18, 0.52, 0.18, 0, RAMP.L4.light));
+        out.push(up(x, z + k * 1.5, 0.16, 0.06, 0.16, 0.52, NEON.sodium));
+      }
+    } else if (roll < 0.5) {
+      // A bin and its lid, one value up from the pavement.
+      out.push(up(x, z, 0.44, 0.86, 0.44, 0, RAMP.L3.shade));
+      out.push(flat(x, z, 0.48, 0.48, 0.9, mixHex(NEON.sodium, RAMP.L3.base, 0.72)));
+    } else if (roll < 0.62) {
+      // A hydrant: a stub and a band of sodium on it.
+      out.push(up(x, z, 0.2, 0.56, 0.2, 0, RAMP.L3.light));
+      out.push(up(x, z, 0.24, 0.08, 0.24, 0.28, NEON.sodium));
+      out.push(up(x, z, 0.42, 0.08, 0.12, 0.5, RAMP.L3.light));
+    } else if (roll < 0.78) {
+      // A planter with its low hedge: a dark mass on the pavement.
+      out.push(up(x, z, 0.9, 0.4, 1.6, 0, RAMP.L4.base));
+      out.push(up(x, z, 0.72, 0.34, 1.4, 0.4, RAMP.L3.shade));
+    } else if (roll < 0.9) {
+      // A car left at the kerb: a body, a cabin, one tail light still on.
+      const zc = z;
+      out.push(up(x - side * 0.6, zc, 1.7, 0.62, 3.4, 0, RAMP.K1.light));
+      out.push(up(x - side * 0.6, zc - 0.3, 1.5, 0.5, 1.7, 0.6, RAMP.K0.light));
+      out.push(flat(x - side * 0.6, zc + 1.72, 0.5, 0.08, 0.5, mixHex(NEON.magenta, RAMP.K0.base, 0.35)));
+    } else {
+      // A shelter: two posts, a roof, a lit panel in its back.
+      const zs = z;
+      for (const dz of [-1.8, 1.8]) out.push(up(x, zs + dz, 0.12, 2.4, 0.12, 0, RAMP.L4.base));
+      out.push(up(x, zs, 1.5, 0.12, 4.2, 2.3, RAMP.L4.shade));
+      out.push(up(x + side * 0.5, zs, 0.08, 1.7, 3.0, 0.4, mixHex(NEON.paper, RAMP.L3.base, 0.55)));
+      out.push(up(x - side * 0.1, zs, 0.3, 0.5, 3.4, 0.3, RAMP.L3.shade));
+    }
+  }
+  return out;
+}
+
+/** Steam: a stack of plates that rises and thins, catching the sodium. */
+function steam(x: number, z: number): Box[] {
+  const out: Box[] = [];
+  for (let i = 0; i < 7; i += 1) {
     out.push({
-      x: x + Math.sin(i * 2.3 + x) * w * 0.18,
-      z: z + 0.35 + t * run,
-      w: w * (0.55 - 0.28 * t),
-      d: Math.max(0.12, (run / count) * 0.62),
-      colour: new Color().lerpColors(tone, base, 0.4 + 0.56 * t)
+      x,
+      y: 0.6 + i * 0.75,
+      z,
+      w: 1.1 + i * 0.55,
+      h: 0.5,
+      d: 0.02,
+      ry: i * 0.5,
+      color: NEON.sodium,
+      alpha: 0.14 - i * 0.016
     });
   }
   return out;
 }
 
 export function StreetLife() {
-  const shop = useMemo<Box[]>(() => {
-    const out: Box[] = [];
-    // Right block: a shopfront in three panes, a fascia line, an awning. The
-    // block's front face is at z -3.2 and the camera only sees x 1 to 2.4 of
-    // it, so the band is authored inside that window.
-    out.push({ x: 1.75, y: 0.47, z: FRONT + 0.01, w: 1.5, h: 0.36, d: 0.02, color: VALUES.K1 });
-    out.push({ x: 1.28, y: 0.46, z: FRONT + 0.03, w: 0.4, h: 0.24, d: 0.02, color: NEON.sodium });
-    out.push({ x: 1.75, y: 0.46, z: FRONT + 0.03, w: 0.4, h: 0.24, d: 0.02, color: NEON.paper });
-    out.push({ x: 2.22, y: 0.46, z: FRONT + 0.03, w: 0.4, h: 0.24, d: 0.02, color: NEON.sodium });
-    out.push({ x: 1.75, y: 0.66, z: FRONT + 0.03, w: 1.5, h: 0.035, d: 0.02, color: NEON.paper });
-    out.push({ x: 1.75, y: 0.74, z: FRONT + 0.16, w: 1.6, h: 0.035, d: 0.34, color: RAMP.K1.light });
-
-    // Left block: the same band, cooler, so the slot is lit on both sides.
-    out.push({ x: -1.6, y: 0.46, z: FRONT + 0.01, w: 0.8, h: 0.34, d: 0.02, color: VALUES.K1 });
-    out.push({ x: -1.6, y: 0.46, z: FRONT + 0.03, w: 0.66, h: 0.2, d: 0.02, color: NEON.cyan });
-    out.push({ x: -1.6, y: 0.64, z: FRONT + 0.03, w: 0.8, h: 0.035, d: 0.02, color: NEON.sodium });
-
-    // Cables across the slot, where the sky is.
-    [-1.9, -2.35, -2.8].forEach((y, i) => {
-      out.push({ x: i * 0.15 - 0.15, y, z: FRONT + 1.0 + i * 0.6, w: m(9), h: 0.03, d: 0.03, color: RAMP.K1.light });
-    });
-    return out;
-  }, []);
-
-  const vent = useMemo<Box[]>(
-    () =>
-      [0, 1, 2, 3].map((i) => ({
-        x: 2.05 + i * 0.04,
-        y: m(0.25 + i * 0.34),
-        z: FRONT + m(0.5) + i * 0.05,
-        w: m(0.32 + i * 0.16),
-        h: m(0.4 + i * 0.28),
-        d: 0.02,
-        ry: i * 0.45,
-        color: NEON.sodium,
-        alpha: 0.06 - i * 0.012
-      })),
-    []
-  );
-
-  const reflections = useMemo(
-    () => [
-      ...pool(1.7, -3.0, 0.2, 2.7, NEON.sodium, 8),
-      ...pool(2.1, -2.95, 0.13, 2.5, NEON.sodium, 7),
-      ...pool(2.8, -2.9, 0.1, 2.3, NEON.cyan, 6),
-      ...pool(-1.4, -2.95, 0.18, 2.5, NEON.cyan, 6)
-    ],
-    []
-  );
-
-  const placeWet = (node: InstancedMesh | null) => {
-    if (!node) return;
-    const dummy = new Object3D();
-    reflections.forEach((r, i) => {
-      dummy.position.set(r.x, 0.05, r.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(r.w, 0.02, r.d);
-      dummy.updateMatrix();
-      node.setMatrixAt(i, dummy.matrix);
-      node.setColorAt(i, r.colour);
-    });
-    node.instanceMatrix.needsUpdate = true;
-    if (node.instanceColor) node.instanceColor.needsUpdate = true;
-  };
+  const props = useMemo(kerbside, []);
+  const vents = useMemo(() => [...steam(-9.4, -822), ...steam(9.6, -688), ...steam(-9.2, -604)], []);
 
   return (
     <group>
-      <Batched items={shop} />
-      <instancedMesh
-        ref={placeWet}
-        args={[new BoxGeometry(1, 1, 1), new MeshBasicMaterial({ toneMapped: false }), Math.max(1, reflections.length)]}
-        frustumCulled={false}
-      />
-      <Batched items={vent} transparent />
+      <Batched items={props} />
+      <Batched items={vents} transparent />
     </group>
   );
 }

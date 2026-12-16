@@ -1,4 +1,4 @@
-import { BLOCK_MAX_H, NEON, PLAZA, VALUES } from "./manifest";
+import { ALT_SCALE, BLOCK_MAX_H, NEON, PLAZA, VALUES, mixHex } from "./manifest";
 import type { Volume } from "./Blocks";
 
 /**
@@ -94,6 +94,17 @@ const ROWS = 30;
 const SPACING = 56;
 const NEAR_ROWS = 9;
 
+/**
+ * One storey in building units — the same 3.8 m lattice the facade shader
+ * draws its floors on (`FLOOR_UNITS` in `toon.ts`), so a plant floor, a balcony
+ * band or a parapet lands on a floor the windows already know about. The 3.8 m
+ * also has to stay in `toon.ts`: the fall's own tower face is built on it.
+ */
+const FLOOR = 3.8 * ALT_SCALE;
+
+/** A shopfront bay at street level: ten metres of frontage between pilasters. */
+const SHOP_BAY = 5;
+
 const seed = (n: number) => {
   let s = n % 2147483647 || 7;
   return () => {
@@ -141,24 +152,219 @@ const cornice = (ctx: Ctx, x: number, y: number, z: number, w: number, d: number
   box(ctx, x, y + 0.28, z, w + row * 2, 0.56, d + row * 2);
 };
 
-/** Expressed floor ledges: the relief the ink pass reads at 47 m. */
-const ledges = (ctx: Ctx, x: number, y0: number, z: number, w: number, d: number, y1: number) => {
+/**
+ * Floor slabs proud of the glass every third storey.
+ *
+ * The window grammar of an office tower is a ribbon with a mullion per bay, so
+ * the floor is the one line that runs the whole face. At 47 m this is what an
+ * eye counts a ribbon tower by; at 405 m it is the difference between a shaft
+ * and a striped prism.
+ */
+const ribbonFloors = (ctx: Ctx, x: number, y0: number, z: number, w: number, d: number, y1: number) => {
   if (!ctx.detail) return;
-  const every = Math.max(2.6, Math.round((y1 - y0) / 3.8) * 3.8);
-  for (let y = y0 + every; y < y1 - 1.2; y += every) {
-    box(ctx, x, y, z, w + 0.5, 0.22, d + 0.5);
+  const every = FLOOR * 3;
+  for (let y = y0 + every; y < y1 - every * 0.6; y += every) {
+    box(ctx, x, y, z, w + 0.42, 0.2, d + 0.42);
   }
 };
 
-/** Vertical piers on a face: proud of the bays, so the corner reads at 47 m. */
-const piers = (ctx: Ctx, x: number, y0: number, z: number, w: number, d: number, y1: number, count: number) => {
+/**
+ * The mechanical floor: a taller, blanker band every eight to twelve storeys.
+ *
+ * It is the one thing that stops a ribbon tower being a striped prism, and it
+ * is read in silhouette long before it is read as louvres — the band stands
+ * proud of the shaft by half a unit on every side. The slats are solid, not
+ * lit: a plant floor at night is the dark band between two lit ones.
+ */
+const plantFloors = (ctx: Ctx, rnd: () => number, bx: number, bz: number, w: number, d: number, top: number) => {
   if (!ctx.detail) return;
-  const step = d / (count + 1);
-  for (let i = 1; i <= count; i += 1) {
-    for (const side of [-1, 1]) {
-      box(ctx, x + side * (w / 2), (y0 + y1) / 2, z - d / 2 + step * i, 0.36, y1 - y0, 0.5);
+  const every = (8 + Math.floor(rnd() * 5)) * FLOOR;
+  const band = FLOOR * 1.5;
+  for (let y = every * mix(rnd, 1.0, 1.6); y < top - FLOOR * 3; y += every) {
+    box(ctx, bx, y + band / 2, bz, w + 1.0, band, d + 1.0);
+    for (let k = 0; k < 2; k += 1) {
+      const sy = y + band * (0.26 + 0.42 * k);
+      box(ctx, bx, sy, bz + d / 2 + 0.1, w * 0.86, band * 0.18, 0.5);
     }
   }
+};
+
+/**
+ * The crown of a commercial tower: a plant room, a louvre cage, a mast cluster.
+ *
+ * A lit band round the top is a sticker — it says nothing about the building.
+ * Machinery does: the eye reads a roof that is doing something, the sky shows
+ * through the cage, and the top edge of a tall mass therefore does not close
+ * into a slab.
+ */
+const machineCrown = (ctx: Ctx, rnd: () => number, bx: number, y: number, bz: number, w: number, d: number) => {
+  if (!ctx.detail) return;
+  const pw = Math.min(w * 0.6, 8);
+  const pd = Math.min(d * 0.5, 6);
+  const px = bx + mix(rnd, -w * 0.1, w * 0.1);
+  const pz = bz + mix(rnd, -d * 0.1, d * 0.1);
+  box(ctx, px, y + 1.3, pz, pw, 2.6, pd);
+  box(ctx, px, y + 2.72, pz, pw + 0.5, 0.28, pd + 0.5);
+  const cw = pw * 0.62;
+  const cd = pd * 0.72;
+  const ch = 3.2 + rnd() * 1.8;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) box(ctx, px + sx * cw * 0.5, y + ch * 0.5, pz + sz * cd * 0.5, 0.28, ch, 0.28);
+  }
+  box(ctx, px, y + ch + 0.12, pz, cw + 0.5, 0.24, cd + 0.5);
+  const masts = 2 + Math.floor(rnd() * 2);
+  for (let i = 0; i < masts; i += 1) {
+    const mx = px + (i - (masts - 1) / 2) * 1.8;
+    const mh = mix(rnd, 5, 11);
+    box(ctx, mx, y + mh * 0.5, pz, 0.32, mh, 0.32);
+    ctx.lights.push({ x: mx, y: y + mh + 0.3, z: pz, w: 0.6, h: 0.6, d: 0.6, color: NEON.magenta });
+  }
+};
+
+/**
+ * A commercial tower: a vertical shaft, ribbon floors, plant floors, a setback
+ * near the top and a crown made of machinery.
+ *
+ * Taller than its own footprint is wide on both axes on purpose — the read at
+ * 405 m is a silhouette against the sky before it is a wall of windows, and the
+ * three tiers of this district only separate if the towers are clearly a
+ * different animal from the housing beside them.
+ */
+const officeTower = (ctx: Ctx, rnd: () => number, bx: number, bz: number, total: number, foot: [number, number]) => {
+  const w = foot[0] * mix(rnd, 0.6, 0.76);
+  const d = foot[1] * mix(rnd, 0.64, 0.82);
+  // The setback sits on a floor count, not on a fraction: a terrace at 0.83 of
+  // a height is a terrace nobody drew.
+  const storeys = Math.max(9, Math.round(total / FLOOR));
+  const crownStoreys = Math.max(3, Math.round(storeys * mix(rnd, 0.12, 0.2)));
+  let y = volume(ctx, bx, 0, bz, w, (storeys - crownStoreys) * FLOOR, d, false);
+  ribbonFloors(ctx, bx, 0, bz, w, d, y);
+  plantFloors(ctx, rnd, bx, bz, w, d, y);
+  cornice(ctx, bx, y, bz, w, d, 0.55);
+  // The upper shaft steps in on both axes, so the silhouette breaks once near
+  // the top instead of ending in a flat cap.
+  const wUp = w * mix(rnd, 0.76, 0.88);
+  const dUp = d * mix(rnd, 0.76, 0.88);
+  y = volume(ctx, bx, y, bz, wUp, total - y, dUp, true);
+  machineCrown(ctx, rnd, bx, y, bz, wUp, dUp);
+  return y;
+};
+
+/** Balcony bands every three storeys, with a rail proud of each face. */
+const balconyBands = (ctx: Ctx, rnd: () => number, bx: number, bz: number, w: number, d: number, top: number) => {
+  if (!ctx.detail) return;
+  const every = FLOOR * 3;
+  let n = 0;
+  for (let y = every; y < top - FLOOR * 0.8; y += every, n += 1) {
+    box(ctx, bx, y, bz, w + 0.3, 0.1, d + 0.3);
+    // Every other band carries the rail: two storeys of wall, then a balcony
+    // floor with something standing on it, which is the rhythm of housing.
+    if (n % 2 === 0) continue;
+    box(ctx, bx, y + 0.26, bz + d / 2 + 0.1, w * 0.9, 0.42, 0.18);
+    box(ctx, bx, y + 0.26, bz - d / 2 - 0.1, w * 0.9, 0.42, 0.18);
+  }
+};
+
+/** Four corner bays, full height and proud of both faces: the corner of a
+ *  housing block is a balcony, and at 405 m it is the block's silhouette. */
+const cornerBays = (ctx: Ctx, bx: number, bz: number, w: number, d: number, top: number) => {
+  if (!ctx.detail || top < 8) return;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      box(ctx, bx + sx * (w / 2 - 0.35), top / 2, bz + sz * (d / 2 - 0.35), 1.5, top, 1.5);
+    }
+  }
+};
+
+/**
+ * A residential block: eight to twenty storeys, a balcony rhythm, corner bays,
+ * an eaves line and a small setback upper floor.
+ *
+ * The window grammar is a punched opening in a wall, so the geometry is the
+ * opposite of the tower's: horizontal bands every three storeys, four corner
+ * bays standing proud, an eaves that overhangs, and machinery on the roof —
+ * tanks and stair bulkheads, which the roof pass adds.
+ */
+const housingBlock = (ctx: Ctx, rnd: () => number, bx: number, bz: number, total: number, foot: [number, number]) => {
+  const w = foot[0] * mix(rnd, 0.86, 1.0);
+  const d = foot[1] * mix(rnd, 0.9, 1.04);
+  const storeys = Math.max(8, Math.round(total / FLOOR));
+  const upperStoreys = Math.min(storeys - 4, Math.max(2, Math.round(storeys * mix(rnd, 0.1, 0.16))));
+  let y = volume(ctx, bx, 0, bz, w, (storeys - upperStoreys) * FLOOR, d, false);
+  balconyBands(ctx, rnd, bx, bz, w, d, y);
+  cornerBays(ctx, bx, bz, w, d, y);
+  // The eaves: the one place a residential wall steps out, and the line that
+  // tells this tier from the offices next door.
+  cornice(ctx, bx, y, bz, w, d, 0.9);
+  y = volume(ctx, bx, y, bz, w * 0.9, total - y, d * 0.9, true);
+  return y;
+};
+
+/** A few thick piers on all four faces: stone, not glazing mullions. */
+const stonePiers = (ctx: Ctx, bx: number, y0: number, bz: number, w: number, d: number, y1: number, count: number) => {
+  if (!ctx.detail) return;
+  const h = y1 - y0;
+  const yc = (y0 + y1) / 2;
+  const stepZ = d / (count + 1);
+  const stepX = w / (count + 1);
+  for (let i = 1; i <= count; i += 1) {
+    for (const side of [-1, 1]) {
+      box(ctx, bx + side * (w / 2 - 0.1), yc, bz - d / 2 + stepZ * i, 1.5, h, 1.0);
+      box(ctx, bx - w / 2 + stepX * i, yc, bz + side * (d / 2 - 0.1), 1.0, h, 1.5);
+    }
+  }
+};
+
+/** The colonnade the slab stands on: columns in front of a recessed base. */
+const colonnade = (ctx: Ctx, rnd: () => number, bx: number, bz: number, w: number, d: number, h: number) => {
+  if (!ctx.detail) return;
+  const count = 3 + Math.floor(rnd() * 2);
+  for (const [nx, nz] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1]
+  ]) {
+    for (let i = 0; i < count; i += 1) {
+      const t = (i + 0.5) / count - 0.5;
+      const cx = bx + nx * (w / 2 - 0.7) + nz * t * (w - 2.4);
+      const cz = bz + nz * (d / 2 - 0.7) + nx * t * (d - 2.4);
+      box(ctx, cx, h / 2, cz, 0.9, h, 0.9);
+    }
+  }
+  box(ctx, bx, h + 0.35, bz, w + 1.1, 0.7, d + 1.1);
+};
+
+/**
+ * A civic slab: wide, lower, monolithic, and built out of stone.
+ *
+ * The grammar is a tall slot between piers, so the geometry is a few thick
+ * piers standing proud of a recessed wall, a colonnade carrying the base, a
+ * heavy cornice and a stepped crown. It is the tier the district had none of —
+ * a court, a ministry — and its width against the housing's height is what
+ * makes the three characters tell apart before a window is drawn.
+ */
+const civicSlab = (ctx: Ctx, rnd: () => number, bx: number, bz: number, total: number, foot: [number, number]) => {
+  const w = foot[0] * mix(rnd, 1.0, 1.16);
+  const d = foot[1] * mix(rnd, 0.94, 1.06);
+  const storeys = Math.max(6, Math.round(total / FLOOR));
+  const baseH = FLOOR * mix(rnd, 1.8, 2.4);
+  // The base is set back and the columns stand in front of it: a colonnade is
+  // a recess with columns in it, never a band of light on a flat wall.
+  box(ctx, bx, baseH / 2, bz, w - 2.8, baseH, d - 2.8);
+  colonnade(ctx, rnd, bx, bz, w, d, baseH);
+  let y = volume(ctx, bx, baseH, bz, w, Math.max(FLOOR * 4, storeys * FLOOR - baseH), d, false);
+  stonePiers(ctx, bx, baseH, bz, w, d, y, 3);
+  // The cornice is the mass: the first step out of the wall is deep, and the
+  // second one is thin, so the top of a civic slab is a heavy edge.
+  cornice(ctx, bx, y, bz, w, d, 1.3);
+  cornice(ctx, bx, y + 0.56, bz, w, d, 0.6);
+  y = volume(ctx, bx, y + 0.84, bz, w * 0.72, Math.max(FLOOR * 1.4, total - y - 0.84), d * 0.72, true);
+  // The stepped crown: two slabs, each smaller than the one under it.
+  box(ctx, bx, y + 0.7, bz, w * 0.48, 1.4, d * 0.48);
+  box(ctx, bx, y + 2.1, bz, w * 0.3, 1.4, d * 0.3);
+  ctx.lights.push({ x: bx, y: y + 2.9, z: bz + d * 0.24, w: w * 0.4, h: 0.22, d: 0.24, color: NEON.sodium });
+  return y;
 };
 
 /** The exposed core: a lit spine standing proud of one flank. */
@@ -173,8 +379,8 @@ const core = (ctx: Ctx, x: number, y0: number, z: number, w: number, d: number, 
 /** A parapet around the roof: a raised lip is what stops a roof reading flat. */
 const parapet = (ctx: Ctx, x: number, y: number, z: number, w: number, d: number) => {
   if (!ctx.detail) return;
-  const t = 0.45;
-  const h = 0.9;
+  const t = 0.32;
+  const h = 0.72;
   box(ctx, x, y + h / 2, z - d / 2 + t / 2, w, h, t);
   box(ctx, x, y + h / 2, z + d / 2 - t / 2, w, h, t);
   box(ctx, x - w / 2 + t / 2, y + h / 2, z, t, h, d - 2 * t);
@@ -191,12 +397,23 @@ const roofKit = (ctx: Ctx, rnd: () => number, x: number, y: number, z: number, w
   const inset = (span: number) => mix(rnd, -span * 0.28, span * 0.28);
   const bw = mix(rnd, 4.5, 9);
   const bd = mix(rnd, 3.5, 7);
-  box(ctx, x + inset(w), y + 1.6, z + inset(d), bw, 3.2, bd);
-  if (rnd() < 0.7) {
-    const dw = Math.min(w * 0.5, mix(rnd, 2.5, 5));
-    box(ctx, x + inset(w), y + 1.1, z + inset(d), dw, 2.2, dw);
+  // The stair bulkhead: the one thing every roof in a city this dense carries,
+  // and the corner it gives a flat slab. Its cap is placed from the same
+  // offsets — a cap rolled separately lands beside its own box.
+  const bx = x + inset(w);
+  const bz = z + inset(d);
+  box(ctx, bx, y + 1.7, bz, bw, 3.4, bd);
+  box(ctx, bx, y + 3.5, bz, bw + 0.5, 0.26, bd + 0.5);
+  // A louvre bank against it: three slats, so the plant has a face.
+  if (rnd() < 0.5) {
+    const lw = Math.min(w * 0.5, mix(rnd, 4, 7));
+    const lx = x + inset(w);
+    const lz = z + inset(d);
+    box(ctx, lx, y + 1.2, lz, lw, 2.4, 2.2);
+    for (let k = 0; k < 3; k += 1) box(ctx, lx, y + 0.6 + k * 0.8, lz + 1.16, lw * 0.92, 0.32, 0.2);
   }
-  if (rnd() < 0.35) {
+  // A tank on legs.
+  if (rnd() < 0.32) {
     const tx = x + inset(w);
     const tz = z + inset(d);
     for (const [dx, dz] of [
@@ -208,7 +425,50 @@ const roofKit = (ctx: Ctx, rnd: () => number, x: number, y: number, z: number, w
       box(ctx, tx + dx * 1.2, y + 1.1, tz + dz * 1.2, 0.35, 2.2, 0.35);
     }
     box(ctx, tx, y + 3.2, tz, 3.4, 2.4, 3.4);
+    box(ctx, tx, y + 4.5, tz, 3.8, 0.28, 3.8);
   }
+  // A lattice mast: two posts, three cross arms and a light on top. At 405 m
+  // this is most of what a small roof has to say for itself.
+  if (rnd() < 0.32) {
+    const mx = x + inset(w);
+    const mz = z + inset(d);
+    const mh = mix(rnd, 7, 14);
+    for (const s2 of [-1, 1]) box(ctx, mx + s2 * 0.55, y + mh / 2, mz, 0.26, mh, 0.26);
+    for (let k = 0; k < 3; k += 1) box(ctx, mx, y + mh * (0.42 + 0.26 * k), mz, 1.5, 0.18, 0.18);
+    ctx.lights.push({ x: mx, y: y + mh + 0.3, z: mz, w: 0.5, h: 0.5, d: 0.5, color: NEON.magenta });
+  }
+  // A big roof carries a second cluster: on forty units of roof seen from 405 m
+  // one bulkhead is a dot, and the eye reads the plane as empty.
+  if (w * d > 620) {
+    const cw2 = Math.min(6, w * 0.28);
+    const cd2 = Math.min(5, d * 0.3);
+    const x2 = x - inset(w) * 1.6;
+    const z2 = z - inset(d) * 1.6;
+    box(ctx, x2, y + 1.1, z2, cw2, 2.2, cd2);
+    box(ctx, x2, y + 2.3, z2, cw2 * 0.5, 0.9, cd2 * 0.5);
+  }
+  // A gantry on the roofs big enough to have been built around: two legs and a
+  // beam with a hoist, which is the silhouette a plant room cannot give.
+  if (w * d > 520 && rnd() < 0.34) {
+    const gx = x + inset(w);
+    const gz = z + inset(d);
+    const gh = mix(rnd, 3.2, 5);
+    for (const s2 of [-1, 1]) box(ctx, gx + s2 * 2.4, y + gh / 2, gz, 0.34, gh, 0.34);
+    box(ctx, gx, y + gh, gz, 5.4, 0.34, 0.4);
+    box(ctx, gx + 1.4, y + gh - 1.1, gz, 0.14, 0.9, 0.14, { hang: true });
+  }
+};
+
+/**
+ * The lip on a terrace.
+ *
+ * A setback stack exposes every roof below its top one, and a bare terrace seen
+ * from 405 m is a landing in the middle of a wall. One proud slab edge per
+ * volume turns each of them into a roof.
+ */
+const deckLip = (ctx: Ctx, v: Volume) => {
+  if (!ctx.detail) return;
+  box(ctx, v.x, v.y + v.h / 2 + 0.16, v.z, v.w + 0.75, 0.32, v.d + 0.75);
 };
 
 type Crown = "mast" | "dishes" | "tank" | "crane" | "slope" | "billboard" | "helipad";
@@ -291,7 +551,7 @@ const crown = (ctx: Ctx, kind: Crown, x: number, y: number, z: number, w: number
   }
 };
 
-/** A setback stack: `parts` volumes, each inset from the one below. */
+/** A setback stack of plain volumes, inset at every step. */
 const stack = (
   ctx: Ctx,
   rnd: () => number,
@@ -311,9 +571,7 @@ const stack = (
     const h = Math.max(3.5, (total * weights[p]) / sum);
     const x = bx + mix(rnd, -1.2, 1.2);
     const z = bz + mix(rnd, -1.2, 1.2);
-    const y0 = y;
     y = volume(ctx, x, y, z, w, h, d, p === parts - 1);
-    ledges(ctx, x, y0, z, w, d, y);
     if (p < parts - 1) {
       w = Math.max(5, w * mix(rnd, 0.54, 0.78));
       d = Math.max(5, d * mix(rnd, 0.58, 0.82));
@@ -323,36 +581,118 @@ const stack = (
   return y;
 };
 
-/** The street wall: continuous frontage, lit ground floor, awnings, blades. */
-const streetWall = (ctx: Ctx, rnd: () => number, bx: number, bz: number, facing: 1 | -1) => {
-  // The frontage is 34-42 wide so the inner face stands 7-11 units off the
-  // descent's line: the 47 m station looks down a canyon, not into a wall.
-  const w = mix(rnd, 34, 42);
-  const d = mix(rnd, 34, 46);
-  const base = mix(rnd, 15, 22);
-  const upper = mix(rnd, 6, 14);
-  let y = volume(ctx, bx, 0, bz, w, base, d, false);
-  const faceX = bx + facing * (w / 2);
-  const segments = Math.max(4, Math.round(d / 6));
-  const step = d / segments;
-  for (let i = 0; i < segments; i += 1) {
-    const z = bz - d / 2 + step * (i + 0.5);
-    // The lit band: a shopfront 4-6 m wide, two thin strips rather than one
-    // glowing rectangle - the register's neon is a line, not a wash.
-    ctx.shop.push({ x: faceX + facing * 0.1, y: 1.05, z, w: 0.12, h: 0.5, d: step * 0.8 });
-    ctx.shop.push({ x: faceX + facing * 0.1, y: 1.85, z, w: 0.12, h: 0.14, d: step * 0.9 });
-    box(ctx, faceX + facing * 0.55, 2.35, z, 1.5, 0.16, step * 0.92);
-    if (ctx.detail && rnd() < 0.5) {
-      box(ctx, faceX + facing * 0.15, 4.4, z, 0.5, 5.6, 1.5);
+/**
+ * The street a wall has at its foot.
+ *
+ * At 2 m a wall needs a ground floor or the street has no layer of its own: the
+ * last station found a slab meeting the pavement nowhere. This is that layer,
+ * built once and used by the avenue's frontage, by the towers round the plaza
+ * and by anything else the descent stands beside. Solid props are merged into
+ * the building's own geometry, the lit bands go into the `shop` instanced array
+ * and the kerb into `lights`, so the whole district's street level costs no
+ * extra draw call.
+ *
+ * `face` is the wall plane in building-local x, `ry` the yaw that points that
+ * face at the street, `run` the length of frontage along the wall, `ceiling`
+ * how far up that wall is still there — a spire's plinth steps in above three
+ * units, and a blade sign bolted to the air is a bug, not a detail.
+ */
+const streetFront = (
+  ctx: Ctx,
+  rnd: () => number,
+  bx: number,
+  bz: number,
+  face: number,
+  ry: number,
+  run: number,
+  ceiling = Infinity
+) => {
+  const cy = Math.cos(ry);
+  const sy = Math.sin(ry);
+  const solid = (lx: number, y: number, lz: number, w: number, h: number, d: number) => {
+    ctx.pieces.push({ x: bx + lx * cy - lz * sy, y, z: bz + lx * sy + lz * cy, w, h, d, ry });
+  };
+  const lit = (lx: number, y: number, lz: number, w: number, h: number, d: number, color: string) => {
+    ctx.shop.push({ x: bx + lx * cy - lz * sy, y, z: bz + lx * sy + lz * cy, w, h, d, ry, color });
+  };
+  const ink = [NEON.sodium, NEON.cyan, NEON.acid];
+  const n = Math.max(3, Math.round(run / SHOP_BAY));
+  const step = run / n;
+  for (let i = 0; i < n; i += 1) {
+    const lz = -run / 2 + step * (i + 0.5);
+    const pane = step * 0.76;
+    // The window, its head line and the fascia over it: three values abutting,
+    // never one glowing rectangle.
+    lit(face + 0.14, 1.12, lz, 0.1, 0.5, pane, i % 3 === 1 ? NEON.paper : NEON.sodium);
+    lit(face + 0.14, 1.68, lz, 0.1, 0.09, pane + 0.24, NEON.sodium);
+    solid(face + 0.26, 2.1, lz, 0.64, 0.36, step * 0.98);
+    // A blade sign on its bracket every third bay. It hangs over the pavement,
+    // which is the depth the street was missing at 47 m as much as at 2 m.
+    if (i % 3 === 1 && ceiling > 4.7) {
+      solid(face + 0.52, 3.74, lz, 1.1, 0.1, 0.16);
+      lit(face + 0.95, 3.3, lz, 0.66, 1.7, 0.12, ink[i % ink.length]);
+    }
+    // An awning over the glass, with a valance and a lit under-edge.
+    if (rnd() < 0.45) {
+      solid(face + 0.58, 2.66, lz, 1.3, 0.12, step * 0.9);
+      solid(face + 1.2, 2.78, lz, 0.22, 0.3, step * 0.9);
+      lit(face + 0.96, 2.6, lz, 0.42, 0.05, step * 0.84, NEON.sodium);
+    }
+    // A shutter half down, and the light that leaks out under it. Some shops
+    // are shut at midnight; that is the difference between a street and a wall
+    // of lit bands.
+    if (i % 6 === 2) {
+      solid(face + 0.04, 1.62, lz, 0.24, 1.1, step * 0.8);
+      lit(face + 0.24, 0.46, lz, 0.1, 0.82, step * 0.68, NEON.sodium);
+    }
+    // A doorway every fifth bay: a step, two jambs, a lintel and a lamp, so
+    // there is something at a person's own height to walk up to.
+    if (i % 5 === 3) {
+      lit(face + 0.07, 0.98, lz, 0.1, 1.86, 0.92, NEON.sodium);
+      solid(face + 0.12, 1.18, lz - 0.66, 0.22, 2.3, 0.18);
+      solid(face + 0.12, 1.18, lz + 0.66, 0.22, 2.3, 0.18);
+      solid(face + 0.44, 0.1, lz, 1.1, 0.2, 1.6);
+      solid(face + 0.32, 2.44, lz, 0.72, 0.28, 1.86);
+      lit(face + 0.28, 2.68, lz, 0.12, 0.26, 0.44, NEON.paper);
     }
   }
-  piers(ctx, bx, 0, bz, w, d, base, 4);
-  cornice(ctx, bx, y, bz, w, d);
-  const w2 = w - mix(rnd, 4, 8);
-  const d2 = d - mix(rnd, 3, 7);
-  y = volume(ctx, bx, y, bz, w2, upper, d2, true);
-  cornice(ctx, bx, y, bz, w2, d2);
-  return y;
+  // The wall's own kit: a standpipe, a duct run, two boxes over the pavement.
+  const kit = -run / 2 + run * mix(rnd, 0.12, 0.88);
+  if (ceiling > 4.5) solid(face + 0.2, 2.1, kit, 0.3, 4.2, 0.34);
+  if (ceiling > 7.4) {
+    solid(face + 0.28, 3.4, kit - 2.4, 0.46, 6.8, 0.46);
+    solid(face + 0.22, 4.6, kit + 1.7, 0.52, 0.48, 0.64);
+    solid(face + 0.2, 6.3, kit + 1.6, 0.42, 0.42, 0.58);
+  }
+  // The kerb, two metres off the wall, and its lit top. This is the line the
+  // plan is read by at two kilometres: a net of sodium between dark blocks.
+  solid(face + 2.0, 0.1, 0, 0.5, 0.2, run * 0.98);
+  ctx.lights.push({
+    x: bx + (face + 2.0) * cy,
+    y: 0.22,
+    z: bz + (face + 2.0) * sy,
+    w: Math.abs(cy) > 0.5 ? 0.16 : run * 0.92,
+    h: 0.06,
+    d: Math.abs(cy) > 0.5 ? run * 0.92 : 0.16,
+    ry,
+    color: NEON.sodium
+  });
+};
+
+/** A fire escape: landings, rails and a flight, the one thing on a residential
+ *  wall that is pure silhouette. */
+const fireEscape = (ctx: Ctx, bx: number, bz: number, face: number, ry: number, lz: number, from: number, to: number) => {
+  const cy = Math.cos(ry);
+  const sy = Math.sin(ry);
+  const put = (y: number, lx: number, w: number, h: number, d: number, zz: number) =>
+    ctx.pieces.push({ x: bx + lx * cy - zz * sy, y, z: bz + lx * sy + zz * cy, w, h, d, ry });
+  const levels = Math.max(2, Math.min(4, Math.round((to - from) / (FLOOR * 3))));
+  for (let k = 0; k < levels; k += 1) {
+    const y = from + FLOOR * 2.4 + k * ((to - from - FLOOR * 2.4) / levels);
+    put(y, face + 0.75, 1.5, 0.1, 3.2, lz);
+    put(y + 0.42, face + 1.48, 0.1, 0.86, 3.2, lz);
+    put(y + 0.14, face + 0.7, 1.0, 0.08, 2.2, lz + 1.5);
+  }
 };
 
 export type Archetype = "spire" | "mega" | "gap" | "cantilever" | "truss" | "needle" | "monolith";
@@ -391,7 +731,11 @@ const screen = (ctx: Ctx, top: Volume, rnd: () => number, scale = 1) => {
   const z = top.z + top.d / 2 + 0.35;
   // the board's frame, one step darker, so it reads as a screen and not a glow
   ctx.pieces.push({ x: top.x, y: top.y, z: z - 0.25, w: w + 1.4, h: hh + 1.4, d: 0.35 });
-  ctx.signs.push({ x: top.x, y: top.y, z: z + 0.2, w, h: hh, d: 0.3, color: ink });
+  // The board itself is a dark panel, not a field of ink. A screen indoors at
+  // night is mostly dark with content on it; one plate of full-strength cyan at
+  // four hundred metres was the brightest object on the skyline and read as a
+  // pasted rectangle.
+  ctx.signs.push({ x: top.x, y: top.y, z: z + 0.2, w, h: hh, d: 0.3, color: mixHex(VALUES.K0, ink, 0.16) });
   // Bands inside it, in the board's ink and black: a screen has content, and a
   // raster of lit and dead rows is what a mural reads as at any distance.
   const rows = Math.max(3, Math.round(hh / 2.2));
@@ -457,8 +801,13 @@ const mural = (ctx: Ctx, rnd: () => number, b: MuralSpec) => {
   const ch = b.h / rows;
   for (let r = 0; r < rows; r += 1) {
     for (let c = 0; c < cols; c += 1) {
-      const on = b.wash ? rnd() > 0.16 : rnd() < 0.58;
-      const cell = on ? (rnd() < 0.12 ? NEON.paper : b.ink) : VALUES.K0;
+      const on = b.wash ? rnd() > 0.42 : rnd() < 0.46;
+      // A cell dims the way a lit panel does behind glass: most of the field is
+      // the ink cut with the void, and only a few cells carry it at full
+      // strength. A board that is 84% full-strength cyan merges into one slab of
+      // colour at four hundred metres, which is what made a row of them read as
+      // pasted rectangles along the skyline.
+      const cell = on ? (rnd() < 0.1 ? NEON.paper : rnd() < 0.55 ? b.ink : mixHex(b.ink, VALUES.K0, 0.42)) : VALUES.K0;
       const lx = alongX ? cx : cx - b.w / 2 + cw * (c + 0.5);
       const lz = alongX ? cz - b.w / 2 + cw * (c + 0.5) : cz;
       ctx.signs.push({
@@ -510,7 +859,7 @@ const ladder = (ctx: Ctx, top: Volume, rnd: () => number) => {
 
 /** A lit crown band around the top of the volume. */
 const crownBand = (ctx: Ctx, top: Volume, rnd: () => number) => {
-  const ink = rnd() < 0.55 ? NEON.magenta : NEON.sodium;
+  const ink = rnd() < 0.55 ? mixHex(NEON.magenta, VALUES.K0, 0.3) : NEON.sodium;
   const y = top.y + top.h / 2 + 0.2;
   ctx.signs.push({ x: top.x, y, z: top.z + top.d / 2 - 0.2, w: top.w, h: 0.38, d: 0.3, color: ink });
   ctx.signs.push({ x: top.x, y, z: top.z - top.d / 2 + 0.2, w: top.w, h: 0.38, d: 0.3, color: ink });
@@ -547,6 +896,21 @@ const signage = (ctx: Ctx, rnd: () => number, top: Volume | undefined, big: bool
   // every roof is a field of coloured rectangles, not a city.
   if (rnd() < 0.45) ladder(ctx, top, rnd);
   else if (rnd() < 0.4) crownBand(ctx, top, rnd);
+};
+
+/** Route a mass to its character's own builder. */
+const buildCharacter = (
+  ctx: Ctx,
+  rnd: () => number,
+  character: Character,
+  bx: number,
+  bz: number,
+  total: number,
+  foot: [number, number]
+) => {
+  if (character === "commercial") return officeTower(ctx, rnd, bx, bz, total, foot);
+  if (character === "civic") return civicSlab(ctx, rnd, bx, bz, total, foot);
+  return housingBlock(ctx, rnd, bx, bz, total, foot);
 };
 
 const roofVolume = (ctx: Ctx) => ctx.volumes.find((v) => v.top);
@@ -965,6 +1329,7 @@ export function makeCity(detail = true): Building[] {
       const ctx: Ctx = { pieces: [], lights: [], signs: [], shop: [], volumes: [], tone, detail };
       let h: number;
       let tier: Tier;
+      let charChosen: Character;
 
       if (tower) {
         // One of the eight named towers: its archetype, its height, its site.
@@ -980,16 +1345,15 @@ export function makeCity(detail = true): Building[] {
         );
         h = tower.h;
         tier = "hero";
+        charChosen = tower.kind === "monolith" || tower.kind === "spire" ? "civic" : "commercial";
       } else if (cx === 4 || cx === 5) {
-        if (cz <= 3) {
-          h = streetWall(ctx, rnd, bx, bz, cx === 4 ? 1 : -1);
-        } else {
-          // Past the frontage the wall keeps its line but drops its depth, so
-          // the corridor is still a canyon at 47 m.
-          const foot: [number, number] = [mix(rnd, 32, 40), mix(rnd, 30, 42)];
-          h = stack(ctx, rnd, bx, bz, mix(rnd, 16, 38), 2 + Math.floor(rnd() * 2), foot);
-          cornice(ctx, bx, h, bz, foot[0] * 0.7, foot[1] * 0.7);
-        }
+        // The avenue's wall. 34-42 wide holds the inner face 7-11 units off the
+        // descent's line, so the 47 m station still looks down a canyon rather
+        // than into a wall, and the tall commercial face keeps the corridor's
+        // height where the station expects it.
+        charChosen = rnd() < 0.72 ? "commercial" : "residential";
+        const foot: [number, number] = [mix(rnd, 34, 42), mix(rnd, 34, 46)];
+        h = buildCharacter(ctx, rnd, charChosen, bx, bz, charChosen === "commercial" ? mix(rnd, 34, 58) : mix(rnd, 20, 30), foot);
         tier = "wall";
       } else {
         const r = rnd();
@@ -1001,40 +1365,61 @@ export function makeCity(detail = true): Building[] {
           const total = mix(rnd, 52, 104) * Math.min(1.3, gain(bx, bz));
           const w = mix(rnd, 30, 46);
           const d = mix(rnd, 28, 42);
-          buildArchetype(ctx, rnd, kinds[Math.floor(rnd() * kinds.length) % kinds.length], bx, bz, total, w, d);
+          const kind = kinds[Math.floor(rnd() * kinds.length) % kinds.length];
+          buildArchetype(ctx, rnd, kind, bx, bz, total, w, d);
           h = total;
           tier = "tower";
+          charChosen = kind === "spire" ? "civic" : "commercial";
         } else {
-          let total: number;
-          let parts: number;
-          if (r < (behind ? 0.8 : 0.64)) {
-            total = mix(rnd, 26, 44);
-            parts = 2 + Math.floor(rnd() * 2);
-            tier = "mid";
-          } else {
-            total = mix(rnd, 14, 26);
-            parts = 1 + Math.floor(rnd() * 2);
-            tier = "filler";
+          // Three characters, chosen before the mass is cut, so the geometry
+          // and the window grammar are the same decision: a shaft for the
+          // offices, a block for the housing, a wide low slab for the civic.
+          const pick = rnd();
+          charChosen = pick < (behind ? 0.45 : 0.32) ? "commercial" : pick < 0.9 ? "residential" : "civic";
+          const foot: [number, number] =
+            charChosen === "civic" ? [mix(rnd, 44, 62), mix(rnd, 40, 56)] : [mix(rnd, 30, 48), mix(rnd, 30, 50)];
+          const g = Math.min(charChosen === "commercial" ? 1.3 : 1.15, gain(bx, bz));
+          const total =
+            (charChosen === "commercial" ? mix(rnd, 30, 74) : charChosen === "residential" ? mix(rnd, 12, 26) : mix(rnd, 11, 22)) * g;
+          h = buildCharacter(ctx, rnd, charChosen, bx, bz, total, foot);
+          tier = charChosen === "commercial" && total > 46 ? "tower" : "mid";
+          if (ctx.detail && charChosen === "commercial" && rnd() < 0.22) {
+            // Service kit: a duct run and its gantry on a fifth of the shafts.
+            box(ctx, bx + foot[0] * 0.24, h * 0.55, bz + foot[1] * 0.24, 1.4, h * 0.9, 1.4);
+            box(ctx, bx + foot[0] * 0.24, h * 0.55, bz + foot[1] * 0.24, 2.4, 0.4, 2.4);
           }
-          const w = mix(rnd, 30, 52);
-          const d = mix(rnd, 30, 54);
-          h = stack(ctx, rnd, bx, bz, total * gain(bx, bz), parts, [w, d]);
-          cornice(ctx, bx, h, bz, w * 0.62, d * 0.62);
-          if (ctx.detail && rnd() < 0.22) {
-            // Service kit: a duct run and its gantry on a fifth of the masses.
-            box(ctx, bx + w * 0.3, h * 0.55, bz + d * 0.3, 1.4, h * 0.9, 1.4);
-            box(ctx, bx + w * 0.3, h * 0.55, bz + d * 0.3, 2.4, 0.4, 2.4);
-          }
-          if (total > 12 && rnd() < 0.82) {
+          if (total > 12 && rnd() < 0.55) {
             const options = CROWNS.filter((c) => c !== lastCrown);
             const kind = options[Math.floor(rnd() * options.length) % options.length];
-            crown(ctx, kind, bx, h, bz, w * 0.6, d * 0.6, rnd);
+            crown(ctx, kind, bx, h, bz, foot[0] * 0.6, foot[1] * 0.6, rnd);
             lastCrown = kind;
           } else if (rnd() < 0.5) {
             lastCrown = "mast";
           }
         }
       }
+
+      // The street layer: the avenue's frontage, and any tower whose foot the
+      // last station looks at across the plaza. One face each — a back alley
+      // nobody stands in is geometry nobody reads.
+      if (ctx.detail && ctx.volumes.length) {
+        const base = ctx.volumes[0];
+        if (cx === 4 || cx === 5) {
+          const ry = cx === 4 ? 0 : Math.PI;
+          streetFront(ctx, rnd, base.x, base.z, base.w / 2, ry, base.d * 0.94, base.h);
+          if (cz === 12 || cz === 13) fireEscape(ctx, base.x, base.z, base.w / 2, ry, -base.d * 0.28, 2.6, h * 0.72);
+        } else if (Math.hypot(bx - PLAZA.x, bz - PLAZA.z) < PLAZA.ring + 70) {
+          // The face toward the circle, along the avenue's own axis: the geometry
+          // review reads footprints as axis-aligned bounds, and a street layer a
+          // few degrees off its wall reads there as unsupported props.
+          const ry = PLAZA.x - bx > 0 ? 0 : Math.PI;
+          streetFront(ctx, rnd, base.x, base.z, base.w / 2, ry, base.d * 0.72, base.h);
+        }
+      }
+
+      // Every terrace under the top volume gets its own lip, so a setback reads
+      // as a roof and not as a landing in the middle of a wall.
+      for (const v of ctx.volumes) if (!v.top && v.h > 6) deckLip(ctx, v);
 
       const top = ctx.volumes.find((v) => v.top);
       if (top) {
@@ -1067,7 +1452,10 @@ export function makeCity(detail = true): Building[] {
               h: bh,
               nx: 0,
               nz: 1,
-              ink: tower ? TOWER_INKS[Math.abs(tower.x + tower.z) % 3] : SIGN_INKS[0],
+              // A tower's ink is picked by its position, and a position is a
+              // float: an unfloored index lands between two inks and reads
+              // `undefined`, which is a NaN instance colour on the board.
+              ink: tower ? TOWER_INKS[Math.floor(Math.abs(tower.x + tower.z)) % 3] : SIGN_INKS[0],
               wash: tower ? Math.abs(tower.z) % 4 === 0 : rnd() < 0.4
             });
           }
@@ -1100,22 +1488,7 @@ export function makeCity(detail = true): Building[] {
       const site = rnd();
       // The character is a property of the building, not of its pieces: a tower
       // is one grammar of opening from the plinth to the roof.
-      const char =
-        tower
-          ? tower.kind === "monolith" || tower.kind === "spire"
-            ? "civic"
-            : "commercial"
-          : tier === "tower"
-            ? rnd() < 0.6
-              ? "commercial"
-              : "residential"
-            : tier === "wall" || tier === "mid"
-              ? rnd() < 0.72
-                ? "residential"
-                : "commercial"
-              : rnd() < 0.55
-                ? "commercial"
-                : "residential";
+      const char = charChosen;
       const code = CHARACTER_CODE[char];
       for (const piece of ctx.pieces) {
         piece.site = site;

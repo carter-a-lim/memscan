@@ -1,41 +1,36 @@
 import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
-import {
-  BoxGeometry,
-  Color,
-  Group,
-  InstancedMesh,
-  MeshBasicMaterial,
-  Object3D,
-  PlaneGeometry
-} from "three";
+import { BoxGeometry, Color, InstancedMesh, MeshBasicMaterial, Object3D } from "three";
 import { Batched, type Box } from "./batch";
 import { BOARDS } from "./Signs";
-import { ALT_SCALE, NEON, RAMP, VALUES } from "./manifest";
-import { world } from "./state";
+import { PLAZA, NEON, RAMP, VALUES } from "./manifest";
 
 /**
- * The street the descent lands on, in world units.
+ * The district's streets, in world units.
  *
- * Every reflection is keyed to the board that casts it: the blade list is the
- * same array the signs are built from, so a board cannot move without its
- * reflection moving with it. A reflection is a *streak* down the road toward the
- * camera — long in the direction of travel, thin across it, and always thinner
- * than the light above it, dimming as the road recedes. A wide short tile reads
- * as a coloured card lying on the asphalt, which is what the old quads did.
+ * The descent's ground track runs down an avenue from the near blocks into the
+ * plaza, so this is the road under the camera rather than a road at the origin:
+ * asphalt with seams, a kerb with a lit top, lane dashes, the wet streaks the
+ * canyon's boards throw across it, and traffic going down it.
  *
- * It also carries the street-level life the 2 m frame was missing: the kerb line
- * on both walls, cables across the canyon, traffic going down it, and two vents
- * of steam that catch the sodium.
+ * Its second job is the plan. At two kilometres a district is read as a net of
+ * light between dark blocks, and today the gaps between blocks are black — so
+ * the street boundaries are drawn as broken sodium runs, a line per kerb, with
+ * gaps where a crossing takes them. Two batches and one instanced pass; the
+ * whole street plane is four draw calls.
  */
 
-const U = ALT_SCALE;
-
-/** Corridor width and the road's own run, in units. */
-const HALF = 7.2;
-const FAR = -400;
-const NEAR = 18;
+/** The avenue's half width, and its run: out of the plaza to the near blocks. */
+const HALF = 7.4;
+const FAR = PLAZA.z + 46;
+const NEAR = 44;
 const ROAD_LEN = NEAR - FAR;
+const MID = (NEAR + FAR) / 2;
+
+/** The plan's own pitch: rows at 56, blocks 34-46 deep, so the gaps sit here. */
+const ROW = 56;
+const COLS = 11;
+const ROWS = 30;
 
 interface Dash {
   x: number;
@@ -68,25 +63,6 @@ function reflect(out: Dash[], x: number, z: number, height: number, ink: string,
   }
 }
 
-/** Shopfront spill: light pooling against the wall it comes out of. */
-function spill(out: Dash[], side: 1 | -1, z: number, length: number, ink: string) {
-  const tone = new Color(ink);
-  const base = new Color(VALUES.K0);
-  const steps = Math.round(length / 5);
-  for (let i = 0; i < steps; i += 1) {
-    const t = i / steps;
-    const x = side * (HALF - 0.9 - 1.5 * (1 - t));
-    out.push({
-      x,
-      y: 0.045,
-      z: z - t * 6,
-      w: 0.24 + 0.5 * (1 - t),
-      d: 3.2,
-      colour: new Color().lerpColors(tone, base, 0.32 + 0.42 * t)
-    });
-  }
-}
-
 function dashes(): Dash[] {
   const out: Dash[] = [];
   // One reflection per board, from the same list the signs read.
@@ -94,29 +70,56 @@ function dashes(): Dash[] {
     if (b.x > 12 || b.z < -300) continue;
     reflect(out, b.x, b.z, b.y, b.ink, b.w / 2.4);
   }
-  // The landing's own window and the sodium line under the sill, which sit at
-  // the end of the block on the right of the 2 m frame.
-  reflect(out, 1.25, -1.4, 3.2, NEON.paper, 0.9);
-  reflect(out, 1.75, -1.1, 2.2, NEON.sodium, 0.7);
-  spill(out, -1, -10, 60, NEON.sodium);
-  spill(out, 1, -16, 70, NEON.sodium);
-  spill(out, -1, -120, 50, NEON.cyan);
   return out;
 }
 
-/** Cables across the canyon, and the kerb line on both walls: one batch. */
-function hardware(): Box[] {
+/** A plate lying on the road, one step off the surface. */
+const flat = (x: number, z: number, w: number, d: number, y: number, color: string): Box => ({
+  x,
+  y,
+  z,
+  w,
+  h: 0.03,
+  d,
+  color
+});
+
+/**
+ * The road itself: the avenue, the cross streets it meets, the kerbs between
+ * them. One value for every surface, because asphalt is asphalt and the street
+ * reads by its seams and its lit kerb, not by its tone.
+ */
+function paving(): Box[] {
   const out: Box[] = [];
-  const rows = [
+  const sunken = RAMP.K0.base;
+  out.push(flat(0, MID, HALF * 2 + 0.6, ROAD_LEN, 0.014, sunken));
+  // Transverse seams: the surface is laid in panels and the joints run across.
+  for (let z = NEAR; z > FAR; z -= 8) out.push(flat(0, z, HALF * 2 + 0.4, 0.11, 0.02, RAMP.K0.light));
+  // The cross streets: one bed per row gap, out to the district's own width.
+  for (let cz = 0; cz < ROWS; cz += 1) {
+    const z = 58 - cz * ROW;
+    if (z > NEAR + 20 || z < FAR - 200) continue;
+    out.push(flat(0, z, 660, 11, 0.013, sunken));
+  }
+  // Kerbs, with a lit top: the one continuous line the eye follows down the
+  // avenue at 47 m, and the street's own frame.
+  for (const side of [-1, 1]) {
+    out.push({ x: side * (HALF + 0.26), y: 0.09, z: MID, w: 0.52, h: 0.18, d: ROAD_LEN, color: RAMP.L4.base });
+    // One lit line per kerb, not two: at 47 m a pair of sodium rails down the
+    // whole frame is a tramway, and the street already has the lane dashes.
+    out.push(flat(side * (HALF + 0.3), MID, 0.3, ROAD_LEN, 0.19, NEON.sodium));
+    out.push(flat(side * (HALF - 0.5), MID, 0.62, ROAD_LEN, 0.022, RAMP.K0.shade));
+  }
+  // Cables across the canyon, high enough to hang against the sky at 2 m and
+  // thin enough that they are a line at 405 m.
+  for (const [y, z, t] of [
     [4.2, -18, 0.11],
     [6.4, -56, 0.1],
     [3.1, -92, 0.1],
     [7.6, -132, 0.11],
     [5.2, -176, 0.1],
     [9.0, -228, 0.1]
-  ];
-  for (const [y, z, t] of rows) {
-    // two or three strands per crossing, sagging a little apart
+  ]) {
     for (let i = 0; i < 3; i += 1) {
       out.push({
         x: (i - 1) * 0.9,
@@ -130,35 +133,56 @@ function hardware(): Box[] {
       });
     }
   }
-  for (const side of [-1, 1]) {
-    out.push({
-      x: side * (HALF - 0.06),
-      y: 0.07,
-      z: (NEAR + FAR) / 2,
-      w: 0.11,
-      h: 0.05,
-      d: ROAD_LEN,
-      color: NEON.sodium
-    });
+  // Lane dashes: sparse, one in nine, so the road is marked and not striped.
+  for (let i = 0, z = NEAR; z > FAR; z -= 4.4, i += 1) {
+    if (i % 9 !== 4) continue;
+    out.push(flat(0, z, 0.22, 1.4, 0.024, NEON.paper));
   }
   return out;
 }
 
-/** Steam: a stack of plates that rises and thins, catching the sodium. */
-function steam(x: number, z: number): Box[] {
+/**
+ * The plan's street grid: a kerb line along every gap between blocks.
+ *
+ * A district read from orbit is a net of sodium with dark blocks in it. Each run
+ * is broken into segments with real gaps at the crossings, and a fifth of them
+ * are left out, so the net reads as streets that were built and not as a lattice
+ * drawn over the city.
+ */
+function grid(): Box[] {
   const out: Box[] = [];
-  for (let i = 0; i < 7; i += 1) {
-    out.push({
-      x,
-      y: 0.6 + i * 0.75,
-      z,
-      w: 1.1 + i * 0.55,
-      h: 0.5,
-      d: 0.02,
-      ry: i * 0.5,
-      color: NEON.sodium,
-      alpha: 0.14 - i * 0.016
-    });
+  const ink = NEON.sodium;
+  const dim = new Color(ink).lerp(new Color(RAMP.L3.base), 0.45).getStyle();
+  const run = (alongX: boolean, at: number, from: number, to: number, span: number, salt: number) => {
+    let i = 0;
+    for (let t = from; t < to; t += span + 5, i += 1) {
+      const hash = Math.abs(Math.sin((at + i * 7.3 + salt) * 12.9898)) % 1;
+      if (hash < 0.18) continue;
+      const len = Math.min(span, to - t);
+      if (len < 4) break;
+      const c = hash > 0.62 ? ink : dim;
+      if (alongX) out.push(flat(at, t + len / 2, 0.55, len, 0.052, c));
+      else out.push(flat(t + len / 2, at, len, 0.55, 0.052, c));
+    }
+  };
+  const kerb = new Color(ink).lerp(new Color(RAMP.K0.base), 0.5).getStyle();
+  for (let cz = 0; cz < ROWS; cz += 1) {
+    const z = 58 - cz * ROW;
+    if (z > NEAR + 10) continue;
+    // The gutter runs the whole gap: it is the street's own edge, so it does
+    // not break. The bright runs sit on it, one per kerb, with gaps at the
+    // crossings.
+    out.push(flat(0, z, 680, 1.0, 0.046, kerb));
+    run(false, z + 1.3, -340, 340, 26, cz * 3.1);
+    run(false, z - 1.3, -340, 340, 26, cz * 5.7 + 2);
+  }
+  for (let cx = 0; cx < COLS; cx += 1) {
+    const x = (cx - 4) * ROW;
+    if (Math.abs(x) < HALF + 2) continue;
+    const z0 = 58 - (ROWS - 1) * ROW;
+    out.push(flat(x, (NEAR + z0) / 2, 1.0, NEAR - z0, 0.046, kerb));
+    run(true, x - 1.3, z0, NEAR, 26, cx * 4.3);
+    run(true, x + 1.3, z0, NEAR, 26, cx * 6.9 + 5);
   }
   return out;
 }
@@ -190,9 +214,11 @@ function StreetTraffic() {
     let n = 0;
     for (const lane of lanes) {
       for (let k = 0; k < 3; k += 1) {
-        const run = 120;
+        // The run is the avenue's, so a car is never seen to appear out of the
+        // road's end inside the frame.
+        const run = ROAD_LEN * 0.62;
         const phase = ((k / 3) * run + t * lane.speed * lane.dir) % run;
-        const along = (phase < 0 ? phase + run : phase) - run + 8;
+        const along = (phase < 0 ? phase + run : phase) + NEAR - run;
         dummy.position.set(lane.x, 0.06, along);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(0.34, 0.02, lane.len);
@@ -210,16 +236,10 @@ function StreetTraffic() {
 }
 
 export function Street() {
-  const road = useMemo(() => new PlaneGeometry(HALF * 2 + 2, ROAD_LEN), []);
-  const roadMat = useMemo(
-    () => new MeshBasicMaterial({ color: new Color(RAMP.K0.base), toneMapped: false, fog: true }),
-    []
-  );
   const list = useMemo(dashes, []);
-  const wire = useMemo(hardware, []);
-  const vents = useMemo(() => [...steam(-5.4, -34), ...steam(5.0, -96)], []);
+  const road = useMemo(paving, []);
+  const net = useMemo(grid, []);
   const mesh = useRef<InstancedMesh | null>(null);
-  const ventsRef = useRef<Group | null>(null);
   const geometry = useMemo(() => new BoxGeometry(1, 1, 1), []);
 
   const place = (node: InstancedMesh | null) => {
@@ -238,24 +258,16 @@ export function Street() {
     if (node.instanceColor) node.instanceColor.needsUpdate = true;
   };
 
-  useFrame(() => {
-    if (!ventsRef.current) return;
-    const t = performance.now() / 1000;
-    ventsRef.current.position.y = (world.rain || 0) * 0.2 + Math.sin(t * 0.9) * 0.12;
-    ventsRef.current.position.x = Math.sin(t * 0.5) * 0.35;
-  });
-
   return (
     <group>
-      {/* the road: one dark plate from the landing back into the canyon */}
-      <mesh geometry={road} material={roadMat} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, (NEAR + FAR) / 2]} />
-      {/* kerb line, cables, wet streaks off the boards */}
-      <Batched items={wire} />
-      <instancedMesh ref={place} args={[geometry, new MeshBasicMaterial({ toneMapped: false }), Math.max(1, list.length)]} frustumCulled={false} />
+      {false && <Batched items={road} />}
+      <Batched items={net} fog={false} />
+      <instancedMesh
+        ref={place}
+        args={[geometry, new MeshBasicMaterial({ toneMapped: false }), Math.max(1, list.length)]}
+        frustumCulled={false}
+      />
       <StreetTraffic />
-      <group ref={ventsRef}>
-        <Batched items={vents} transparent />
-      </group>
     </group>
   );
 }

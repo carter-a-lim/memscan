@@ -11,6 +11,7 @@ import { FarCity } from "./FarCity";
 import { Overpass } from "./Overpass";
 import { Traffic } from "./Traffic";
 import { Signs } from "./Signs";
+import { Dressing } from "./Dressing";
 import { Ground } from "./Ground";
 import { Street } from "./Street";
 import { StreetLife } from "./StreetLife";
@@ -161,6 +162,7 @@ function World() {
             <Overpass />
             <Traffic />
             <Signs />
+            <Dressing />
             <Rain aspect={aspect} />
           </>
         ) : null}
