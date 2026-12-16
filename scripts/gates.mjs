@@ -194,12 +194,192 @@ for (const file of files) {
     }
     const massMeanSat = massN ? massSat / massN : 0;
 
+
+    // --- 13. night ink: ink adjacent to a lighter face ---
+    //
+    // The daylight gate counted pixels at the ink colour. At night the sky, the
+    // roofs, the road and the sign grounds all sit within a few levels of that
+    // colour, so the count reported 15-50% of a correct frame and meant
+    // nothing. The law is "ink reads only against a lighter tone", so the line
+    // is scored where a drawn stroke sits next to a lighter face:
+    //   ink    within 6/255 of #06050C on every channel (the grain is +-3)
+    //   stroke ink within 3 px of a non-ink pixel - a line, not a dark field
+    //   face   a 5x5-flat region in the mass range (L* 3.7-30); lit windows,
+    //          lamps, neon and signage sit above it, sky and void below
+    //   score  stroke-ink pixels with a face within 2 px, as a share of the
+    //          render region. Gate: 0.15% <= score <= 6%.
+    const INK = [6, 5, 12];
+    const isInk = new Uint8Array(W * H);
+    let inkAll = 0;
+    for (let i = 0, p = 0; i < px.length; i += 4, p += 1) {
+      if (
+        Math.abs(px[i] - INK[0]) <= 6 &&
+        Math.abs(px[i + 1] - INK[1]) <= 6 &&
+        Math.abs(px[i + 2] - INK[2]) <= 6
+      ) {
+        isInk[p] = 1;
+        if (inRender(p % W, Math.floor(p / W))) inkAll += 1;
+      }
+    }
+    const face = new Uint8Array(W * H);
+    if (!isPlate) {
+      for (let y = 2; y < H - 2; y += 1) {
+        for (let x = RX + 2; x < W - 2; x += 1) {
+          const p = y * W + x;
+          const L = Ls[p];
+          if (L < 3.7 || L > 30) continue;
+          if (isInk[p]) continue;
+          let lo = L;
+          let hi = L;
+          for (let dy = -2; dy <= 2 && hi - lo <= 8; dy += 1) {
+            for (let dx = -2; dx <= 2; dx += 1) {
+              const v = Ls[(y + dy) * W + x + dx];
+              if (v < lo) lo = v;
+              if (v > hi) hi = v;
+              if (hi - lo > 8) break;
+            }
+          }
+          if (hi - lo <= 8) face[p] = 1;
+        }
+      }
+    }
+    let stroke = 0;
+    let line = 0;
+    if (!isPlate) {
+      for (let y = 3; y < H - 3; y += 1) {
+        for (let x = RX + 3; x < W - 3; x += 1) {
+          const p = y * W + x;
+          if (!isInk[p]) continue;
+          let solid = true;
+          for (let dy = -3; dy <= 3 && solid; dy += 1) {
+            for (let dx = -3; dx <= 3; dx += 1) {
+              if (!isInk[(y + dy) * W + x + dx]) {
+                solid = false;
+                break;
+              }
+            }
+          }
+          if (solid) continue;
+          stroke += 1;
+          let near = false;
+          for (let dy = -2; dy <= 2 && !near; dy += 1) {
+            for (let dx = -2; dx <= 2; dx += 1) {
+              if (face[(y + dy) * W + x + dx]) {
+                near = true;
+                break;
+              }
+            }
+          }
+          if (near) line += 1;
+        }
+      }
+    }
+    const regionPx = Math.max(1, Math.round(W * (1 - 0.46)) * (H - 120));
+    const inkLine = (100 * line) / regionPx;
+
+    // --- 14. halftone dot period, by a four-fold matched filter ---
+    //
+    // The screen is a square lattice rotated 45 degrees, so its reciprocal
+    // peaks sit at radius 1/d in four positions 90 degrees apart. A peak hunt
+    // on its own finds the window lattice, which is far stronger; requiring the
+    // four-fold partner and integrating the four peaks is what makes this
+    // measure the screen. A crop must have no geometry edge: a 4x4 box-blurred
+    // window whose largest step is under 4 L* is one flat face.
+    const N = 64;
+    const hann = new Float32Array(N);
+    for (let i = 0; i < N; i += 1) hann[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1));
+    const win = new Float32Array(N * N);
+    const power = (kx, ky) => {
+      let re = 0;
+      let im = 0;
+      for (let y = 0; y < N; y += 1) {
+        const wy = hann[y];
+        const row = y * N;
+        for (let x = 0; x < N; x += 1) {
+          const v = win[row + x] * wy * hann[x];
+          const a = 2 * Math.PI * (kx * x + ky * y);
+          re += v * Math.cos(a);
+          im += v * Math.sin(a);
+        }
+      }
+      return (re * re + im * im) / (N * N);
+    };
+    const periods = [];
+    if (!isPlate) {
+      const x0 = Math.round(W * 0.46);
+      for (let wy0 = 60; wy0 < H - 70 - N; wy0 += 16) {
+        for (let wx0 = x0; wx0 < W - N - 4; wx0 += 16) {
+          const cells = N / 4;
+          const blurred = new Float32Array(cells * cells);
+          let mean = 0;
+          for (let by = 0; by < N; by += 4) {
+            for (let bx = 0; bx < N; bx += 4) {
+              let sum = 0;
+              for (let dy = 0; dy < 4; dy += 1) {
+                for (let dx = 0; dx < 4; dx += 1) sum += Ls[(wy0 + by + dy) * W + wx0 + bx + dx];
+              }
+              const m = sum / 16;
+              blurred[(by / 4) * cells + bx / 4] = m;
+              mean += m;
+            }
+          }
+          mean /= cells * cells;
+          // A geometry edge is a step between neighbouring blurred cells; a
+          // slow value drift across one face is not.
+          let step = 0;
+          for (let i = 0; i < cells; i += 1) {
+            for (let j = 0; j < cells - 1; j += 1) {
+              step = Math.max(step, Math.abs(blurred[i * cells + j + 1] - blurred[i * cells + j]));
+              step = Math.max(step, Math.abs(blurred[(j + 1) * cells + i] - blurred[j * cells + i]));
+            }
+          }
+          if (step > 4 || mean < 5 || mean > 34) continue;
+          for (let y = 0; y < N; y += 1) {
+            for (let x = 0; x < N; x += 1) {
+              win[y * N + x] = Ls[(wy0 + y) * W + wx0 + x] - mean;
+            }
+          }
+          const probes = [];
+          for (let i = 0; i < 15; i += 1) {
+            const ang = (i / 15) * Math.PI * 2 + 0.21;
+            probes.push(power(Math.cos(ang) * 0.33, Math.sin(ang) * 0.33));
+          }
+          probes.sort((a, b) => a - b);
+          const floor = probes[Math.floor(probes.length / 2)] || 1e-12;
+          let bestD = 0;
+          let best = 0;
+          for (let d = 2.2; d <= 3.61; d += 0.02) {
+            const r = 1 / d;
+            const s =
+              power(r * Math.SQRT1_2, r * Math.SQRT1_2) +
+              power(-r * Math.SQRT1_2, r * Math.SQRT1_2) +
+              power(r * Math.SQRT1_2, -r * Math.SQRT1_2) +
+              power(-r * Math.SQRT1_2, -r * Math.SQRT1_2);
+            if (s / 4 > best) {
+              best = s / 4;
+              bestD = d;
+            }
+          }
+          if (best / floor >= 5) periods.push({ d: bestD, snr: best / floor });
+        }
+      }
+    }
+    periods.sort((a, b) => b.snr - a.snr);
+    const ds = periods.map((p) => p.d).sort((a, b) => a - b);
+    const medianD = ds.length ? ds[Math.floor(ds.length / 2)] : 0;
+
     return {
       size: `${W}x${H}`,
       values: big.map(([L, n]) => `${L}:${((n / total) * 100).toFixed(1)}%`),
       valueCount,
       flatness: `${flat}/${probes}`,
       shadowSd: shadowSd.toFixed(2),
+      inkAll: ((100 * inkAll) / regionPx).toFixed(2),
+      inkStroke: ((100 * stroke) / regionPx).toFixed(2),
+      inkLine: inkLine.toFixed(3),
+      dotWindows: periods.length,
+      dotPeriod: medianD ? medianD.toFixed(2) : "none",
+      dotSnr: periods.length ? Math.round(periods[0].snr) : 0,
       accentHues,
       accents: Object.entries(accentCount)
         .filter(([, n]) => n / total >= 0.0005)
@@ -220,6 +400,8 @@ for (const file of files) {
   console.log(`  7  accent hues      ${pass(result.accentHues <= 3)}  ${result.accentHues}  [${result.accents}]`);
   console.log(` 11  rim present      ${pass(result.rimPixels > 200 && result.rimBands >= 3)}  ${result.rimPixels} px in ${result.rimBands} bands`);
   console.log(` 12  chroma ceiling   ${pass(Number(result.massSat) <= (result.massL < 16 ? 30 : 42))}  mass L*${result.massL} sat ${result.massSat}%`);
+  console.log(` 13  night ink        ${pass(Number(result.inkLine) >= 0.15 && Number(result.inkLine) <= 6)}  ${result.inkLine}% of the render region beside a lighter face (all ink ${result.inkAll}%, stroked ${result.inkStroke}%)`);
+  console.log(` 14  dot period       ${pass(Number(result.dotPeriod) >= 2.5 && Number(result.dotPeriod) <= 3.4)}  ${result.dotPeriod} px over ${result.dotWindows} flat windows, top snr ${result.dotSnr}`);
 }
 
 await browser.close();
