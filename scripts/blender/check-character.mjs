@@ -53,7 +53,13 @@ const CLIPS = {
   stand: 2.4167,
   run: 0.6667,
   jump: 0.6667,
-  star: 1.1667,
+  // `star` is the fall beat, not a loop: 13.500 s, one shot, played once across
+  // the beat. It was 1.1667 s and the driver wrapped it 11.6 times across 13.5 s,
+  // and a clip that holds one pose cannot survive being replayed that often. A
+  // one-shot costs 0.5 KiB more than a loop did, because the compressor drops
+  // every key a straight line already covers. The motion table in
+  // reports/MEMS-17.md still records 1.1667 s and must follow this.
+  star: 13.5,
   splat: 0.3333,
   standup: 0.9167
 };
