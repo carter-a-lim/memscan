@@ -6,3 +6,4 @@ dist/
 *.log
 renders/
 scripts/paint/.work/
+__pycache__/
