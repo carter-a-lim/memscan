@@ -12,6 +12,7 @@ import {
 } from "three";
 import { NEON, RAMP, mixHex } from "./manifest";
 import { world } from "./state";
+import { hazeFade } from "./hazeFade";
 
 /**
  * The city past the city, from orbit only.
@@ -209,7 +210,11 @@ export function FarCity() {
   const grid = useRef<Mesh | null>(null);
   const [ready, setReady] = useState(false);
   const built = useMemo(() => {
-    const mesh = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial({ color: 0xffffff, toneMapped: false, fog: true }), TOTAL);
+    const mesh = new InstancedMesh(
+      new BoxGeometry(1, 1, 1),
+      hazeFade(new MeshBasicMaterial({ color: 0xffffff, toneMapped: false, fog: true }), 0.88, 320, 1500),
+      TOTAL
+    );
     mesh.frustumCulled = false;
     mesh.count = 0;
     return mesh;
@@ -223,7 +228,7 @@ export function FarCity() {
 
   const lattice = useMemo(buildGrid, []);
   const gridMat = useMemo(
-    () => new MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: true }),
+    () => hazeFade(new MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: true }), 0.88, 320, 1500),
     []
   );
 

@@ -14,6 +14,7 @@ import {
 import type { Building, Piece } from "./massing";
 import type { CityData } from "./city-worker";
 import { massMaterial } from "./toon";
+import { hazeFade } from "./hazeFade";
 import { NEON } from "./manifest";
 import { world } from "./state";
 
@@ -46,10 +47,13 @@ function Instanced({
   fog?: boolean;
 }) {
   const geometry = useMemo(() => new BoxGeometry(1, 1, 1), []);
-  const material = useMemo(
-    () => new MeshBasicMaterial({ color: new Color(color), toneMapped: false, fog }),
-    [color, fog]
-  );
+  const material = useMemo(() => {
+    const m = new MeshBasicMaterial({ color: new Color(color), toneMapped: false, fog });
+    // An unfogged marker light is the frame's life at the plaza and its noise
+    // from orbit; the fade steps it into the haze with distance and leaves it
+    // alone inside six hundred metres.
+    return fog ? m : hazeFade(m, 0.9);
+  }, [color, fog]);
   const tint = useMemo(() => new Color(), []);
   const place = (node: InstancedMesh | null) => {
     if (!node) return;
