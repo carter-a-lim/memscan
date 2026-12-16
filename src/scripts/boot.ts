@@ -2,8 +2,8 @@ import { hasWebGL, stackFallback } from "../lib/mode";
 
 /**
  * The canvas is deferred: nothing three.js shaped is fetched until the page is
- * idle, or the visitor scrolls / touches / presses a key first. The panels are
- * the LCP, the city is the enhancement.
+ * idle, or the visitor scrolls / touches / presses a key first. The panels and
+ * the poster are the page; the city is the enhancement.
  */
 const root = document.documentElement;
 
@@ -17,15 +17,22 @@ if (root.dataset.mode === "descent") {
   };
 
   // The panels and the poster are the first paint. The canvas mounts once the
-  // load event has fired and a frame has been handed to the compositor, so it
-  // can never be the largest contentful paint.
+  // largest element on the page has painted and a frame has gone to the
+  // compositor, so building the city can never be the thing that delays the
+  // largest contentful paint — and it cannot be the paint itself either.
   const afterLoad = () => {
-    if (typeof window.requestIdleCallback === "function") {
-      window.requestIdleCallback(() => requestAnimationFrame(start), { timeout: 3200 });
-    } else {
-      window.setTimeout(() => requestAnimationFrame(start), 900);
-    }
+    // The city mounts on an idle callback, not on a frame: one second and a
+    // bit of three.js is 200 KB of module to evaluate plus a WebGL context, and
+    // starting that on the same task as the poster's first paint is what the
+    // page paid its blocking time for. The poster is already the page; the city
+    // can wait for an idle slot, and the timeout keeps it from waiting forever
+    // on a busy machine.
+    const idle = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number })
+      .requestIdleCallback;
+    if (idle) idle(start, { timeout: 2500 });
+    else window.setTimeout(start, 1600);
   };
+
   if (document.readyState === "complete") afterLoad();
   else window.addEventListener("load", afterLoad, { once: true });
 

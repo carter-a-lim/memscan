@@ -1,0 +1,87 @@
+[
+  {
+    "slug": "hero-mems",
+    "name": "MEMS",
+    "heightM": 600,
+    "file": "/models/hero-mems.glb",
+    "position": [
+      0,
+      0,
+      -1330
+    ],
+    "rotationY": 0,
+    "scale": 1,
+    "family": "L4",
+    "facade": false,
+    "clear": 118,
+    "note": "Megatower, standing behind the plaza: the plaza's own tower is the slender procedural one, because a 339 m slab is four times too wide for a 60 m headquarters podium."
+  },
+  {
+    "slug": "hero-vocaview",
+    "name": "VOCAVIEW",
+    "heightM": 420,
+    "file": "/models/hero-vocaview.glb",
+    "position": [
+      -310,
+      0,
+      -700
+    ],
+    "rotationY": 18,
+    "scale": 1,
+    "family": "L3",
+    "facade": false,
+    "clear": 74,
+    "note": "Braced shaft with a cantilevered crown slab. The brace bays are the silhouette, so keep it off-axis enough to see its flanks."
+  },
+  {
+    "slug": "hero-vora",
+    "name": "VORA",
+    "heightM": 380,
+    "file": "/models/hero-vora.glb",
+    "position": [
+      340,
+      0,
+      -690
+    ],
+    "rotationY": 0,
+    "scale": 1,
+    "family": "L4",
+    "facade": false,
+    "clear": 86,
+    "note": "Split twin shafts with a gap between them; the gap is lit by the exposed core, so nothing may stand in front of it."
+  },
+  {
+    "slug": "hero-offmenu",
+    "name": "OFFMENU",
+    "heightM": 300,
+    "file": "/models/hero-offmenu.glb",
+    "position": [
+      -540,
+      0,
+      -770
+    ],
+    "rotationY": -14,
+    "scale": 1,
+    "family": "L3",
+    "facade": false,
+    "clear": 62,
+    "note": "Rotated stacked slabs. The turn is eight degrees a plate, so a yaw offset under 20 degrees keeps all three corners reading."
+  },
+  {
+    "slug": "hero-campuscompass",
+    "name": "CAMPUSCOMPASS",
+    "heightM": 240,
+    "file": "/models/hero-campuscompass.glb",
+    "position": [
+      540,
+      0,
+      -780
+    ],
+    "rotationY": 26,
+    "scale": 1,
+    "family": "L4",
+    "facade": false,
+    "clear": 54,
+    "note": "L podium and five setbacks. The shortest hero and the one that reads at the 47 m station."
+  }
+]

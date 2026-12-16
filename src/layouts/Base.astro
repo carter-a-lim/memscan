@@ -37,6 +37,23 @@ const {
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#05020a" />
     <link rel="icon" href={withBase("/favicon.svg")} type="image/svg+xml" />
+    {/* The poster is the largest contentful paint on every device that shows
+        it, so it is discovered in the head rather than after the CSS, and the
+        two faces are asked for before the first line of type needs them. */}
+    {descent ? (
+      <>
+        <link
+          rel="preload"
+          as="image"
+          href={withBase("/poster.jpg")}
+          imagesrcset={withBase("/poster-mobile.jpg") + " 900w, " + withBase("/poster.jpg") + " 1400w"}
+          imagesizes="100vw"
+          fetchpriority="high"
+        />
+        <link rel="preload" as="font" type="font/woff2" href={withBase("/fonts/chakra-petch-latin-500-normal.woff2")} crossorigin="anonymous" />
+        <link rel="preload" as="font" type="font/woff2" href={withBase("/fonts/chakra-petch-latin-700-normal.woff2")} crossorigin="anonymous" />
+      </>
+    ) : null}
     <link rel="apple-touch-icon" href={withBase("/favicon.svg")} />
     <meta property="og:type" content="website" />
     <meta property="og:title" content={title} />

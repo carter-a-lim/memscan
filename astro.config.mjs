@@ -9,7 +9,21 @@ export default defineConfig({
   vite: {
     build: {
       assetsInlineLimit: 2048,
-      cssCodeSplit: false
+      cssCodeSplit: false,
+      rollupOptions: {
+        output: {
+          // three and its react renderer are half a megabyte that never changes
+          // between deploys: split, so the browser caches them apart from the
+          // site's own code and parses them off the critical path.
+          manualChunks(id) {
+            if (!id.includes("node_modules")) return undefined;
+            if (id.includes("/three/") || id.includes("\\three\\")) return "three";
+            if (id.includes("@react-three") || id.includes("react-reconciler")) return "fiber";
+            if (id.includes("/react-dom/") || id.includes("/react/") || id.includes("\\react")) return "react";
+            return undefined;
+          }
+        }
+      }
     }
   }
 });
