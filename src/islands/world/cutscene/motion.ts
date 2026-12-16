@@ -293,12 +293,26 @@ const ALLEY_SHOT = {
  * So the lens leans out over the edge — 0.85 m forward, 0.45 m down, which is a
  * body leaning on a parapet — and tips to 62 deg. The coping then sits across the
  * bottom of the frame and the drop is a wall descending out of the bottom edge.
- * It holds there for the rest of the beat, so the look lands before he leaves.
+ *
+ * The tip is **part of the run, not a stop before it**. It used to start at 8.34,
+ * 0.14 s after the band boundary, so the camera arrived first and leaned second,
+ * and the beat read as two shots. The glance pair is back in his hands at 6.92,
+ * which leaves the last stride free, so the ramp now spans 6.80 to 8.20: the drop
+ * arrives under him at 4.3 m/s of forward speed, is two thirds open while he is
+ * still moving, and is fully down on the frame the run band ends. He goes over
+ * out of that stride — the leap window starts at 9.20 and the last step onto the
+ * coping (0.2 m, `filmBody`) closes under the same held 62 deg.
  *
  * The azimuth stays on his own line: a coping and a street are world-horizontal,
  * and anything level in this frame has to be level on screen.
  */
-const EDGE = { t0: 8.34, t1: 8.86, lean: 0.06, drop: 0.12, pitch: 62 };
+const EDGE = { t0: 6.80, t1: 8.20, lean: 0.06, drop: 0.12, pitch: 62 };
+
+/** 0..1 across the tip, smoothstepped: the run band and the gaze share this curve. */
+function edgeEase(t: number): number {
+  const s = clamp((t - EDGE.t0) / (EDGE.t1 - EDGE.t0));
+  return s * s * (3 - 2 * s);
+}
 
 /**
  * His own eyes: at his stance along the deck, then over the coping, and with him
@@ -307,8 +321,7 @@ const EDGE = { t0: 8.34, t1: 8.86, lean: 0.06, drop: 0.12, pitch: 62 };
  * inside it.
  */
 function gazeAt(body: V3, t: number): { pos: V3; look: V3 } {
-  const s = clamp((t - EDGE.t0) / (EDGE.t1 - EDGE.t0));
-  const e = s * s * (3 - 2 * s);
+  const e = edgeEase(t);
   const eye: V3 = [body[0], body[1] + EYE - EDGE.drop * e, body[2] + EDGE.lean * e];
   const pitch = (EDGE.pitch * Math.PI) / 180;
   // Level until he reaches the parapet, then the drop: 1.7 deg along the deck,
@@ -409,11 +422,30 @@ export function fallBody(u: number): V3 {
  * 0.2 m inside it, so a body that fell from where he stands would spend its first
  * second inside the tower. He goes over because he jumps over.
  */
+/** His last full stride, 0.2 m inside the face; the coping is at `DECK.z1`. */
+const LIP = RUN.z0 + RUN.dist;
+/** The last step onto the coping. */
+const STEP = 0.2;
+/** Over the face, to where the fall's own path starts: `FALL.z0` is `LIP + LEAP`. */
+const LEAP = 2.1;
+/** The leap leaves off the last step rather than out of a standstill. */
+const LEAP_T0 = 9.2;
+/** Smoothstep, flattened at both ends: a leap is a push, not a lurch. */
+const eased = (x: number): number => {
+  const c = clamp(x);
+  return c * c * (3 - 2 * c);
+};
+
 export function filmBody(t: number): V3 {
   if (t < BAND.watch) {
-    const p = clamp(t - RUN.tEnd, 0, BAND.watch - RUN.tEnd);
-    const off = ACROSS(clamp((p - 1.15) / 0.35));
-    return [RUN.x, 0.3 * off, RUN.z0 + RUN.dist + 2.1 * off];
+    // Two moves and no standstill. He used to arrive at 8.20 and stand still for
+    // 1.15 s before being jumped 2.1 m in 0.35 s, which is why the release read
+    // as a pose. Now the last step closes onto the coping under the held 62 deg
+    // (8.20 → 9.20), and the leap takes off from that step with the run's drive
+    // still on him.
+    const step = STEP * eased((t - RUN.tEnd) / (LEAP_T0 - RUN.tEnd));
+    const off = eased((t - LEAP_T0) / (BAND.watch - LEAP_T0));
+    return [RUN.x, 0.3 * off, LIP + step + (LEAP - STEP) * off];
   }
   return fallBody(fallU(t));
 }
@@ -431,7 +463,9 @@ export function filmBody(t: number): V3 {
  * frame 680 in the first version of this move.
  */
 const RELEASE = BAND.watch;
-const PULL = 2.4;
+const PULL = 2.0;
+/** Metres of lateral swing out along the deck's line before the rig takes over. */
+const SWING = 1.0;
 
 const norm = (v: V3): V3 => {
   const l = Math.hypot(v[0], v[1], v[2]) || 1;
@@ -468,9 +502,40 @@ function handShot(time: number, cut: boolean, drift: { roll: number }): Shot {
   }
   const rig = ride(body);
   const u = clamp((time - RELEASE) / PULL);
-  const s = u * u * (3 - 2 * u);
-  const pos = mix3(eye.pos, rig.pos, s);
-  const dir = slerp3(norm(sub(eye.look, eye.pos)), norm(sub(rig.look, rig.pos)), s);
+  // The way out is a sideways step, not a step back. The lens leaves his head
+  // along the deck's own line — it swings `SWING` metres out over the parapet and
+  // comes back onto the rig's line — while the wall distance opens behind that
+  // swing and the drop is the last thing to arrive. Two consequences worth
+  // stating: the picture turns onto him while he is already in the air (he is
+  // drawn from 0.08 of the move, where it used to be 0.22), and because every
+  // target is the rig as it is *this* frame rather than as it was at release, the
+  // move ends on a camera already descending with him, with no velocity step at
+  // the join.
+  const swing = SWING * Math.pow(Math.sin(Math.PI * clamp((u - 0.04) / 0.86)), 1.6);
+  // Smoothstep, not the family's own arrivals: ACROSS peaks at 4.95x its mean
+  // slope, and 7.5 m of wall distance inside 1.2 s of that is a 30 m/s lurch.
+  // These weights peak at 1.5x, which is why the move reads as a move.
+  const ease = (from: number, span: number) => {
+    const x = clamp((u - from) / span);
+    return x * x * (3 - 2 * x);
+  };
+  const wx = ease(0.10, 0.70);
+  const wz = ease(0.0, 0.55);
+  // The height is the last thing to arrive, and deliberately so: for the first
+  // half of the move the lens stays at the lip's own height while it trucks out
+  // sideways, so what the picture shows is him dropping away from a camera that
+  // has not followed him yet. Only then does it come down and settle under him.
+  const wy = ease(0.05, 0.85);
+  const pos: V3 = [
+    eye.pos[0] + (rig.pos[0] - eye.pos[0]) * wx + swing,
+    eye.pos[1] + (rig.pos[1] - eye.pos[1]) * wy,
+    eye.pos[2] + (rig.pos[2] - eye.pos[2]) * wz
+  ];
+  // The rotation is what presents the fall, so it leads the translation slightly
+  // and is complete before the rig takes over — the camera finds him, then stops
+  // hunting and rides.
+  const sr = ease(0.0, 0.70);
+  const dir = slerp3(norm(sub(eye.look, eye.pos)), norm(sub(rig.look, rig.pos)), sr);
   // Drift lifts the whole rig, look point and all, so it never re-aims a move
   // whose aim is square to the wall by construction.
   const lifted = addDrift(pos, time);
@@ -478,10 +543,10 @@ function handShot(time: number, cut: boolean, drift: { roll: number }): Shot {
     pos: lifted,
     look: add(lifted, mul(dir, 10)),
     fov: 50,
-    roll: drift.roll * (0.6 + 0.4 * s),
+    roll: drift.roll * (0.6 + 0.4 * sr),
     // He is not drawn while the lens is inside him; the star clip is pinned to
     // absolute time, so it is at the right second when the picture first shows him.
-    pose: u > 0.22 ? "fall" : "hide",
+    pose: u > 0.25 ? "fall" : "hide",
     body,
     cut
   };
@@ -536,7 +601,18 @@ export function shotAt(t: number): Shot {
     const arrive = clamp((s - (RUN.dist - STANDOFF) * 0.55) / ((RUN.dist - STANDOFF) * 0.45));
     const ahead = 14 - 4 * arrive;
     const yaw = rad(yawOff);
-    const eye: V3 = [RUN.x + sway, EYE + RUN.bob * Math.sin(ph) * amp - 0.02 * arrive, RUN.z0 + s];
+    // The tip belongs to this band, not to the beat after it: the same curve
+    // `gazeAt` runs, so the view is already 62 deg down on the frame the band
+    // ends and the boundary has nothing left to hand over. The glance's own pitch
+    // hands back as the drop opens — two things cannot own the vertical at once,
+    // and the drop is the one that has to be believed.
+    const e = edgeEase(time);
+    const down = (Math.atan2(0.26, ahead) - rad(pitchOff)) * (1 - e) + rad(EDGE.pitch) * e;
+    const eye: V3 = [
+      RUN.x + sway,
+      EYE + RUN.bob * Math.sin(ph) * amp - 0.02 * arrive - EDGE.drop * e,
+      RUN.z0 + s + EDGE.lean * e
+    ];
     // He is not in the picture at all: the lens is his eyes until it leaves his
     // head, which is the note. `hide` is a state, not a scale of zero.
     const seen = 0;
@@ -546,11 +622,11 @@ export function shotAt(t: number): Shot {
     // deck, with the glance on it. The old convergence on his chest is gone — he
     // is not in the picture, and those two terms were what turned the camera 25
     // degrees at the band boundary, which is a cut without a cut.
-    const aheadLook: V3 = [
-      eye[0] + Math.sin(yaw) * ahead,
-      EYE - 0.26 + ahead * Math.tan(rad(pitchOff)),
-      RUN.z0 + s + Math.cos(yaw) * ahead
-    ];
+    // Built as a direction rather than as a point at a fixed height: at 62 deg
+    // the point a 14 m ray would reach is 26 m down, and a point-defined aim
+    // cannot hold that without the distance drifting.
+    const aim: V3 = [Math.sin(yaw) * Math.cos(down), -Math.sin(down), Math.cos(yaw) * Math.cos(down)];
+    const aheadLook: V3 = [eye[0] + aim[0] * ahead, eye[1] + aim[1] * ahead, eye[2] + aim[2] * ahead];
     return {
       pos: addDrift(eye, time),
       look: mix3(aheadLook, chest, seen),
