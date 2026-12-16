@@ -70,7 +70,7 @@
   {
     "slug": "hero-campuscompass",
     "name": "CAMPUSCOMPASS",
-    "heightM": 240,
+    "heightM": 220,
     "file": "/models/hero-campuscompass.glb",
     "position": [
       540,
