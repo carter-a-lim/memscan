@@ -59,7 +59,10 @@ function makeCity(): Volume[] {
       // The block stands on the ground: a total height of its own, split over
       // its volumes, with each higher volume set in from the one below. A shared
       // roof plane is what makes a massing read as one slab.
-      const taper = Math.max(0.35, 1 - cz / TAPER);
+      // Far rows vary their height as well as tapering, or the skyline they
+      // present to the haze is one flat shelf.
+      const taperBase = Math.max(0.32, 1 - cz / TAPER);
+      const taper = cz < NEAR_ROWS ? taperBase : taperBase * (0.8 + rnd() * 0.4);
       const total = (26 + rnd() * (BLOCK_MAX_H - 26)) * taper;
       const weights: number[] = [];
       for (let p = 0; p < parts; p += 1) weights.push(0.5 + rnd());
@@ -104,13 +107,38 @@ export function Blocks() {
     []
   );
   const camera = useThree((s) => s.camera);
+  const scene = useThree((s) => s.scene);
   const frames = useRef(0);
   const reported = useRef(false);
+
+  const cullVec = useMemo(() => new Vector3(), []);
 
   useFrame(() => {
     // The city stands on the ground plane at y = 0: the group drops by the
     // camera altitude, so every mass is seen from above with its roof showing.
     if (group.current) group.current.position.y = -world.alt;
+    // A mass at the fog's far is exactly the fog colour, surface and all; only
+    // its ink outline would still read. Hiding it leaves the same fogged ground
+    // behind it, so the haze band stays #C0368A instead of a mesh of black
+    // edges. The cull is tied to the fog, not to a distance constant.
+    const fog = scene.fog as { near?: number; far?: number } | null;
+    const cull =
+      typeof fog?.near === "number" && typeof fog?.far === "number"
+        ? fog.near + 0.8 * (fog.far - fog.near)
+        : Infinity;
+    const host = group.current;
+    if (host && Number.isFinite(cull)) {
+      host.updateWorldMatrix(true, false);
+      const e = host.matrixWorld.elements;
+      const cam = camera.position;
+      for (let i = 0; i < volumes.length; i += 1) {
+        const child = host.children[i];
+        if (!child) continue;
+        const v = volumes[i];
+        cullVec.set(e[12] + v.x - cam.x, e[13] + v.y - cam.y, e[14] + v.z - cam.z);
+        child.visible = cullVec.length() <= cull;
+      }
+    }
     frames.current += 1;
     // Probe once the descent has driven the camera: a frame-1 probe measures the
     // default scene and reports a failure that is not there.

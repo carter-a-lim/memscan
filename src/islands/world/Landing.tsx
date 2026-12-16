@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Color, MeshBasicMaterial } from "three";
 import { massMaterial } from "./toon";
-import { ALT_SCALE, NEON, VALUES, LANDING } from "./manifest";
+import { ALT_SCALE, NEON, RAMP, VALUES, LANDING } from "./manifest";
 
 /**
  * The landing, in world units: a facade across the end of the street the
@@ -42,6 +42,10 @@ export function Landing() {
     () => new MeshBasicMaterial({ color: new Color(NEON.cyan), toneMapped: false }),
     []
   );
+  const pool = useMemo(
+    () => new MeshBasicMaterial({ color: new Color(RAMP.S2.shade), toneMapped: false }),
+    []
+  );
 
   const { x, sillY, w, h } = LANDING.window;
   const wx = x * U;
@@ -64,33 +68,35 @@ export function Landing() {
         <boxGeometry args={[12, 1.76, 1.4]} />
       </mesh>
 
-      {/* The window: dark reveal, paper glass, sodium core, a K1 frame. */}
-      <mesh material={dark} position={[wx, wy, -3.185]}>
-        <planeGeometry args={[ww + 0.1, wh + 0.1]} />
+      {/* The window: a dark reveal border proud of the glass so the opening
+          sits in the wall instead of on it, paper glass, sodium core, a deep
+          K1 frame that casts the opening's edge. */}
+      <mesh material={dark} position={[wx, wy, -3.16]}>
+        <planeGeometry args={[ww + 0.12, wh + 0.12]} />
       </mesh>
-      <mesh material={paper} position={[wx, wy, -3.18]}>
+      <mesh material={paper} position={[wx, wy, -3.15]}>
         <planeGeometry args={[ww, wh]} />
       </mesh>
-      <mesh material={sodium} position={[wx, wy - wh * 0.16, -3.175]}>
+      <mesh material={sodium} position={[wx, wy - wh * 0.16, -3.14]}>
         <planeGeometry args={[ww * 0.5, wh * 0.42]} />
       </mesh>
-      <mesh material={frame} position={[wx, wy + wh / 2 + 0.025, -3.17]}>
-        <boxGeometry args={[ww + 0.14, 0.05, 0.05]} />
+      <mesh material={frame} position={[wx, wy + wh / 2 + 0.04, -3.10]}>
+        <boxGeometry args={[ww + 0.2, 0.08, 0.16]} />
       </mesh>
-      <mesh material={frame} position={[wx, wy - wh / 2 - 0.075, -3.16]}>
-        <boxGeometry args={[ww + 0.24, 0.07, 0.08]} />
+      <mesh material={frame} position={[wx, wy - wh / 2 - 0.085, -3.08]}>
+        <boxGeometry args={[ww + 0.3, 0.1, 0.2]} />
       </mesh>
-      <mesh material={frame} position={[wx - ww / 2 - 0.025, wy, -3.17]}>
-        <boxGeometry args={[0.05, wh + 0.1, 0.05]} />
+      <mesh material={frame} position={[wx - ww / 2 - 0.04, wy, -3.10]}>
+        <boxGeometry args={[0.08, wh + 0.16, 0.16]} />
       </mesh>
-      <mesh material={frame} position={[wx + ww / 2 + 0.025, wy, -3.17]}>
-        <boxGeometry args={[0.05, wh + 0.1, 0.05]} />
+      <mesh material={frame} position={[wx + ww / 2 + 0.04, wy, -3.10]}>
+        <boxGeometry args={[0.08, wh + 0.16, 0.16]} />
       </mesh>
       {/* muntins, so it is a window and not a lightbox */}
-      <mesh material={frame} position={[wx, wy, -3.165]}>
+      <mesh material={frame} position={[wx, wy, -3.14]}>
         <boxGeometry args={[0.02, wh, 0.03]} />
       </mesh>
-      <mesh material={frame} position={[wx, wy - wh * 0.34, -3.165]}>
+      <mesh material={frame} position={[wx, wy - wh * 0.34, -3.14]}>
         <boxGeometry args={[ww, 0.02, 0.03]} />
       </mesh>
       {/* the sodium line under the sill, the halo in flat terms */}
@@ -119,6 +125,34 @@ export function Landing() {
         <boxGeometry args={[0.04, 1.24, 0.04]} />
       </mesh>
 
+
+      {/* First-floor windows on the base face: sodium dashes, irregular, none
+          on the lit face. */}
+      {[
+        [1.58, 0.09, 1.31], [1.72, 0.06, 1.42], [1.95, 0.12, 1.28], [2.16, 0.08, 1.47], [2.31, 0.1, 1.34]
+      ].map(([dx, dw, dy], i) => (
+        <mesh key={`win-${i}`} material={sodium} position={[dx, dy, -3.17]}>
+          <planeGeometry args={[dw, 0.022]} />
+        </mesh>
+      ))}
+      {/* The road takes the light: two flat sodium-shade pools under the
+          window and door, three streaks running back toward the camera. */}
+      <mesh material={pool} rotation={[-Math.PI / 2, 0.2, 0]} position={[0.36, 0.05, -2.55]}>
+        <planeGeometry args={[0.32, 0.16]} />
+      </mesh>
+      <mesh material={pool} rotation={[-Math.PI / 2, -0.16, 0]} position={[0.74, 0.05, -2.2]}>
+        <planeGeometry args={[0.26, 0.13]} />
+      </mesh>
+      {[
+        [0.14, 0.018, 0.3, -1.62],
+        [0.34, 0.015, 0.62, -1.8],
+        [0.55, 0.02, 0.38, -1.7],
+        [0.78, 0.014, 0.7, -1.92]
+      ].map(([sx, sw, sl, sz], i) => (
+        <mesh key={`streak-${i}`} material={sodium} rotation={[-Math.PI / 2, 0, 0]} position={[sx, 0.05, sz]}>
+          <planeGeometry args={[sw, sl]} />
+        </mesh>
+      ))}
       {/* The door, with its one cyan edge. */}
       <mesh material={dark} position={[dx, dh / 2, -3.185]}>
         <planeGeometry args={[dw, dh]} />

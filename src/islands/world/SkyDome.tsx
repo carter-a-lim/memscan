@@ -14,11 +14,13 @@ import { world } from "./state";
  * lens pitches.
  *
  * The register's ladder is banded, not blended: S0 high, S1 mid, S2 at the
- * horizon. The S2 horizon band is weighted by altitude — it is the one thing
- * that belongs to the two lower stations, so at 380 m the sky above the city is
- * the same flat S1 magenta the fog is closing the ground into, and no horizon
- * line can be read. Boundary edges carry a small azimuthal wobble so neither
- * band ends on a ruled line.
+ * horizon. The S0 boundary sits at 11 deg above the horizon and the S2 band is
+ * the lowest 1.5 deg of visible sky, so the two lower stations read violet high,
+ * magenta through the middle where the fog is, and gold only behind the far
+ * masses at the street's end — gold can never sit under a silhouette. All three
+ * are the ladder's own hexes, and S1 is the exact fog colour, so the far city
+ * dissolves into the mid band with no seam. Boundary edges carry a small
+ * azimuthal wobble so neither band ends on a ruled line.
  */
 export function SkyDome() {
   const mesh = useRef<Mesh | null>(null);
@@ -50,8 +52,8 @@ export function SkyDome() {
           float e = asin(clamp(d.y, -1.0, 1.0));
           float az = atan(d.z, d.x);
           float wob = 0.55 * sin(az * 9.0) + 0.30 * sin(az * 23.0 + 1.3) + 0.15 * sin(az * 57.0 + 0.7);
-          float goldEdge = uGold * radians(3.2 + 1.5 * wob);
-          float highEdge = radians(26.0 + 1.8 * wob);
+          float goldEdge = uGold * radians(1.5 + 0.9 * wob);
+          float highEdge = radians(11.0 + 1.8 * wob);
           vec3 col = uS1;
           if (e < 0.0) col = uS1;
           else if (e < goldEdge) col = uS2;

@@ -49,6 +49,25 @@ function OrthoLens() {
   return null;
 }
 
+/**
+ * Aerial perspective is a layer, not a constant: the haze is thick at the
+ * altitude the city is read from (380 m and below) and thinner up at orbit,
+ * where a fixed thick fog would swallow the whole massing. The mass shader
+ * reads scene.fog every frame, so this drives city and ground together.
+ */
+function FogDrive() {
+  const scene = useThree((state) => state.scene);
+  useFrame(() => {
+    const fog = scene.fog as Fog | null;
+    if (!fog) return;
+    const alt = Math.max(2, world.alt || 2);
+    const t = Math.min(1, Math.max(0, Math.log(alt / 380) / Math.log(2000 / 380)));
+    fog.near = 300 + 100 * t;
+    fog.far = 800 + 900 * t;
+  });
+  return null;
+}
+
 function World() {
   const aspect = useThree((state) => state.size.width / state.size.height);
   const layerHost = useRef<Group | null>(null);
@@ -66,6 +85,7 @@ function World() {
         <Blocks />
         <Rain aspect={aspect} />
       </group>
+      <FogDrive />
       <Ground />
       <Landing />
       <SkyDome />
@@ -89,7 +109,7 @@ export default function WorldStage() {
           // Magenta aerial perspective from the palette's own mid rung: it is
           // what closes the gap between the city's far edge and the top of a
           // downward-pitched frame, where nothing in view is sky.
-          scene.fog = new Fog(RAMP.S1.base, 200, 800);
+          scene.fog = new Fog(RAMP.S1.base, 300, 1200);
           if (gl.extensions.has("KHR_parallel_shader_compile")) {
             void gl.compileAsync(scene, camera).catch(() => undefined);
           }

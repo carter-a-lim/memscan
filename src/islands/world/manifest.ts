@@ -215,7 +215,7 @@ export const RAIN_ALT = { full: 55, none: 620 };
  */
 const PITCH_KEYS: ReadonlyArray<readonly [number, number]> = [
   [2000, 40],
-  [380, 28],
+  [380, 26],
   [47, 5],
   [2, 0]
 ];
