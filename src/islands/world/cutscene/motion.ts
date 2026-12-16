@@ -48,7 +48,7 @@ export { ALLEY, DECK, EYE, ORIGIN_Z, PARAPET, SET_SCALE, SIGN, STREET, worldFram
 
 /* ------------------------------------------------------------- the timeline */
 
-const BAND = { descent: 2.6, run: 8.2, watch: 9.7, fall: 23.2, crash: 27.8 };
+export const BAND = { descent: 2.6, run: 8.2, watch: 9.7, fall: 23.2, crash: 27.8 };
 /** Seconds of continuous move from his eyes to the rig, and when he is drawn. */
 const PULL_OUT = 0.95;
 const PULL_OUT_SHOW = 0.3;
@@ -535,10 +535,8 @@ export function filmBody(t: number): V3 {
  * frame 680 in the first version of this move.
  */
 const RELEASE = BAND.watch;
-/** Seconds in his head, falling, before the camera leaves him. */
+/** Seconds the first-person look takes to come up off the shaft to level. */
 const FALL_FP = 1.10;
-/** Seconds of the sideways step out to his side. */
-const EXIT = 1.20;
 /** Metres to his side, in the riding shot. */
 /**
  * The riding shot, as a rigid offset from his own body: `SIDE` metres to his
@@ -550,9 +548,6 @@ const EXIT = 1.20;
 const SIDE = 2.2;
 const RIG_Z_REL = 4.5;
 const RIDE_DY = 0.15;
-/** The rig's radius and heading about his own vertical line. */
-const R_END = Math.hypot(SIDE, RIG_Z_REL);
-const TH_END = Math.atan2(SIDE, RIG_Z_REL);
 /**
  * Quintic smootherstep: zero first *and* second derivative at both ends. Every
  * move that has to hand over without a step uses this one curve, which is the
@@ -567,6 +562,23 @@ const smoother = (x: number): number => {
 const DIR_DOWN: V3 = [0, -Math.sin(rad(EDGE.pitch)), Math.cos(rad(EDGE.pitch))];
 /** The aim on the rig: level, along the wall's normal, no across-the-wall term. */
 const DIR_RIG: V3 = [0, -0.05 / Math.hypot(0.05, 10), -10 / Math.hypot(0.05, 10)];
+/**
+ * Where the first-person look ends up: level, straight out over the street he is
+ * dropping past — the direction he was already looking when he went over.
+ */
+const DIR_LEVEL: V3 = [0, 0, 1];
+/**
+ * The wipe, and the one cut that lives inside it.
+ *
+ * `swap` is the frame the camera changes from his eyes to the rig beside him, and
+ * it is only legitimate while the chute covers the frame completely: the outgoing
+ * view is a shaft, the incoming view is a wall 2.3 m away, and neither is on
+ * screen because `CHUTE` is. `t0`/`t1` are the covered window that geometry
+ * produces, reported rather than used, and `scripts/wipe-coverage.mjs` prints the
+ * covered share per film frame so `swap` can be placed inside a measured run of
+ * frames instead of a hoped-for one.
+ */
+export const WIPE = { swap: 11.4, t0: 10.55, t1: 12.2 };
 
 const norm = (v: V3): V3 => {
   const l = Math.hypot(v[0], v[1], v[2]) || 1;
@@ -593,20 +605,18 @@ function slerp3(a: V3, b: V3, s: number): V3 {
  */
 function eyeFall(body: V3, u: number): { pos: V3; look: V3 } {
   const q = smoother(u);
-  // The lens settles from his eyes down to his chest across the fall, so that the
-  // exit can start with the height already locked and never move vertically again.
-  //
-  // It starts from where the tip left it, `EYE - EDGE.drop`, and not from `EYE`:
-  // the lean over the coping is 12 cm of body drop and this function used to drop
-  // it on the first frame of the fall, which is the 10.7 cm step the release seam
-  // carried at 9.700. The height the lens hands over is the height it was given.
+  // His eyes, at his own height, for the whole first-person stretch: the lens is
+  // in his head until the hidden cut, so it settles nowhere. It starts from where
+  // the tip left it, `EYE - EDGE.drop` — the lean over the coping is 12 cm of body
+  // drop, and dropping it on the first frame of the fall was the 10.7 cm step this
+  // seam used to carry.
   const y0 = EYE - EDGE.drop;
-  const eye: V3 = [body[0], body[1] + y0 + (RIDE_DY - y0) * q, body[2] + EDGE.lean * (1 - q)];
+  const eye: V3 = [body[0], body[1] + y0, body[2] + EDGE.lean * (1 - q)];
   // The look comes up across the fall — from the tip's 62 deg down the shaft to
-  // level along the wall's normal — on one great circle, monotone, so by the exit
-  // there is no pitch left to spend. A falling man watches the wall he left; that
-  // is the sweep this is.
-  const dir = slerp3(DIR_DOWN, DIR_RIG, q);
+  // level, out over the street he is dropping past — on one great circle and
+  // monotone, so by the wipe there is no pitch left in it. A falling man watches
+  // the drop; that is the sweep this is.
+  const dir = slerp3(DIR_DOWN, DIR_LEVEL, q);
   return { pos: eye, look: add(eye, mul(dir, 10)) };
 }
 
@@ -649,16 +659,14 @@ function handShot(time: number, cut: boolean, drift: { roll: number }): Shot {
   }
 
   const since = time - RELEASE;
-  const rig = ride(body);
-  if (since < FALL_FP) {
-    const fu = clamp(since / FALL_FP);
-    const fell = eyeFall(body, fu);
-    // The operator's hand keeps its horizontal drift and gives its vertical one up
-    // across the fall, so that from the exit's first frame the lens-to-chest offset
-    // is exactly the designed one and stays there to the end of the band.
+
+  // His eyes until the wipe has covered the frame. No exit, no pull-out, no rig
+  // travelling out of his head: the camera is his, and then it is not.
+  if (time < WIPE.swap) {
+    const fell = eyeFall(body, clamp(since / FALL_FP));
     const hand = operatorDrift(time).pos;
     return {
-      pos: [fell.pos[0] + hand[0], fell.pos[1] + hand[1] * (1 - smoother(fu)), fell.pos[2] + hand[2]],
+      pos: add(fell.pos, hand),
       look: add(fell.look, hand),
       fov: 50,
       roll: drift.roll * 0.6,
@@ -668,29 +676,18 @@ function handShot(time: number, cut: boolean, drift: { roll: number }): Shot {
     };
   }
 
-  const u = clamp((since - FALL_FP) / EXIT);
-  // The exit is one curve on the floor plane and nothing else. In polar about his
-  // own vertical line: the radius opens from his head out to the rig's and the
-  // heading turns with it, both driven by the same quintic, so there is one motion
-  // here and not three. Height is his chest's, and stays there for the rest of the
-  // band; the aim is already the rig's, so the exit does no rotation at all.
-  const q = smoother(u);
-  const r = R_END * q;
-  const th = TH_END * q;
-  const pos: V3 = [body[0] + r * Math.sin(th), body[1] + RIDE_DY, body[2] + r * Math.cos(th)];
-  // The operator's hand keeps its horizontal drift here and has no vertical to
-  // spend: it was given up across the fall so that the lens-to-chest offset is
-  // exactly the designed one from this frame to the end of the band.
+  // The other side of the chute: already beside him and already settled, because
+  // there is no move to make — the cut happened while the frame was a wall. The
+  // rig is a rigid offset from his body, so it descends with him and he holds his
+  // place in the frame from this frame to the crash.
+  const rig = ride(body);
   const hand = operatorDrift(time).pos;
-  const lifted: V3 = [pos[0] + hand[0], pos[1], pos[2] + hand[2]];
   return {
-    pos: lifted,
-    look: add(lifted, mul(DIR_RIG, 10)),
+    pos: [rig.pos[0] + hand[0], rig.pos[1], rig.pos[2] + hand[2]],
+    look: add(rig.look, [hand[0], 0, hand[2]]),
     fov: 50,
     roll: drift.roll * 0.6,
-    // He is not drawn while the lens is inside him, and it is inside him until the
-    // swing has put a couple of metres between them; then he is beside the lens.
-    pose: r > 2 ? "fall" : "hide",
+    pose: "fall",
     body,
     cut
   };

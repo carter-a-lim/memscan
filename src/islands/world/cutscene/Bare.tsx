@@ -21,7 +21,7 @@ import { useMemo } from "react";
 import { MeshBasicMaterial } from "three";
 import { NEON, RAMP } from "../manifest";
 import { Batched, type Box } from "../batch";
-import { ALLEY, DECK, PARAPET, STREET } from "./frame";
+import { ALLEY, DECK, PARAPET, STREET, chutePieces } from "./frame";
 
 /**
  * Flat unlit values, on purpose. The ladder's mass materials are built for the ink
@@ -40,6 +40,7 @@ const mid = flat("#a2a6ae"); // the face he falls past: one step above the figur
 const floor = flat("#c3c7cf"); // the street: the lightest large surface
 const flank = flat("#84888f"); // the blocks that make the slot
 const lit = flat("#f8fafc"); // the coping, the ladder marks, the doorway
+const storey = flat("#e6e9ef"); // the face's own storey bands, and the chute's
 
 /** A flat band every storey: the fall's only motion cue, and no pattern in it. */
 const STOREY = 12;
@@ -53,6 +54,10 @@ const BANDS: Box[] = (() => {
 
 export function Bare() {
   const bands = useMemo(() => BANDS, []);
+  // The chute the fall goes through, and the frame the hidden cut happens in.
+  // Two tones, because a wipe in one flat value is a grey flash: the masses that
+  // make the hole read as a structure, the two strips inside it as its walls.
+  const chute = useMemo(() => chutePieces(), []);
   const w = DECK.x1 - DECK.x0;
   const d = DECK.z1 - DECK.z0;
   const cx = (DECK.x0 + DECK.x1) / 2;
@@ -87,6 +92,18 @@ export function Bare() {
         <boxGeometry args={[w, STREET, 0.06]} />
       </mesh>
       <Batched items={bands} />
+      {/* The projecting storey with the service void in it: he falls in through the
+          top, the walls are the whole picture for a moment, and the third-person
+          camera is already beside him when he comes out under it. */}
+      {chute.map((p, i) => (
+        <mesh
+          key={`chute-${i}`}
+          position={[p.x, p.y, p.z]}
+          material={p.tone === "body" ? flank : p.tone === "ledge" ? storey : mid}
+        >
+          <boxGeometry args={[p.w, p.h, p.d]} />
+        </mesh>
+      ))}
       {/* The street he lands on, and the cross-block it empties into — with the
           9 m slot through it and the doorway he walks at. */}
       <mesh position={[0, -STREET - 0.5, ALLEY.z - 20]} rotation={[-Math.PI / 2, 0, 0]} material={floor}>
