@@ -114,17 +114,53 @@ const DESCENT: CamKey[] = [
   { t: 2.6, pos: [-4, EYE, RUN_Z0], look: [-4, 4, 192] }
 ];
 
-/** Tangents from the neighbouring keys, scaled by the local time step. */
-function tangents(keys: CamKey[]): { pos: V3[]; look: V3[] } {
-  const pos: V3[] = [];
-  const look: V3[] = [];
-  for (let i = 0; i < keys.length; i += 1) {
-    const a = keys[Math.max(0, i - 1)];
-    const b = keys[Math.min(keys.length - 1, i + 1)];
-    const dt = b.t - a.t || 1;
-    pos.push(mul(sub(b.pos, a.pos), 1 / dt));
-    look.push(mul(sub(b.look, a.look), 1 / dt));
-  }
+/**
+ * Tangents, monotone (Fritsch–Carlson), not Catmull-Rom.
+ *
+ * Catmull-Rom took each key's tangent from its two neighbours over the whole
+ * span between them, which is fine while the segments are the same length and a
+ * disaster when they are not: the descent's last leg is 0.25 s between keys 0.75 s
+ * apart, so it inherited a 24 m/s slope it had a quarter of a second to spend.
+ * The lens dived 0.58 m *below* the deck and climbed back, and the band handed
+ * over while it was still rising — 467 m/s^2 at the key and a 0.9 m/s reversal at
+ * the seam. Fritsch–Carlson sets each tangent from the two adjoining SECANTS and
+ * zeroes it at a local extremum, so no segment can overshoot its own keys.
+ *
+ * The last key takes an explicit velocity when one is given: the descent's job is
+ * to arrive where the next band is already going, not to stop and be handed over.
+ */
+function tangents(keys: CamKey[], endVel?: V3): { pos: V3[]; look: V3[] } {
+  const column = (col: "pos" | "look"): V3[] => {
+    const out: V3[] = [];
+    for (let i = 0; i < keys.length; i += 1) {
+      const v: V3 = [0, 0, 0];
+      for (let c = 0; c < 3; c += 1) {
+        const sec = (j: number) =>
+          (keys[j + 1][col][c] - keys[j][col][c]) / (keys[j + 1].t - keys[j].t || 1);
+        if (i === 0) v[c] = sec(0);
+        else if (i === keys.length - 1) v[c] = sec(keys.length - 2);
+        else {
+          const h0 = keys[i].t - keys[i - 1].t;
+          const h1 = keys[i + 1].t - keys[i].t;
+          const d0 = sec(i - 1);
+          const d1 = sec(i);
+          // Weighted harmonic mean of the two secants, weighted by the two
+          // spacing terms — Fritsch-Carlson's tangent for non-uniform keys. The
+          // first version of this line was a plain mean, which put a +0.3 m/s
+          // tangent on a -32 m/s column: the lens stopped dead at 2.35 and then
+          // crouched into the deck.
+          const w1 = 2 * h1 + h0;
+          const w2 = h1 + 2 * h0;
+          v[c] = d0 * d1 <= 0 ? 0 : (w1 + w2) / (w1 / d0 + w2 / d1);
+        }
+      }
+      out.push(v);
+    }
+    return out;
+  };
+  const pos = column("pos");
+  const look = column("look");
+  if (endVel) pos[keys.length - 1] = endVel;
   return { pos, look };
 }
 
@@ -142,7 +178,8 @@ const hermite = (p0: V3, p1: V3, m0: V3, m1: V3, dt: number, u: number): V3 => {
   ];
 };
 
-const TAN = tangents(DESCENT);
+// Set after `RUN` exists, because the descent arrives at the run's own velocity.
+let TAN: { pos: V3[]; look: V3[] };
 
 function descentAt(t: number): { pos: V3; look: V3 } {
   const k = DESCENT;
@@ -210,6 +247,19 @@ export const RUN = {
   turnedBob: 0.65,
   push: { crouch: 0.2, extend: 0.12, hang: 0.08, catch: 0.13, down: 0.07, up: 0.1, land: 0.04 }
 };
+
+/**
+ * The velocity the run band opens with, which is what the descent has to arrive
+ * with: straight down the deck at sprint, with the first bob's rise and the first
+ * sway already under way. Read off the same constants the run reads, so the two
+ * cannot drift apart.
+ */
+const RUN_START_V: V3 = [
+  RUN.sway * Math.PI * RUN.stride,
+  RUN.bob * 2 * Math.PI * RUN.stride,
+  RUN.vmax
+];
+TAN = tangents(DESCENT, RUN_START_V);
 
 /**
  * The deck run, as a pure function of time: one constant 5.5 m/s from the band's
@@ -545,7 +595,13 @@ function eyeFall(body: V3, u: number): { pos: V3; look: V3 } {
   const q = smoother(u);
   // The lens settles from his eyes down to his chest across the fall, so that the
   // exit can start with the height already locked and never move vertically again.
-  const eye: V3 = [body[0], body[1] + EYE + (RIDE_DY - EYE) * q, body[2] + EDGE.lean * (1 - q)];
+  //
+  // It starts from where the tip left it, `EYE - EDGE.drop`, and not from `EYE`:
+  // the lean over the coping is 12 cm of body drop and this function used to drop
+  // it on the first frame of the fall, which is the 10.7 cm step the release seam
+  // carried at 9.700. The height the lens hands over is the height it was given.
+  const y0 = EYE - EDGE.drop;
+  const eye: V3 = [body[0], body[1] + y0 + (RIDE_DY - y0) * q, body[2] + EDGE.lean * (1 - q)];
   // The look comes up across the fall — from the tip's 62 deg down the shaft to
   // level along the wall's normal — on one great circle, monotone, so by the exit
   // there is no pitch left to spend. A falling man watches the wall he left; that

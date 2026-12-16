@@ -153,6 +153,12 @@ function probe(cam, t, h) {
   const awIn = Math.abs(wOf(t - 2 * h) - wOf(t - 3 * h)) / h;
   const awOut = Math.abs(wOf(t + 3 * h) - wOf(t + 2 * h)) / h;
 
+  // The subject's own vertical acceleration, so 4.7 can tell an INHERITED rise
+  // (he is falling or being thrown, and the camera is only riding him) from one
+  // the camera invented. Gate 4.7 allows the first up to g and forbids the second.
+  const bodyY = (x) => (cam(x).body ?? [0, 0, 0])[1];
+  const bodyAccY = (x) => (bodyY(x + h) - 2 * bodyY(x) + bodyY(x - h)) / (h * h);
+
   const cIn = cam(t - h);
   const cOut = cam(t + h);
   const fovRateIn = Math.abs(cam(t - 2 * h).fov - cam(t - 3 * h).fov) / h;
@@ -180,6 +186,8 @@ function probe(cam, t, h) {
     dW: Math.abs(wOut - wIn),
     awIn,
     awOut,
+    bInY: bodyAccY(t - 2 * h),
+    bOutY: bodyAccY(t + 2 * h),
     fovIn: cIn.fov,
     fovOut: cOut.fov,
     dFov: Math.abs(cOut.fov - cIn.fov),
@@ -306,7 +314,7 @@ if (SELFTEST) {
 const M = await import(pathToFileURL(join(process.cwd(), "src/islands/world/cutscene/motion.ts")).href);
 const cam = (t) => {
   const s = M.shotAt(t);
-  return { pos: s.pos, look: s.look, fov: s.fov, roll: s.roll ?? 0 };
+  return { pos: s.pos, look: s.look, fov: s.fov, roll: s.roll ?? 0, body: s.body ?? [0, 0, 0] };
 };
 
 console.log(`seam-c2  ${HZ} Hz   film ${TOTAL.toFixed(3)} s   ${Math.round(TOTAL * FPS)} frames`);
@@ -368,7 +376,9 @@ for (const r of rows) {
   const kPrev = peaks.get(prev.name);
   const aBar = 1.25 * Math.max(kHere.a, kPrev.a);
   const wBar = 1.25 * Math.max(kHere.aw, kPrev.aw);
-  const vert = Math.max(Math.abs(r.aInV[1]), Math.abs(r.aOutV[1]));
+  // Vertical excess is measured against the subject: whatever he is doing
+  // vertically, the camera may do with him.
+  const vert = Math.max(Math.abs(r.aInV[1] - r.bInY), Math.abs(r.aOutV[1] - r.bOutY));
   // A declared cut is the film's ceiling, not a target (skill 4.9): a cut is
   // allowed to jump, so the continuity bars are read as reporting there and the
   // run stops only at the seams the film claims are continuous.
@@ -376,7 +386,7 @@ for (const r of rows) {
     ["4.5 position step <= 1 mm", r.excess <= 1e-3, `${(r.excess * 1000).toFixed(2)} mm (raw step ${r.dPos.toFixed(3)} m)`],
     ["4.6 accel step <= 1.25x beats", r.dA <= aBar, `${r.dA.toFixed(1)} vs ${aBar.toFixed(1)} m/s^2`],
     ["4.8 view-accel step <= 1.25x", r.dW <= wBar, `${r.dW.toFixed(1)} vs ${wBar.toFixed(1)} deg/s`],
-    ["4.7 vertical accel <= g", vert <= 9.81, `${vert.toFixed(2)} m/s^2`],
+    ["4.7 invented vertical accel <= g", vert <= 9.81, `${vert.toFixed(2)} m/s^2 over his own (camera ${r.aOutV[1].toFixed(1)}, his ${r.bOutY.toFixed(1)})`],
     ["fov: no step at a seam", r.dFov <= 0.01, `${r.dFov.toFixed(3)} deg`]
   ];
   const isCut = CUTS.has(Number(r.t.toFixed(3)));
