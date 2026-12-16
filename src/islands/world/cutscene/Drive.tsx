@@ -190,7 +190,7 @@ export function Drive(): null {
     };
   }, [gl]);
 
-  useFrame((state, raw) => {
+  useFrame((_state, raw) => {
     const dt = Math.min(raw, 0.05);
     const f = forced.current;
     const docVh = mode.current === "crash" || landed.current ? DOC_AFTER : DOC_BEFORE;
@@ -227,6 +227,10 @@ export function Drive(): null {
       const pos = spring.current.p;
       if (pos < BAND_VH.lead) {
         t = (pos / BAND_VH.lead) * T.watch;
+      } else if (pos >= DOC_BEFORE && landed.current) {
+        // Only reachable once the landing has grown the document: the street
+        // runs on the scroll the crash hands back.
+        t = Math.min(TOTAL_S - 1 / FPS, T.street + ((pos - DOC_BEFORE) / BAND_VH.street) * (TOTAL_S - T.street));
       } else {
         // The fall is held: the wheel's overflow advances it, and its end is
         // the last fall frame. Scrolling more never lands him.
@@ -274,7 +278,7 @@ export function Drive(): null {
     gl.info.reset();
 
     fps.current.n += 1;
-    const now = state.clock.elapsedTime;
+    const now = performance.now() / 1000;
     if (now - fps.current.at > 0.5) {
       fps.current.value = Math.round(fps.current.n / (now - fps.current.at));
       fps.current = { at: now, n: 0, value: fps.current.value };
