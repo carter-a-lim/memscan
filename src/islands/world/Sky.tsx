@@ -51,6 +51,11 @@ export function Sky() {
   }, []);
 
   return (
+    <>
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -900]}>
+      <planeGeometry args={[12000, 12000]} />
+      <meshBasicMaterial color={RAMP.K0.base} toneMapped={false} side={DoubleSide} />
+    </mesh>
     <group position={[0, 0, -2200]}>
       {strips.map((s, i) => (
         <mesh key={`sky-${i}`} position={[s.x, s.y, 0]}>
@@ -59,5 +64,6 @@ export function Sky() {
         </mesh>
       ))}
     </group>
+    </>
   );
 }

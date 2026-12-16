@@ -5,6 +5,7 @@ import {
   Group,
   Mesh,
   MeshNormalMaterial,
+  Fog,
   OrthographicCamera,
   PlaneGeometry,
   Scene,
@@ -17,6 +18,7 @@ import { ORBIT_ALT } from "./descent";
 import { Layers } from "./Layers";
 import { Blocks } from "./Blocks";
 import { Sky } from "./Sky";
+import { RAMP } from "./manifest";
 import { Heroes, hullWidth } from "./Heroes";
 import { Rain } from "./Rain";
 import { Descent } from "../city/Descent";
@@ -189,6 +191,10 @@ export default function WorldStage() {
         gl={{ antialias: true, alpha: true, stencil: false, depth: true, powerPreference: "high-performance" }}
         onCreated={({ gl, scene, camera }) => {
           gl.setClearColor(0x000000, 0);
+          // Magenta aerial perspective from the palette's own mid rung: it is
+          // what closes the gap between the city's far edge and the top of a
+          // downward-pitched frame, where nothing in view is sky.
+          scene.fog = new Fog(RAMP.S1.base, 400, 1700);
           if (gl.extensions.has("KHR_parallel_shader_compile")) {
             void gl.compileAsync(scene, camera).catch(() => undefined);
           }
