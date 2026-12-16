@@ -65,6 +65,7 @@ import { Signage } from "./Signage";
 import { Figure } from "./Figure";
 import { Fall } from "./Fall";
 import { Crash } from "./Crash";
+import { SideStreet } from "./SideStreet";
 import { HoloPanel } from "./HoloPanel";
 
 /** What the capture harness reads. One object, no DOM scraping. */
@@ -196,6 +197,7 @@ function Rig() {
   useFrame((frame, rawDelta) => {
     const delta = Math.min(rawDelta, 0.1);
     const cam = camera as PerspectiveCamera;
+    live.camera = cam;
     if (cam.fov !== 50) {
       cam.fov = 50;
       cam.updateProjectionMatrix();
@@ -356,6 +358,7 @@ function Set() {
       <Figure />
       <Fall />
       <Crash />
+      <SideStreet />
     </>
   );
 }

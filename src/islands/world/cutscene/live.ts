@@ -27,6 +27,8 @@ export interface Live {
   landed: boolean;
   /** Seconds into the crash timeline. */
   crashT: number;
+  /** The lens, published for the DOM surfaces that project onto world quads. */
+  camera: unknown;
 }
 
 export const live: Live = {
@@ -40,5 +42,6 @@ export const live: Live = {
   passed: 0,
   passing: null,
   landed: false,
-  crashT: 0
+  crashT: 0,
+  camera: null
 };

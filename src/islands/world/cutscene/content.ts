@@ -7,7 +7,7 @@
  * are facts from the models and are never placeholders.
  */
 
-export type Kind = "fact" | "rule" | "credit" | "project";
+export type Kind = "fact" | "rule" | "credit" | "project" | "story";
 
 export interface Item {
   id: string;
@@ -103,5 +103,44 @@ export const SIGNAGE_ITEMS = CONTENT.slice(0, 2);
 
 /** Beat 3's stream: nine items, one per 60 m of descent from 540 m down. */
 export const STREAM = CONTENT.map((item, i) => ({ ...item, altM: 540 - i * 60 }));
+
+/**
+ * The side street. Two kinds of thing stand in it: side quests, which are signs,
+ * and up to three storefronts, which are facades that open a story in the panel.
+ * No interiors: a storefront is a lit doorway and a sign, and that is the whole
+ * of it.
+ */
+const QUESTS: Array<Omit<Item, "todo">> = [
+  { id: "quest-one", kind: "fact", line: "" },
+  { id: "quest-two", kind: "fact", line: "" },
+  { id: "quest-three", kind: "fact", line: "" }
+];
+
+export const SIDE_QUESTS: Item[] = QUESTS.map((item) => ({ ...item, todo: owed(item.line) }));
+
+/** A story: a heading, three short paragraphs and one image. All Carter's. */
+export interface Story {
+  id: string;
+  heading: string;
+  paragraphs: [string, string, string];
+  image: string | null;
+  todo: boolean;
+}
+
+const story = (id: string, heading: string): Story => ({
+  id,
+  heading,
+  paragraphs: ["", "", ""],
+  image: null,
+  todo: owed(heading)
+});
+
+export const STORIES: Story[] = [
+  story("story-market", "Mustang Market"),
+  story("story-storefront-two", ""),
+  story("story-storefront-three", "")
+];
+
+export const storyById = (id: string) => STORIES.find((s) => s.id === id) ?? null;
 
 export const byId = (id: string) => [...CONTENT, ...PROJECTS].find((i) => i.id === id) ?? null;
