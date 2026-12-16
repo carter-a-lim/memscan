@@ -53,6 +53,13 @@ const reports = [];
 for (const [clip, t, dist] of SHOTS) {
   const url = `${base}/character?clip=${clip}&t=${t}&dist=${dist}`;
   await page.goto(url, { waitUntil: "networkidle" });
+  // Astro's dev toolbar is a rounded pill with four icons at the bottom of the
+  // frame. It is development chrome, and evidence with development chrome in it
+  // cannot be shown to a person or compared against another build. Hiding it
+  // here rather than in the astro config keeps the fix where the defect is: this
+  // harness. Capturing the built dist through `astro preview` avoids it
+  // entirely, which is what the run in the report does.
+  await page.addStyleTag({ content: "astro-dev-toolbar,.character-hud{display:none!important}" });
   // The GLB is 108 KiB and Meshopt-decoded; wait for a mesh to exist rather
   // than for a timer, then give the first frames of the mixer somewhere to go.
   await page.waitForFunction(() => {
