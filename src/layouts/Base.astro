@@ -25,6 +25,14 @@ const {
   skipTo = "#stations",
   skipLabel = "Skip to the record"
 } = Astro.props;
+
+// Crawlers and unfurlers do not resolve relative image or canonical URLs, so
+// both are made absolute here. The host is still the GitHub Pages origin until
+// Carter names a domain; when he does, `site` in astro.config.mjs is the one
+// place it changes.
+const origin = Astro.site ?? new URL(Astro.url.origin);
+const canonical = new URL(Astro.url.pathname, origin).href;
+const card = new URL(withBase("/og.jpg"), origin).href;
 ---
 
 <!doctype html>
@@ -46,7 +54,7 @@ const {
           rel="preload"
           as="image"
           href={withBase("/poster.jpg")}
-          imagesrcset={withBase("/poster-mobile.jpg") + " 900w, " + withBase("/poster.jpg") + " 1400w"}
+          imagesrcset={withBase("/poster-mobile.jpg") + " 900w, " + withBase("/poster.jpg") + " 1600w"}
           imagesizes="100vw"
           fetchpriority="high"
         />
@@ -54,15 +62,23 @@ const {
         <link rel="preload" as="font" type="font/woff2" href={withBase("/fonts/chakra-petch-latin-700-normal.woff2")} crossorigin="anonymous" />
       </>
     ) : null}
-    <link rel="apple-touch-icon" href={withBase("/favicon.svg")} />
+    <link rel="apple-touch-icon" href={withBase("/apple-touch-icon.png")} sizes="180x180" />
+    <link rel="canonical" href={canonical} />
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="MEMSCAN" />
+    <meta property="og:url" content={canonical} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
-    <meta property="og:image" content={withBase("/og.jpg")} />
+    <meta property="og:image" content={card} />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The descent at 380 m: a district of lit towers under a violet smog sky, an avenue of sodium light running to the horizon." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
-    <meta name="twitter:image" content={withBase("/og.jpg")} />
+    <meta name="twitter:image" content={card} />
+    <meta name="twitter:image:alt" content="The descent at 380 m: a district of lit towers under a violet smog sky, an avenue of sodium light running to the horizon." />
     <script is:inline>
       (function () {
         var r = document.documentElement;
