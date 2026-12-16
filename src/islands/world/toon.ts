@@ -104,14 +104,15 @@ const MASS_FRAGMENT = /* glsl */ `
 
     // Hard terminator: three flat steps of the RAMP triple, never smoothed.
     // Art direction beats physics here. The roof is the light step, the
-    // camera-facing facade is the base step, and the sides split on the fixed
-    // upper-left key (left side base, right side shade). A corner mass seen
-    // from its left therefore reads light roof / base facade / shade flank,
-    // three RAMP faces with no gradient between them.
+    // camera-facing facade is the base step, and the flanks split on the fixed
+    // upper-left key: the left face catches the key, the right face falls into
+    // shade. A corner mass seen from its left therefore reads light roof /
+    // base facade / shade flank, three RAMP faces with no gradient between
+    // them, while a level street still gets a lit canyon wall.
     float band;
     if (n.y > 0.45) band = 2.0;
     else if (abs(n.z) > 0.55) band = 1.0;
-    else band = d >= 0.04 ? 1.0 : 0.0;
+    else band = d >= 0.04 ? 2.0 : 0.0;
     vec3 col = band == 2.0 ? uLight : (band == 1.0 ? uBase : uShade);
 
     // Screen-space Ben-Day: cell fixed in 1440-reference pixels so distance
