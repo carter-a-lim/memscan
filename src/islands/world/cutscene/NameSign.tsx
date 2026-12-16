@@ -30,6 +30,16 @@ const litSlot = emitter(NEON.sodium);
 const URL = withBase("/models/sign-carter-lim.glb");
 
 /**
+ * The line under the name, which Carter has not written yet.
+ *
+ * TODO(carter): the subtitle. While it is empty the holder is not drawn at all —
+ * the glb's second primitive is the holder in slot `L3`, and a mass on a mass
+ * board still draws its own outline through the ink pass, which reads as a broken
+ * placeholder rather than a sign waiting for its second line.
+ */
+const SUB_LINE = "";
+
+/**
  * A glb's slots arrive as materials by name, and a mesh may carry them as an
  * array rather than one — read one and the whole name is dressed as mass, which
  * looks exactly like a sign with its lights off.
@@ -39,7 +49,7 @@ const URL = withBase("/models/sign-carter-lim.glb");
  * (a memo re-run, a reloaded cache) would otherwise see nothing and dress every
  * letter as mass.
  */
-function dress(root: Object3D): Object3D {
+function dress(root: Object3D, holder: boolean): Object3D {
   const slotOf = (material: object | null | undefined): string => {
     const m = material as { name?: string; userData?: { slot?: string } } | null | undefined;
     if (!m) return "";
@@ -54,6 +64,8 @@ function dress(root: Object3D): Object3D {
       ? mesh.material.map(slotOf)
       : [slotOf(mesh.material)]);
     mesh.material = Array.isArray(mesh.material) ? slots.map(pick) : pick(slots[0]);
+    // The holder is the mass primitive; the lettering is the lit one.
+    if (!holder && !slots.some((slot) => /LIT/i.test(slot))) mesh.visible = false;
   });
   return root;
 }
@@ -74,7 +86,7 @@ function Letters() {
     // rejects it, and a silent reject looks exactly like a missing asset.
     loader.setMeshoptDecoder(MeshoptDecoder);
   }) as GLTF;
-  const scene = useMemo(() => dress(gltf.scene), [gltf]);
+  const scene = useMemo(() => dress(gltf.scene, SUB_LINE.trim().length > 0), [gltf]);
   const cy = (SIGN.board.y0 + SIGN.board.y1) / 2;
   // The letters are authored facing +z and the camera looks down +z, so the
   // face has to be turned to the lens or the name reads mirrored from behind.
