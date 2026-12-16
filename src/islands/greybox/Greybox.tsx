@@ -43,6 +43,8 @@ const GREY = {
 };
 
 const BAND = { lead: 830, fall: 1400, street: 260 };
+/** Seconds the recorder gives each band when it steps the sequence itself. */
+const SPAN = { fall: 13.5, street: 2.6 };
 
 /** The descent, splined: one path, tangents shared with the run it hands to. */
 const DESCENT: CamKey[] = SHOTS.filter((k) => k.id === "drop-in" || k.id === "settle").map((k) => ({ t: k.t, pos: k.pos, look: k.look }));
@@ -66,6 +68,10 @@ export interface Stats {
   feed: (px: number) => void;
   land: () => void;
   sample?: (t: number) => unknown;
+  step?: (t: number | null) => void;
+  timeline?: { seconds: number; lead: number; fall: number; crash: number; street: number };
+  telemetry?: () => Record<string, unknown>;
+  frame?: Record<string, unknown>;
 }
 
 export const stats: Stats = {
@@ -404,6 +410,7 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
   const crashT = useRef(0);
   const bobPh = useRef(0);
   const track = useRef(new CamTrack(DESCENT));
+  const forced = useRef<number | null>(null);
   const leadAtRef = useRef<(t: number) => { pos: [number, number, number]; look: [number, number, number]; fov: number; roll: number; pose: Pose; body: [number, number, number] }>(() => ({ pos: [0, 0, 0], look: [0, 0, -1], fov: 50, roll: 0, pose: "hide", body: [0, 0, 0] }));
   const speed = useRef(0);
   const extra = useRef(0);
@@ -423,6 +430,11 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
     };
     stats.land = land;
     stats.sample = (tt: number) => leadAtRef.current(tt);
+    stats.timeline = { seconds: AT.fallStart + SPAN.fall + AT.crash + SPAN.street, lead: AT.fallStart, fall: SPAN.fall, crash: AT.crash, street: SPAN.street };
+    stats.step = (tt: number | null) => {
+      forced.current = tt;
+    };
+    stats.telemetry = () => ({ ...(stats.frame ?? {}) });
     window.__greybox = stats;
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() === "l") land();
@@ -524,7 +536,32 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
     const dt = Math.min(raw, 0.05);
     const docVh = mode.current === "street" || mode.current === "crash" ? TOTAL_DOC : BAND.lead + BAND.fall;
     document.documentElement.style.setProperty("--doc-vh", `${docVh}vh`);
-    const pos = clamp((window.scrollY / window.innerHeight) * 100, 0, docVh);
+    // Deterministic capture: when a sequence time is forced, every band is
+    // derived from it and nothing waits on wall time or on a scroll event.
+    const f = forced.current;
+    if (f !== null) {
+      if (f < AT.fallStart) {
+        mode.current = "lead";
+      } else if (f < AT.fallStart + SPAN.fall) {
+        mode.current = "fall";
+      } else if (f < AT.fallStart + SPAN.fall + AT.crash) {
+        mode.current = "crash";
+        crashT.current = f - AT.fallStart - SPAN.fall;
+      } else {
+        mode.current = "street";
+      }
+    }
+    const forcedPos =
+      f === null
+        ? null
+        : f < AT.fallStart
+          ? (f / AT.fallStart) * BAND.lead
+          : f < AT.fallStart + SPAN.fall
+            ? BAND.lead + ((f - AT.fallStart) / SPAN.fall) * BAND.fall
+            : f < AT.fallStart + SPAN.fall + AT.crash
+              ? BAND.lead + BAND.fall
+              : BAND.lead + BAND.fall + ((f - AT.fallStart - SPAN.fall - AT.crash) / SPAN.street) * BAND.street;
+    const pos = forcedPos ?? clamp((window.scrollY / window.innerHeight) * 100, 0, docVh);
 
     let camPos: [number, number, number] = [0, 0, 0];
     let camLook: [number, number, number] = [0, 0, -1];
@@ -535,7 +572,7 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
     let camRoll = 0;
 
     if (mode.current === "crash") {
-      crashT.current = Math.min(AT.crash, crashT.current + dt);
+      crashT.current = forced.current !== null ? Math.min(AT.crash, crashT.current) : Math.min(AT.crash, crashT.current + dt);
       band = "crash";
       const t = crashT.current;
       let i = 1;
@@ -545,8 +582,10 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       const f = b.t === a.t ? 0 : clamp((t - a.t) / (b.t - a.t));
       const e = 0.5 - 0.5 * Math.cos(Math.PI * f);
       const mix = (u: number[], w: number[]) => [u[0] + (w[0] - u[0]) * e, u[1] + (w[1] - u[1]) * e, u[2] + (w[2] - u[2]) * e] as [number, number, number];
-      camPos = mix(a.pos, b.pos);
+      camPos = addDrift(mix(a.pos, b.pos), t);
       camLook = mix(a.look, b.look);
+      // A held composition is still a held breath: it keeps creeping forward.
+      camPos[2] += t * 0.45;
       // The lens taking the floor, 0.12 s of it.
       if (t > 1.4 && t < 1.52) camPos[1] += Math.sin((t - 1.4) * 180) * 0.06 * (1 - (t - 1.4) / 0.12);
       pose = t < 2.4 ? "fall" : t < 3.3 ? "splat" : t < 3.9 ? "keel" : t < 4.3 ? "sit" : "up";
@@ -567,7 +606,7 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       bodyPos = [-10, alt, z];
       pose = "fall";
       const ride = rideFall(bodyPos);
-      camPos = ride.pos;
+      camPos = addDrift(ride.pos, tRef.current + u * 12);
       camLook = ride.look;
       band = "fall";
       void BEATS;
@@ -645,6 +684,14 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
     stats.look = camLook.map((n) => Math.round(n * 10) / 10);
     stats.roll = Math.round((camRoll * 180) / Math.PI * 10) / 10;
     stats.fov = fov;
+    stats.frame = {
+      t: tRef.current,
+      band,
+      pose,
+      pos: [camera.position.x, camera.position.y, camera.position.z].map((n) => Math.round(n * 1000) / 1000),
+      rot: [camera.rotation.x, camera.rotation.y, camera.rotation.z].map((n) => Math.round(n * 10000) / 10000),
+      fov: Math.round(camera.fov * 100) / 100
+    };
     stats.calls = gl.info.render.calls;
     stats.n = (stats.n ?? 0) + 1;
     const now = state.clock.elapsedTime;
