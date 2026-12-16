@@ -1,6 +1,6 @@
 import { ShaderMaterial, Vector3 } from "three";
 import { NEON, RAMP } from "../world/manifest";
-import { toRaw } from "../world/toon";
+import { BARREL, BARREL_GLSL, toRaw } from "../world/toon";
 
 /**
  * The figure's material: the city's mass shader, made to follow a skeleton.
@@ -46,6 +46,7 @@ const SRGB_GLSL = /* glsl */ `
 `;
 
 const VERTEX = /* glsl */ `
+  ${BARREL_GLSL}
   #include <common>
   #include <skinning_pars_vertex>
 
@@ -67,6 +68,7 @@ const VERTEX = /* glsl */ `
     #include <begin_vertex>
     #include <skinning_vertex>
     #include <project_vertex>
+    gl_Position = barrelProject(gl_Position);
 
     vN = normalize(normalMatrix * objectNormal);
     vL = normalize((viewMatrix * vec4(uLightWorld, 0.0)).xyz);
@@ -164,6 +166,7 @@ export function characterMass(family: "L3" | "L4", opts: { rim?: string | null }
       uToneShadow: { value: TONE.shadow },
       uCellRef: { value: 2.9 },
       uPxScale: { value: 1 },
+      uBarrel: BARREL,
       uToLinear: { value: 0 }
     },
     vertexShader: VERTEX,
@@ -192,9 +195,11 @@ export function characterEmit(hex: string, opts: { scan?: boolean } = {}) {
       uColor: { value: toRaw(hex) },
       uScan: { value: opts.scan ? 1 : 0 },
       uPxScale: { value: 1 },
+      uBarrel: BARREL,
       uToLinear: { value: 0 }
     },
     vertexShader: /* glsl */ `
+      ${BARREL_GLSL}
       #include <common>
       #include <skinning_pars_vertex>
       void main() {
@@ -202,6 +207,7 @@ export function characterEmit(hex: string, opts: { scan?: boolean } = {}) {
         #include <begin_vertex>
         #include <skinning_vertex>
         #include <project_vertex>
+        gl_Position = barrelProject(gl_Position);
       }
     `,
     fragmentShader: /* glsl */ `

@@ -54,6 +54,43 @@ export const toRaw = (hex: string) => {
  *  or the far edge of the plan draws a line across the frame. */
 export const FOG_COLOR = { value: toRaw(SKY.fog) };
 
+/**
+ * The fishbowl, in the vertex stage.
+ *
+ * A wide lens bends the world, not the screen: the mass geometry curves at the
+ * edges of the frame while every screen-space quantity — the Ben-Day halftone,
+ * the ink stroke, the chroma split — is computed off `gl_FragCoord` and stays
+ * exactly where it was. A post-pass resample bends the lattice with the image
+ * (measured: 4.05/4.05 px → 4.78/4.22 px, axis 45° → 19°), which reads as a
+ * stretched screen rather than a lens.
+ *
+ * Clip-space radial gain, zero on the axis and `1 + uBarrel` at a corner
+ * (r^2 = 2 in ndc), so `uBarrel` is the fractional outward scale at the corner.
+ * Vertices behind the lens are left alone: there is no ndc to scale.
+ */
+export const BARREL_GLSL = /* glsl */ `
+  uniform float uBarrel;
+  vec4 barrelProject(vec4 clip) {
+    if (uBarrel <= 0.0001 || clip.w <= 0.0) return clip;
+    vec2 ndc = clip.xy / clip.w;
+    ndc *= 1.0 + uBarrel * 0.5 * dot(ndc, ndc);
+    return vec4(ndc * clip.w, clip.z, clip.w);
+  }
+`;
+
+/**
+ * One strength for every program that draws in the world, so two passes cannot
+ * disagree about where a silhouette is. `Post` writes it from the live camera
+ * before each frame; nobody else has to remember.
+ */
+export const BARREL = { value: 0 };
+
+/**
+ * `beats.ts`'s `warpAt` curve re-expressed off the camera's own fov: 0 at the
+ * descent's 50° and the ceiling only through the fishbowl's 100°.
+ */
+export const barrelForFov = (fov: number) => Math.max(0, Math.min(0.16, ((fov - 50) / 24) * 0.16));
+
 const raw = (hex: string) => {
   const r = parseInt(hex.slice(1, 3), 16) / 255;
   const g = parseInt(hex.slice(3, 5), 16) / 255;
@@ -71,6 +108,7 @@ const SRGB_GLSL = /* glsl */ `
 `;
 
 const MASS_VERTEX = /* glsl */ `
+  ${BARREL_GLSL}
   uniform vec3 uLightWorld;
   // (is a massing volume, its top in local units, its building's lit figure).
   // A geometry without the attribute reads zero, so nothing that is not a
@@ -95,7 +133,7 @@ const MASS_VERTEX = /* glsl */ `
     vWorldN = normalize(mat3(modelMatrix) * normal);
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vFogDepth = -mv.z;
-    gl_Position = projectionMatrix * mv;
+    gl_Position = barrelProject(projectionMatrix * mv);
   }
 `;
 
@@ -577,6 +615,7 @@ export function massMaterial(family: MassFamily | "L3" | "L4" | TriBand, opts: M
       uFogNear: { value: 400 },
       uFogFar: { value: 1700 },
       uFogOn: { value: 0 },
+      uBarrel: BARREL,
       uFacadeOn: { value: opts.facade === false ? 0 : 1 },
       uBay: { value: new Vector2(BAY_UNITS, FLOOR_UNITS) },
       uPane: { value: new Vector3(0.14, 0.10, 0.10) },
@@ -608,6 +647,7 @@ export function isMassMaterial(material: Material | Material[] | null | undefine
 }
 
 const LEGACY_VERTEX = /* glsl */ `
+  ${BARREL_GLSL}
   uniform vec3 uLightWorld;
   varying vec3 vN;
   varying vec3 vL;
@@ -617,7 +657,7 @@ const LEGACY_VERTEX = /* glsl */ `
     vL = normalize((viewMatrix * vec4(uLightWorld, 0.0)).xyz);
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vFogDepth = -mv.z;
-    gl_Position = projectionMatrix * mv;
+    gl_Position = barrelProject(projectionMatrix * mv);
   }
 `;
 
@@ -670,6 +710,7 @@ export function bandedMaterial(bands: TriBand, rim: string | null): ShaderMateri
       uLight: { value: light },
       uRim: { value: rim ? raw(rim) : new Vector3() },
       uRimOn: { value: rim ? 1 : 0 },
+      uBarrel: BARREL,
       uToLinear: { value: 0 },
       fogColor: { value: raw(RAMP.S1.base) },
       fogNear: { value: 0 },
