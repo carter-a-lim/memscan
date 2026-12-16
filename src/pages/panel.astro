@@ -1,0 +1,227 @@
+---
+import Base from "../layouts/Base.astro";
+import { PROJECTS, STORIES, TOWER_LABEL } from "../islands/world/cutscene/content";
+import { buildPayload } from "../islands/panel/payload";
+
+// The panel's own route. Every mode opens from here, with the registry's real
+// names and heights and TODO(carter) everywhere Carter's words go, so the four
+// modes can be read, keyboarded and photographed without a cutscene around them.
+const TABS = ["dossier", "loadout", "achievements", "links"] as const;
+---
+
+<Base
+  title="MEMSCAN — the panel"
+  description="One surface, four modes: the bio off the wrist, a project's case study, a storefront's story, and the menu."
+>
+  <main class="pnlpage">
+    <header class="pnlpage-head">
+      <p class="pnlpage-kicker">memscan · the panel</p>
+      <h1>The panel</h1>
+      <p class="pnlpage-lede">
+        One flat surface carries everything the site says in words. <kbd>E</kbd> opens the menu from anywhere, <kbd>esc</kbd> closes,
+        and focus comes back to whatever opened it.
+      </p>
+      <div class="pnlpage-row">
+        <button type="button" data-panel-open="bio">bio — the wrist readout</button>
+        <button type="button" data-panel-open="menu">menu — <kbd>E</kbd></button>
+      </div>
+    </header>
+
+    <section class="pnlpage-sec" aria-labelledby="sec-case">
+      <h2 id="sec-case">case — a tower in the street</h2>
+      <ul class="pnlpage-list">
+        {
+          PROJECTS.map((project) => (
+            <li>
+              <button type="button" data-panel-open="case" data-panel-id={project.id}>
+                {TOWER_LABEL[project.id]}
+                <span class="pnlpage-sub">{project.sub}</span>
+              </button>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section class="pnlpage-sec" aria-labelledby="sec-story">
+      <h2 id="sec-story">story — a storefront shutter in the alley</h2>
+      <ul class="pnlpage-list">
+        {
+          STORIES.map((story) => (
+            <li>
+              <button type="button" data-panel-open="story" data-panel-id={story.id}>
+                {story.heading || "unnamed storefront"}
+                <span class="pnlpage-sub">{story.id}</span>
+              </button>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section class="pnlpage-sec" aria-labelledby="sec-menu">
+      <h2 id="sec-menu">menu — four tabs</h2>
+      <div class="pnlpage-row">
+        {
+          TABS.map((tab) => (
+            <button type="button" data-panel-open="menu" data-panel-tab={tab}>
+              {tab}
+            </button>
+          ))
+        }
+      </div>
+    </section>
+
+    <section class="pnlpage-sec pnlpage-notes" aria-labelledby="sec-notes">
+      <h2 id="sec-notes">what it does</h2>
+      <ul>
+        <li><kbd>E</kbd> opens the menu from anywhere that is not a text field; <kbd>esc</kbd> closes any mode.</li>
+        <li>Focus is trapped inside the three dialog modes and returns to the control that opened them.</li>
+        <li>The bio is not a dialog: it is a wrist readout, it never takes focus, and it never stops the fall.</li>
+        <li>The world behind keeps running. Nothing here scroll-locks the page; the panel's own body is the only thing that scrolls.</li>
+        <li>The page never renders this surface until something asks for it — the route is a document first.</li>
+      </ul>
+    </section>
+  </main>
+
+  {/* The registry, serialized on the server so the panel's chunk carries no
+      import of the cutscene's own code and first paint stays byte-identical. */}
+  <script type="application/json" id="panel-data" set:html={JSON.stringify(buildPayload())}></script>
+
+  <script>
+    import { bootPanel } from "../islands/panel/boot";
+    bootPanel();
+  </script>
+</Base>
+
+<style>
+  :root {
+    --pnlpage-paper: #fff4dc;
+    --pnlpage-hair: rgba(255, 244, 220, 0.14);
+  }
+
+  html,
+  body {
+    background: #05060f;
+  }
+
+  .pnlpage {
+    max-width: 46ch;
+    margin: 0 auto;
+    padding: 64px var(--gut) 120px;
+    color: var(--pnlpage-paper);
+    font-family: "Chakra Petch", "Bahnschrift", "Segoe UI", sans-serif;
+    font-size: 15px;
+    line-height: 1.55;
+  }
+
+  .pnlpage-kicker {
+    margin: 0 0 10px;
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    color: #ffc24a;
+  }
+
+  h1 {
+    margin: 0 0 14px;
+    font-size: 34px;
+    line-height: 1;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    text-shadow:
+      2px 0 rgba(53, 224, 224, 0.5),
+      -2px 0 rgba(255, 42, 90, 0.5);
+  }
+
+  .pnlpage-lede {
+    margin: 0 0 20px;
+    color: rgba(255, 244, 220, 0.8);
+  }
+
+  .pnlpage-sec {
+    margin-top: 36px;
+    padding-top: 18px;
+    border-top: 1px solid var(--pnlpage-hair);
+  }
+
+  h2 {
+    margin: 0 0 12px;
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0.06em;
+    color: rgba(255, 244, 220, 0.55);
+  }
+
+  .pnlpage-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .pnlpage-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 2px;
+  }
+
+  .pnlpage-list button {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    width: 100%;
+    text-align: left;
+  }
+
+  .pnlpage-sub {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 11px;
+    color: rgba(255, 244, 220, 0.45);
+  }
+
+  button {
+    appearance: none;
+    min-height: 38px;
+    padding: 8px 14px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--pnlpage-paper);
+    background: #0b0a16;
+    border: 1px solid var(--pnlpage-hair);
+    cursor: pointer;
+    transition: border-color 160ms cubic-bezier(0.22, 0.61, 0.36, 1);
+  }
+
+  button:hover {
+    border-color: rgba(255, 244, 220, 0.4);
+  }
+
+  button:focus-visible {
+    outline: 2px solid #35e0e0;
+    outline-offset: 2px;
+  }
+
+  kbd {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 11px;
+    padding: 1px 5px;
+    border: 1px solid var(--pnlpage-hair);
+    color: #ffc24a;
+  }
+
+  .pnlpage-notes ul {
+    margin: 0;
+    padding-left: 18px;
+    color: rgba(255, 244, 220, 0.72);
+  }
+
+  .pnlpage-notes li + li {
+    margin-top: 6px;
+  }
+</style>
