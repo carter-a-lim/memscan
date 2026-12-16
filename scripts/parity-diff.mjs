@@ -21,7 +21,7 @@
 import { chromium } from "playwright";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { assertRegionMatchesGates, diffPair, openRuler } from "./parity/measure.mjs";
+import { assertRegionMatchesGates, diffPair, openRuler, regionFor } from "./parity/measure.mjs";
 
 const argv = (() => {
   const out = {};
@@ -44,10 +44,17 @@ if (!baseDir || !candDir) {
   process.exit(1);
 }
 
-const region = await assertRegionMatchesGates();
+await assertRegionMatchesGates();
 const read = async (dir) => JSON.parse(await readFile(join(dir, "summary.json"), "utf8"));
 const base = await read(baseDir);
 const cand = await read(candDir);
+// The region is the gates' predicate applied to the frame being compared, so the
+// three sizes the crew gate names are all measured on their own box.
+if (base.viewport.width !== cand.viewport.width || base.viewport.height !== cand.viewport.height) {
+  console.log(`size mismatch: base ${base.viewport.width}x${base.viewport.height}, candidate ${cand.viewport.width}x${cand.viewport.height}`);
+  process.exit(1);
+}
+const region = regionFor(base.viewport.width, base.viewport.height);
 
 const runs = (summary) => {
   const byRep = new Map();
