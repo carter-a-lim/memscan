@@ -23,10 +23,11 @@
  *   halftone     the Ben-Day lattice on his shaded band, and its absence on
  *                the lit one
  *
- * `?mat=plain` gives the body the mass material the tree hands out today
- * (`kit.mass`, no skinning chunks): the beauty pass then draws the bind pose
- * while the prepass, which three skins from the object, draws the deformed one.
- * That pair is the failure the gate exists to catch, and it is measured too.
+ * `?mat=plain` and the default `?mat=skin` both mount the mass program as it
+ * ships, because `kit.mass` now skins (`MASS_VERTEX` splices three's skinning
+ * chunks). The plain row is kept as the variant that used to draw the bind pose
+ * under a posed prepass, so the gate still measures the product rather than a
+ * corrected copy of it.
  *
  * `?pose=stand` is the near-straight reference; `?figure=off` drops the body;
  * `?mask=1` draws the frame back at 4x with its masks on it.
@@ -83,47 +84,12 @@ export const GATE_YAW = 0.52;
 
 const FIGURE = "/models/character-carter.glb";
 
-/** `kit.mass` as it ships: no skinning chunks, so a SkinnedMesh stays in bind pose. */
-function plainMass(step: "L3" | "L4") {
-  return mass(step);
-}
-
 /**
- * The same mass program with three's skinning chunks spliced into its vertex
- * stage. `figure/skin.ts` attempts this and declares `transformed` as a `vec4`,
- * which `skinning_vertex` then assigns a `vec3` to — it does not compile, and
- * it is mounted nowhere, so the gate carries its own corrected copy rather than
- * patching another owner's file.
+ * Both URL variants mount `kit.mass` as it ships. `?mat=plain` used to select a
+ * hand-patched copy with no skinning; the splice now lives in `toon.ts`'s
+ * `MASS_VERTEX`, so the plain row is the gate measuring the shipped program —
+ * and it is the row that used to draw a bind pose under a posed prepass.
  */
-function skinnedMass(step: "L3" | "L4") {
-  const material = mass(step) as ShaderMaterial;
-  const source = material.vertexShader;
-  if (!source.includes("vec4(position, 1.0)")) {
-    console.warn("[ink-gate] mass vertex program changed shape; skinning patch did not apply");
-    return material;
-  }
-  material.vertexShader = [
-    "#include <skinning_pars_vertex>",
-    source
-      .replace(
-        "void main() {",
-        [
-          "void main() {",
-          "  vec3 objectNormal = vec3( normal );",
-          "  vec3 transformed = vec3( position );",
-          "  #include <skinbase_vertex>",
-          "  #include <skinning_vertex>",
-          "  #include <skinnormal_vertex>"
-        ].join("\n")
-      )
-      .replaceAll("position.y", "transformed.y")
-      .replaceAll("vec4(position, 1.0)", "vec4(transformed, 1.0)")
-      .replaceAll("normalMatrix * normal", "normalMatrix * objectNormal")
-      .replaceAll("mat3(modelMatrix) * normal", "mat3(modelMatrix) * objectNormal")
-  ].join("\n");
-  return material;
-}
-
 type MatMode = "skin" | "plain";
 
 interface Body {
@@ -135,7 +101,7 @@ interface Body {
 }
 
 /** One character load, materials by slot name, clips by name, nothing retimed. */
-function buildBody(scene: Group, mat: MatMode): Body {
+function buildBody(scene: Group): Body {
   const meshes: Mesh[] = [];
   const bones: Record<string, Object3D> = {};
   scene.traverse((o) => {
@@ -147,7 +113,7 @@ function buildBody(scene: Group, mat: MatMode): Body {
     const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const swapped = list.map((m) => {
       const name = m.name;
-      if (name === "L3" || name === "L4") return mat === "skin" ? skinnedMass(name) : plainMass(name);
+      if (name === "L3" || name === "L4") return mass(name);
       if (name === "LIT") return emitter(NEON.sodium);
       if (name === "RED") return emitter(NEON.magenta);
       if (name === "HOLO") return emitter(NEON.cyan);
@@ -926,7 +892,7 @@ function Backdrop() {
   );
 }
 
-function Figure({ pose, mat, show }: { pose: "run" | "stand"; mat: MatMode; show: boolean }) {
+function Figure({ pose, show }: { pose: "run" | "stand"; show: boolean }) {
   const host = useRef<Group | null>(null);
   const [body, setBody] = useState<Body | null>(null);
 
@@ -938,7 +904,7 @@ function Figure({ pose, mat, show }: { pose: "run" | "stand"; mat: MatMode; show
         FIGURE,
         (g) => {
           if (!alive) return;
-          const built = buildBody(g.scene, mat);
+          const built = buildBody(g.scene);
           built.clips = g.animations;
           built.root.visible = show;
           if (host.current) host.current.add(built.root);
@@ -953,7 +919,7 @@ function Figure({ pose, mat, show }: { pose: "run" | "stand"; mat: MatMode; show
     return () => {
       alive = false;
     };
-  }, [mat, show]);
+  }, [show]);
 
   useFrame(() => {
     if (!body) return;
@@ -1122,7 +1088,7 @@ export default function InkGate() {
     >
       <Aim />
       <Backdrop />
-      {show ? <Figure pose={pose} mat={mat} show={show} /> : null}
+      {show ? <Figure pose={pose} show={show} /> : null}
       <Readout />
       <Post dpr={1} />
     </Canvas>
