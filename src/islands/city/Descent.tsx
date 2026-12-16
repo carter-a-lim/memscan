@@ -10,6 +10,7 @@ import { ALT_SCALE, PLAZA, pitchAt } from "../world/manifest";
 import { offsetAt } from "../world/cards";
 import { LANDING, LAYERS, RAIN_ALT, TIMING } from "../world/manifest";
 import { world } from "../world/state";
+import { warmDone } from "../world/warm";
 
 interface RigDom {
   stations: HTMLElement[];
@@ -43,6 +44,7 @@ export function Descent() {
   const lastK = useRef(-1);
   const lastPanel = useRef<number[]>([9, 9, 9]);
   const ready = useRef(false);
+  const armed = useRef(false);
   const frames = useRef(0);
   const velocity = useRef(0);
 
@@ -268,11 +270,25 @@ export function Descent() {
         root.dataset.frames = String(frames.current);
       }
 
+      // The stage is invisible until this flips, so the city is revealed on a
+      // frame that has already paid for its programs rather than on the one
+      // that builds them: see `warm.ts`. The flip waits for one *drawn* frame
+      // after the warm-up ends, too: the first full-size draw of the scene and
+      // the compositor's first look at the finished canvas are two separate
+      // long tasks, and putting them on the same frame makes one of them.
       if (!ready.current) {
-        ready.current = true;
-        requestAnimationFrame(() => {
-          root.dataset.city = "ready";
-        });
+        if (warmDone()) {
+          if (armed.current) {
+            ready.current = true;
+            requestAnimationFrame(() => {
+              root.dataset.city = "ready";
+            });
+          } else {
+            armed.current = true;
+          }
+        } else {
+          armed.current = false;
+        }
       }
     }
   });

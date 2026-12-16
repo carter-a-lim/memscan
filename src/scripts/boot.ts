@@ -42,6 +42,37 @@ if (root.dataset.mode === "descent") {
   window.addEventListener("keydown", start, { once: true });
 }
 
+/**
+ * The frame the poster has actually been painted.
+ *
+ * Everything after this point — the island's 200 KB, the WebGL context, the
+ * scene's programs — is main-thread work that would otherwise land before the
+ * poster has reached the screen and push the page's largest paint out by half a
+ * second on a throttled phone. The first paint is the page; the city waits for
+ * it rather than competing with it.
+ */
+function painted(): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    try {
+      const observer = new PerformanceObserver(() => {
+        observer.disconnect();
+        finish();
+      });
+      observer.observe({ type: "paint", buffered: true });
+    } catch {
+      /* no paint timing: fall through to the frame below */
+    }
+    requestAnimationFrame(() => requestAnimationFrame(finish));
+    window.setTimeout(finish, 1500);
+  });
+}
+
 async function load() {
   if (!hasWebGL()) {
     stackFallback(new Error("WebGL unavailable"));
@@ -53,6 +84,7 @@ async function load() {
       document.fonts.ready,
       new Promise((resolve) => window.setTimeout(resolve, 1000))
     ]);
+    await painted();
     const { mountCity } = await import("../islands/mount");
     mountCity(document.getElementById("stage"));
   } catch (error) {

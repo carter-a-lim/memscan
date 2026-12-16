@@ -119,8 +119,11 @@ export function City() {
   }, [chunks]);
 
   // Forty-two chunk meshes in one commit is a long task on a throttled main
-  // thread, so they arrive in small batches: a chunk that is not mounted yet is
-  // a chunk that was not there a frame ago.
+  // thread, so they arrive one at a time: a chunk that is not mounted yet is a
+  // chunk that was not there a frame ago. A time-boxed loop was still putting
+  // six or seven of them on the same frame, and the frame that first draws a
+  // chunk pays for its vertex array and its buffers — the largest single task
+  // left on the page.
   const [shown, setShown] = useState(0);
   useEffect(() => {
     if (!chunks) return;
@@ -128,8 +131,7 @@ export function City() {
     let index = 0;
     let raf = 0;
     const step = () => {
-      const t0 = performance.now();
-      while (index < chunks.length && performance.now() - t0 < 4) index += 1;
+      index = Math.min(chunks.length, index + 1);
       setShown(index);
       if (index < chunks.length) raf = requestAnimationFrame(step);
     };
