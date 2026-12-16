@@ -101,7 +101,7 @@ export function StreetSurface() {
       // Drain channel, cut into the surface at the kerb, and the wet line that
       // is the one place this band catches sodium.
       out.push(flat(side * (HALF - 0.5), MID, 0.72, SPAN, 0.013, RAMP.K0.shade));
-      out.push(flat(side * (HALF - 0.86), MID, 0.09, SPAN, 0.022, mixHex(NEON.sodium, asphalt, 0.72)));
+      out.push(flat(side * (HALF - 0.9), MID, 0.17, SPAN, 0.022, mixHex(NEON.sodium, asphalt, 0.45)));
       // Kerb, with real height, and the lit line along its top edge.
       out.push(up(side * (HALF + 0.24), MID, 0.52, 0.17, SPAN, 0, RAMP.L4.base));
       out.push(flat(side * (HALF + 0.24), MID, 0.42, SPAN, 0.176, mixHex(NEON.sodium, RAMP.L4.light, 0.45)));
@@ -134,8 +134,8 @@ export function StreetSurface() {
       out.push(up(x, z, 0.34, h * 0.26, 0.26, 0, RAMP.K0.shade));
       out.push(up(x, z, 0.52, h * 0.6, 0.3, h * 0.24, RAMP.K0.shade));
       out.push(up(x, z + 0.02, 0.24, h * 0.16, 0.24, h * 0.82, RAMP.K0.shade));
-      out.push(up(x, z - 0.14, 0.5, 0.07, 0.02, h * 0.76, mixHex(NEON.paper, RAMP.L4.base, 0.3)));
-      out.push(up(x - 0.2, z - 0.13, 0.22, h * 0.28, 0.02, h * 0.28, mixHex(NEON.sodium, RAMP.L4.base, 0.62)));
+      out.push(up(x, z - 0.15, 0.52, 0.06, 0.02, h * 0.76, NEON.sodium));
+      out.push(up(x, z - 0.14, 0.26, 0.04, 0.02, h * 0.96, NEON.sodium));
     }
 
     return out;

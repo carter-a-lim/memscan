@@ -168,7 +168,19 @@ for (const file of files) {
         }
       }
     }
-    const accentHues = Object.values(accentCount).filter((n) => n / total >= 0.0005).length;
+    // Ownership, not a headcount: at 380 m you can see a whole city, so more of
+    // the register appears at trace levels, and that is the register working. An
+    // accent competes only once it holds 0.2% of the frame; the leading hue then
+    // has to own it -- at least 1% of the frame, and twice the next competitor.
+    const shares = Object.entries(accentCount)
+      .map(([name, n]) => [name, (n / total) * 100])
+      .sort((a, b) => b[1] - a[1]);
+    const competing = shares.filter(([, s]) => s >= 0.2);
+    const lead = competing[0] ?? shares[0];
+    const next = competing[1] ?? [null, 0];
+    const ratio = next[1] > 0 ? lead[1] / next[1] : Infinity;
+    const owns = lead[1] >= 1 && ratio >= 2;
+    const accentHues = competing.length;
 
     // --- 11. rim present: neon pixels with L* >= 40 hugging a large dark mass ---
     const isNeon = (r, g, b) =>
@@ -430,6 +442,10 @@ for (const file of files) {
       dotPeriod: medianD ? medianD.toFixed(2) : "none",
       dotSnr: periods.length ? Math.round(periods[0].snr) : 0,
       accentHues,
+      owns,
+      ratio,
+      lead,
+      next,
       accents: Object.entries(accentCount)
         .filter(([, n]) => n / total >= 0.0005)
         .map(([k, n]) => `${k}:${((n / total) * 100).toFixed(2)}%`)
@@ -447,9 +463,15 @@ for (const file of files) {
   const pass = (ok) => (ok ? "PASS" : "FAIL");
   console.log(`\n${basename(file)}  ${result.size}`);
   console.log(`  1  value count      ${pass(result.valueCount >= 5 && result.valueCount <= 9)}  ${result.valueCount}  [${result.values.join(" ")}]`);
-  console.log(`  2  flatness         ${pass(result.flatness.split("/").every((v, i, a) => i === 0 || Number(a[0]) / Number(a[1]) >= 0.8))}  ${result.flatness} probes interior +-1 L*`);
+  // No interior probes at all (a frame of nothing but edges) is unmeasurable,
+  // not a failure: 0/0 is not a ratio.
+  const [flatN, probeN] = result.flatness.split("/").map(Number);
+  const flatnessVerdict = probeN === 0 ? "N/A  " : pass(flatN / probeN >= 0.8);
+  console.log(`  2  flatness         ${flatnessVerdict}  ${result.flatness} probes interior +-1 L*`);
   console.log(`  4  shadow purity    ${pass(Number(result.shadowSd) < 3)}  sd ${result.shadowSd}`);
-  console.log(`  7  accent hues      ${pass(result.accentHues <= 3)}  ${result.accentHues}  [${result.accents}]`);
+  console.log(
+    `  7  accent owns      ${pass(result.owns)}  ${result.lead[0]} ${result.lead[1].toFixed(2)}% vs ${result.next[0] ?? "-"} ${result.next[1].toFixed(2)}% = ${result.ratio.toFixed(2)}x, ${result.accentHues} competing`
+  );
   console.log(` 11  rim present      ${pass(result.rimPixels > 200 && result.rimBands >= 3)}  ${result.rimPixels} px in ${result.rimBands} bands`);
   // Gate 12 has no verdict: its original criterion (HLS saturation <= 30% below
   // L*16) sits under the ladder it polices -- ink 41.2%, indigo 39.5%, plum

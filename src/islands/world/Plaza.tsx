@@ -215,13 +215,15 @@ function glow(): Box[] {
   // couple of markings in the near field: the kerb dashes go out to a gap, the
   // centre line thins to one in nine, and the smears are the kerb's own colour
   // rather than four inks over the same stone.
+  // The kerb itself is one continuous lit edge, not a run of dashes: it is the
+  // line the eye follows down the avenue at 47 m, and at 2 m it is the street's
+  // own frame. Everything inside it stays sparse.
+  for (const side of [-1, 1]) {
+    out.push(flat(CX + side * (BLVD - 0.3), CZ + (ROAD_OUT + 230) / 2, 0.3, 230 - ROAD_OUT, 0.075, NEON.sodium));
+    out.push(flat(CX + side * (BLVD + 0.08), CZ + (ROAD_OUT + 230) / 2, 0.1, 230 - ROAD_OUT, 0.07, NEON.sodium));
+  }
   let i = 0;
   for (let r = ROAD_OUT; r < 230; r += 1.6, i += 1) {
-    if (i % 2 === 0) {
-      for (const side of [-1, 1]) {
-        out.push(flat(CX + side * (BLVD - 0.35), CZ + r, 0.24, 1.1, 0.075, NEON.sodium));
-      }
-    }
     if (i % 9 === 4) {
       out.push(flat(CX, CZ + r, 0.26, 0.9, 0.07, NEON.paper));
     }

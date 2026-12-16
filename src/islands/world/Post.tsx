@@ -201,8 +201,12 @@ const FRAGMENT = /* glsl */ `
       col = mix(col, uInk, ink);
     }
 
-    // Grain: +-3 levels, uniform across the frame; ink stays within 6/255.
-    float g = (hash21(floor(gl_FragCoord.xy)) - 0.5) * 2.0 * uGrain;
+    // Grain: +-3 levels, but held back where the frame is nearly black. A
+    // uniform 3 levels on a value of 4 is 1.7 L* of spread, which is more than a
+    // value step and reads as a gradient that is not there. Grain belongs on
+    // exposure, so it scales with what it sits on.
+    float grainOn = smoothstep(0.0, 0.05, dot(col, vec3(0.2126, 0.7152, 0.0722)));
+    float g = (hash21(floor(gl_FragCoord.xy)) - 0.5) * 2.0 * uGrain * grainOn;
     col = clamp(col + vec3(g), 0.0, 1.0);
     gl_FragColor = vec4(col, alpha);
   }
