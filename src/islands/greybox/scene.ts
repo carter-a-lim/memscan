@@ -26,7 +26,7 @@ export const SIGN = {
 };
 
 /** The wall the fall runs against: a window grid, endless enough. */
-export const WALL = { x: 20, z0: -40, z1: 140, cols: 7, rows: 46, cell: { w: 3.2, h: 3.4 } };
+export const WALL = { x: 20, z0: -60, z1: 760, cols: 200, rows: 46, cell: { w: 3.2, h: 3.4 }, relief: 3.2 };
 
 /** Five tower boxes for the fishbowl, and the alley mouth between two of them. */
 export const TOWERS: Array<[number, number, number, number]> = [
@@ -92,11 +92,16 @@ export const SHOTS: Shot[] = [
 ];
 
 /** The fall rides him: parallel, level, six and a half metres out. */
+/**
+ * The fall: beside and barely behind him at his mid-height, aimed **up 25° and
+ * 24° off perpendicular toward the direction of travel**, so the wall recedes
+ * and the windows streak up past him. The lift is constant, not keyed on the
+ * altitude: at 25° of pitch the frame's bottom edge is the horizon at every
+ * metre of the drop, which is the one thing that keeps the ground out of frame.
+ */
 export function rideFall(body: [number, number, number]): { pos: [number, number, number]; look: [number, number, number] } {
-  return {
-    pos: [body[0] - 8, body[1] + 1.2, body[2] + 3],
-    look: [body[0] + 14, body[1] + 1.6, body[2] + 8]
-  };
+  const pos: [number, number, number] = [body[0] - 7.5, body[1] - 0.6, body[2] - 2.5];
+  return { pos, look: [pos[0] + 23, pos[1] + 5.5, pos[2] + 1] };
 }
 
 /** The crash: the camera lands first, catches itself, and only then looks up. */
@@ -106,13 +111,16 @@ export interface CrashKey {
   look: [number, number, number];
 }
 export const CRASH: CrashKey[] = [
-  { t: 0.0, pos: [-26, -70, 560], look: [0, -140, 620] },
-  { t: 0.7, pos: [-14, -110, 600], look: [0, -160, 640] },
-  { t: 1.4, pos: [4, -168.4, 618], look: [-1, -168, 624] },
-  { t: 1.9, pos: [4.2, -168.3, 618.4], look: [-0.6, -160, 624] },
-  { t: 2.4, pos: [4.4, -168.2, 618.6], look: [0, -120, 624] },
-  { t: 3.4, pos: [4.6, -168.1, 618.4], look: [0, -168, 626] },
-  { t: 4.6, pos: [4.4, -167.6, 618.2], look: [0, -166, 628] }
+  // It leaves him and falls alone.
+  { t: 0.0, pos: [-26, -60, 540], look: [0, -130, 600] },
+  { t: 0.7, pos: [-12, -120, 590], look: [0, -166, 614] },
+  // It lands, straightens, and composes a careful shot of empty asphalt seven
+  // metres ahead — and he falls into it from the top of frame.
+  { t: 1.4, pos: [3.4, -168.55, 610], look: [-0.4, -168.2, 620] },
+  { t: 2.4, pos: [3.5, -168.5, 610.4], look: [-0.2, -167.6, 620.6] },
+  { t: 3.4, pos: [3.6, -168.5, 610.6], look: [0, -168.2, 621] },
+  { t: 3.9, pos: [3.4, -168.45, 610.8], look: [0.4, -168.3, 621.4] },
+  { t: 4.6, pos: [3.2, -168.4, 611.2], look: [0, -168.2, 622] }
 ];
 
 export interface Beat {

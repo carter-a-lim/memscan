@@ -8,7 +8,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { BoxGeometry, Group, PerspectiveCamera, Vector3 } from "three";
+import { Color, Group, InstancedMesh, Matrix4, PerspectiveCamera, Quaternion, Vector3 } from "three";
 import {
   ALLEY,
   AT,
@@ -31,7 +31,9 @@ const GREY = {
   mass: "#31353a",
   far: "#2a2d31",
   wall: "#3a3e44",
-  window: "#9aa2ab",
+  window: "#a8b0ba",
+  windowDark: "#6c747d",
+  ledge: "#c3c9d1",
   lit: "#e6e8ec",
   warm: "#e2cf9e",
   body: "#c6c9ce"
@@ -75,14 +77,43 @@ const vh = (n: number) => (n / 100) * window.innerHeight;
 
 /* ---------------------------------------------------------------- the set */
 
+/** One instanced grid for the window wall: a few thousand cells, one draw call. */
+function WallCells({ cells }: { cells: Array<[number, number, number, number]> }) {
+  const ref = useRef<InstancedMesh | null>(null);
+  useEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const m = new Matrix4();
+    const q = new Quaternion();
+    const s = new Vector3(1, 1, 1);
+    cells.forEach(([z, y, proud, odd], i) => {
+      m.compose(new Vector3(WALL.x - 0.6 - proud, y, z), q, s);
+      mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, new Color(odd ? GREY.window : GREY.windowDark));
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }, [cells]);
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, cells.length]}>
+      <boxGeometry args={[0.7, 2.0, 3.4]} />
+      <meshBasicMaterial vertexColors />
+    </instancedMesh>
+  );
+}
+
 function Set() {
   const deckW = DECK.x1 - DECK.x0;
   const deckD = DECK.z1 - DECK.z0;
   const wall = useMemo(() => {
-    const cells: Array<[number, number, number]> = [];
+    const cells: Array<[number, number, number, number]> = [];
+    // z down the fall, y down the wall, a relief band every third floor, and an
+    // alternating pair of greys: without relief and contrast a fall has no speed.
+    const stepZ = (WALL.z1 - WALL.z0) / WALL.cols;
     for (let c = 0; c < WALL.cols; c += 1) {
       for (let r = 0; r < WALL.rows; r += 1) {
-        cells.push([WALL.z0 + r * WALL.cell.h * 1.05, -20 - r * WALL.cell.h, c * WALL.cell.w * 1.2]);
+        const proud = r % 3 === 0 ? 0.8 : r % 3 === 1 ? -0.35 : 0.25;
+        cells.push([WALL.z0 + c * stepZ, -196 + r * WALL.cell.h * 1.15, proud, (c + r) % 2]);
       }
     }
     return cells;
@@ -131,10 +162,11 @@ function Set() {
         <boxGeometry args={[4, 160, WALL.z1 - WALL.z0]} />
         <meshBasicMaterial color={GREY.wall} />
       </mesh>
-      {wall.map(([z, y, x], i) => (
-        <mesh key={i} position={[WALL.x - 0.4, y, z]}>
-          <boxGeometry args={[0.6, 1.9, 2.2]} />
-          <meshBasicMaterial color={GREY.window} />
+      <WallCells cells={wall} />
+      {Array.from({ length: 26 }, (_, i) => (
+        <mesh key={`ledge${i}`} position={[WALL.x - 1.1, -196 + i * WALL.cell.h * 1.9, (WALL.z0 + WALL.z1) / 2]}>
+          <boxGeometry args={[1.2, 0.35, WALL.z1 - WALL.z0]} />
+          <meshBasicMaterial color={GREY.ledge} />
         </mesh>
       ))}
 
@@ -189,7 +221,8 @@ const POSE = (pose: Pose): Record<string, [number, number, number]> => {
   }
 };
 
-const TILT: Partial<Record<Pose, number>> = { fall: -Math.PI / 2, keel: -Math.PI / 2 };
+// Head down the drop, front to the lens: the star has to read from the side.
+const TILT: Partial<Record<Pose, number>> = { fall: Math.PI / 2, keel: -Math.PI / 2 };
 
 function Figure({ joints, host }: { joints: React.RefObject<Joints>; host: React.RefObject<Group | null> }) {
   const box = (color: string) => <meshBasicMaterial color={color} />;
