@@ -305,6 +305,37 @@ const MASS_FRAGMENT = /* glsl */ `
         float lw = 1.2 * max(facFw.y, 1e-5);
         if (f.y < lw) col = band == 2.0 ? uShade : uAO;
         else if (f.y < 1.7 * lw) col = band == 2.0 ? uLight : uShade;
+
+        // A recessed bay sits a step back in the wall, so a sixty-metre plane
+        // breaks into cells instead of reading as one sheet of glass. Three
+        // values only: set back, flush, proud.
+        float bayStep = hash21(id + vec2(4.7, 0.3));
+        if (bayStep < 0.30) col = mix(col, uAO, 0.55);
+        else if (bayStep > 0.86) col = mix(col, uLight, 0.38);
+
+        // Grime runs down from every sill: a hard-edged tongue of it under the
+        // opening, half a floor deep, on two bays in three. A wall where every
+        // sill is dirty is a wall with a texture; a wall where one in three is
+        // dirty is a wall that has rained on.
+        float sill = hash21(id + vec2(7.3, 2.9));
+        float tongue = 1.0 - smoothstep(0.0, 0.30 + 0.45 * sill, f.y);
+        if (step(0.34, sill) > 0.5) col = mix(col, uAO, tongue * 0.6);
+        float streak = hash21(vec2(floor(facCell.x * 3.0), id.y * 0.31));
+        if (streak > 0.94) col = mix(col, uAO, (1.0 - f.y) * 0.4);
+
+        // Decals, tags and numbers at small scale, in ink and shade only.
+        float decal = hash21(floor(facCell / vec2(2.7, 2.1)) + vec2(11.3, 5.1));
+        if (decal > 0.983) col = mix(col, uShade, 0.8);
+        else if (decal > 0.972) col = mix(col, uLight, 0.5);
+
+        // Emissive at the strong end: a lit bezel band across a few bays every
+        // sixth floor. It is a lamp, so it is a flat value, never a glow.
+        float bezel = step(5.5, mod(id.y, 6.0)) * step(0.74, hash21(vec2(id.y, 9.2)));
+        col = mix(col, uLitCool, bezel * inX * inY * 0.6);
+
+        // Soot at the top of the mass, where the roof has washed down.
+        float soot = smoothstep(uObjHeight * 0.78, uObjHeight, vWorldPos.y - uObjMinY);
+        col = mix(col, uAO, soot * 0.45);
       } else if (uFacadeOn > 0.5 && abs(vWorldN.y) < 0.5 && bayPxY > 0.4) {
         // Long range. A window bay is under a pixel here, so the lattice is
         // gone — but a far tower is not unlit, it is lit cells too small to

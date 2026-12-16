@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
   AdditiveBlending,
@@ -11,6 +11,7 @@ import {
   SRGBColorSpace
 } from "three";
 import { NEON, PLAZA, RAMP } from "./manifest";
+import { world } from "./state";
 
 /**
  * Light as a thing in the frame, not a property of a material.
@@ -209,6 +210,134 @@ export function Splash() {
     return m;
   }, [tex, list]);
   return <primitive object={mesh} />;
+}
+
+/**
+ * Splash on the walls: the same light, standing up.
+ *
+ * A lamp that warms only the pavement looks pasted on, because the wall beside
+ * it is a metre away and the light is not reaching it. These are upright
+ * additive quads on the avenue's two walls — sodium at the kerb height, the
+ * screens' cyan and magenta higher up near the ring — so the corridor is lit by
+ * the same emitters as the road.
+ */
+export function WallWash() {
+  const tex = useHalo();
+  const list = useMemo(() => {
+    const out: Array<{ x: number; y: number; z: number; w: number; h: number; color: string; power: number; ry: number }> = [];
+    for (let z = PLAZA.z + 74; z < PLAZA.z + 250; z += 15) {
+      for (const side of [-1, 1]) {
+        out.push({
+          x: CX + side * (BLVD + 1.4),
+          y: DECK + 3.4,
+          z,
+          w: 9,
+          h: 7,
+          color: NEON.sodium,
+          power: 0.3,
+          ry: side * (Math.PI / 2)
+        });
+        const near = z > PLAZA.z + 150;
+        out.push({
+          x: CX + side * (BLVD + 1.4),
+          y: DECK + 10,
+          z: z + 6,
+          w: 7,
+          h: 9,
+          color: near ? NEON.cyan : NEON.magenta,
+          power: near ? 0.26 : 0.2,
+          ry: side * (Math.PI / 2)
+        });
+        if (near) {
+          out.push({
+            x: CX + side * (BLVD + 1.4),
+            y: DECK + 17,
+            z: z + 2,
+            w: 6,
+            h: 10,
+            color: NEON.magenta,
+            power: 0.22,
+            ry: side * (Math.PI / 2)
+          });
+        }
+      }
+    }
+    return out;
+  }, []);
+  const mesh = useMemo(() => {
+    const m = new InstancedMesh(new PlaneGeometry(1, 1), haloMaterial(tex, 0.34), list.length);
+    m.frustumCulled = false;
+    m.renderOrder = 4;
+    const dummy = new Object3D();
+    const ink = new Color();
+    list.forEach((spot, i) => {
+      dummy.position.set(spot.x, spot.y, spot.z);
+      dummy.rotation.set(0, spot.ry, 0);
+      dummy.scale.set(spot.w, spot.h, 1);
+      dummy.updateMatrix();
+      m.setMatrixAt(i, dummy.matrix);
+      m.setColorAt(i, ink.set(spot.color).multiplyScalar(spot.power));
+    });
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    return m;
+  }, [tex, list]);
+  return <primitive object={mesh} />;
+}
+
+/**
+ * The landmark's own bloom, at range only.
+ *
+ * At two kilometres a screen is a sub-pixel and the plaza is a lit patch in a
+ * field of lit patches, which is why the establishing shot reads as confetti.
+ * A district that bright does bloom in the haze, so at orbit — and only at
+ * orbit — the monolith and its ring carry three wide, very soft halos. They are
+ * off by three hundred metres up, where the thing is close enough to read.
+ */
+export function Landmark() {
+  const tex = useHalo();
+  const list = useMemo(
+    () => [
+      { x: CX, y: DECK + 120, z: CZ, color: NEON.cyan, size: 190, power: 0.5 },
+      { x: CX, y: DECK + 10, z: CZ, color: NEON.sodium, size: 150, power: 0.55 },
+      { x: CX, y: DECK + TOWER.h - 12, z: CZ, color: NEON.magenta, size: 120, power: 0.4 }
+    ],
+    []
+  );
+  const mesh = useMemo(() => {
+    const m = new InstancedMesh(new PlaneGeometry(1, 1), haloMaterial(tex, 0.2), list.length);
+    m.frustumCulled = false;
+    m.renderOrder = 5;
+    const dummy = new Object3D();
+    const ink = new Color();
+    list.forEach((spot, i) => {
+      dummy.position.set(spot.x, spot.y, spot.z);
+      dummy.scale.setScalar(spot.size);
+      dummy.updateMatrix();
+      m.setMatrixAt(i, dummy.matrix);
+      m.setColorAt(i, ink.set(spot.color).multiplyScalar(spot.power));
+    });
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    return m;
+  }, [tex, list]);
+  const dummy = useMemo(() => new Object3D(), []);
+  const ref = useRef<InstancedMesh | null>(null);
+  useFrame((state) => {
+    const on = world.alt > 900;
+    mesh.visible = on;
+    if (!on) return;
+    const cam = state.camera.position;
+    list.forEach((spot, i) => {
+      dummy.position.set(spot.x, spot.y, spot.z);
+      dummy.lookAt(cam);
+      dummy.scale.setScalar(spot.size);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+  return <primitive ref={ref} object={mesh} />;
 }
 
 /** A rim of the screen's own colour on the edge where wall meets light. */
