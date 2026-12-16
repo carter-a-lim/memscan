@@ -39,7 +39,7 @@ FRAME_DIR = os.path.join(os.path.expanduser("~"), ".capy", "work", "m19", "frame
 
 def options() -> dict:
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    out = {"clip": "run", "frames": "8", "view": "side", "record": False, "size": "480x620", "dist": "5.0"}
+    out = {"clip": "run", "frames": "8", "view": "side", "record": False, "size": "480x620", "dist": "5.0", "target": "0.88"}
     i = 0
     while i < len(argv):
         key = argv[i].lstrip("-")
@@ -157,7 +157,7 @@ def main() -> None:
 
     grey_set()
     setup_render(opt["size"])
-    camera(opt["view"], dist=float(opt["dist"]))
+    camera(opt["view"], target=Vector((0.0, 0.0, float(opt["target"]))), dist=float(opt["dist"]))
 
     mod = importlib.import_module(f"clips.{opt['clip']}")
     os.makedirs(OUT_DIR, exist_ok=True)
