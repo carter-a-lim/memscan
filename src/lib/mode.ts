@@ -1,18 +1,19 @@
-/** True when a WebGL context can be created at all. */
+/**
+ * True when this browser exposes WebGL at all.
+ *
+ * This deliberately does not create a context. Probing one costs 170 ms of
+ * blocking main thread on a throttled phone — the driver initialises, then the
+ * probe throws that context away and the renderer pays for a second one — and
+ * it is the same answer the canvas gets a moment later. A browser without the
+ * API is turned away here; a browser whose driver refuses to hand out a context
+ * is caught by the stage guard, which falls back to the stacked document.
+ */
 export function hasWebGL(): boolean {
-  try {
-    const canvas = document.createElement("canvas");
-    const gl =
-      canvas.getContext("webgl2") ??
-      canvas.getContext("webgl") ??
-      canvas.getContext("experimental-webgl");
-    if (!gl) return false;
-    const lose = (gl as WebGLRenderingContext).getExtension("WEBGL_lose_context");
-    lose?.loseContext();
-    return true;
-  } catch {
-    return false;
-  }
+  return (
+    typeof window !== "undefined" &&
+    typeof WebGLRenderingContext !== "undefined" &&
+    typeof WebGL2RenderingContext !== "undefined"
+  );
 }
 
 /**

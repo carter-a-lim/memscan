@@ -21,6 +21,7 @@ import {
 import { NEON, RAMP } from "./manifest";
 import { world } from "./state";
 import { LIGHT_WORLD, isMassMaterial } from "./toon";
+import { warmStep } from "./warm";
 
 const INK = (() => {
   const hex = RAMP.INK.base;
@@ -295,7 +296,7 @@ export function Post({ dpr = 1 }: { dpr?: number }) {
     quadScene.add(quad);
     const quadCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
-    return { rtND, rtBeauty, normal, material, quad, quadScene, quadCam, w, h };
+    return { rtND, rtBeauty, normal, material, quad, quadScene, quadCam, w, h, normalKey: "" };
   }, [size.width, size.height, dpr]);
 
   useEffect(
@@ -349,6 +350,22 @@ export function Post({ dpr = 1 }: { dpr?: number }) {
     const fog = scene.fog as { far?: number } | null;
     u.uHaze.value = typeof fog?.far === "number" ? fog.far * 0.88 : 1e9;
 
+    // The warm-up takes its frame share here, where the target this pass draws
+    // into is already bound — the programs three builds belong to this pass's
+    // variant of the shader. Until it finishes, frames are not drawn at all:
+    // the stage is still invisibly behind the poster, and the reveal is a frame
+    // that has nothing left to build.
+    if (warmStep(gl, camera, scene, meshes)) return;
+
+    // The ink pass is a function of the camera and of which masses exist: the
+    // masses do not move on their own, they ride the descent. Standing still —
+    // reading a panel, or a capture harness holding the frame — the target is
+    // the same image as last frame, so the pass is skipped and the frame costs
+    // two full-screen passes instead of three. Anything that can change what it
+    // holds is in the key.
+    const view = camera.matrixWorld.elements;
+    const normalKey = `${view[12].toFixed(4)},${view[13].toFixed(4)},${view[14].toFixed(4)},${view[0].toFixed(4)},${view[1].toFixed(4)},${view[2].toFixed(4)},${view[4].toFixed(4)},${view[5].toFixed(4)},${view[6].toFixed(4)},${masses.length},${size.width}x${size.height},${world.glitch > 0 ? 1 : 0}`;
+
     // Normal/depth pass: masses only — plates, sky, heroes, windows, sign,
     // rain and props are hidden for this pass.
     const hidden: Mesh[] = [];
@@ -371,11 +388,14 @@ export function Post({ dpr = 1 }: { dpr?: number }) {
     const layerVisible = world.layerRoot?.visible ?? true;
     if (world.layerRoot) world.layerRoot.visible = false;
 
-    scene.overrideMaterial = built.normal;
-    gl.setRenderTarget(built.rtND);
-    gl.clear();
-    gl.render(scene, camera);
-    scene.overrideMaterial = null;
+    if (normalKey !== built.normalKey) {
+      scene.overrideMaterial = built.normal;
+      gl.setRenderTarget(built.rtND);
+      gl.clear();
+      gl.render(scene, camera);
+      scene.overrideMaterial = null;
+      built.normalKey = normalKey;
+    }
     if (world.layerRoot) world.layerRoot.visible = layerVisible;
     for (const mesh of hidden) mesh.visible = true;
 

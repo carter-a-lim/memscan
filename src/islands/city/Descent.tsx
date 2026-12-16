@@ -10,6 +10,7 @@ import { ALT_SCALE, PLAZA, pitchAt } from "../world/manifest";
 import { offsetAt } from "../world/cards";
 import { LANDING, LAYERS, RAIN_ALT, TIMING } from "../world/manifest";
 import { world } from "../world/state";
+import { warmDone } from "../world/warm";
 
 interface RigDom {
   stations: HTMLElement[];
@@ -268,7 +269,10 @@ export function Descent() {
         root.dataset.frames = String(frames.current);
       }
 
-      if (!ready.current) {
+      // The stage is invisible until this flips, so the city is revealed on a
+      // frame that has already paid for its programs rather than on the one
+      // that builds them: see `warm.ts`.
+      if (!ready.current && warmDone()) {
         ready.current = true;
         requestAnimationFrame(() => {
           root.dataset.city = "ready";

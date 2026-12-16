@@ -75,6 +75,7 @@ function OrthoLens() {
     // descent drives the lens the frame is actually drawn with.
     world.camera = get().camera;
     (window as unknown as { __world: unknown }).__world = world;
+    (window as unknown as { __clock: unknown }).__clock = get().clock;
     hullWidth.value = 1.5 * (2 / window.innerHeight);
   }, [aspect, get]);
 

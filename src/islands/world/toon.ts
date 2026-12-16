@@ -525,9 +525,21 @@ function bindMassUniforms(
   ) => {
     if (!geometry.boundingBox) geometry.computeBoundingBox();
     if (!geometry.boundingBox) return;
-    _box.copy(geometry.boundingBox).applyMatrix4(object.matrixWorld);
-    material.uniforms.uObjMinY.value = _box.min.y;
-    material.uniforms.uObjHeight.value = Math.max(_box.max.y - _box.min.y, 1e-6);
+    // Every mass in the scene hangs off a rig that only ever translates: the
+    // city rides the descent by moving its group in Y. For a translation the
+    // transformed box is the local box shifted, so the fast path below is the
+    // same arithmetic the corner transform would do — 42 chunk meshes were
+    // paying eight corners and a full matrix each, per draw, per frame.
+    const m = object.matrixWorld.elements;
+    if (m[0] === 1 && m[1] === 0 && m[2] === 0 && m[4] === 0 && m[5] === 1 && m[6] === 0 && m[8] === 0 && m[9] === 0 && m[10] === 1) {
+      const box = geometry.boundingBox;
+      material.uniforms.uObjMinY.value = box.min.y + m[13];
+      material.uniforms.uObjHeight.value = Math.max(box.max.y - box.min.y, 1e-6);
+    } else {
+      _box.copy(geometry.boundingBox).applyMatrix4(object.matrixWorld);
+      material.uniforms.uObjMinY.value = _box.min.y;
+      material.uniforms.uObjHeight.value = Math.max(_box.max.y - _box.min.y, 1e-6);
+    }
     material.uniforms.uToLinear.value = renderer.getRenderTarget() ? 1 : 0;
     const fog = _scene.fog as { near?: number; far?: number } | null;
     if (fog && typeof fog.near === "number" && typeof fog.far === "number") {
