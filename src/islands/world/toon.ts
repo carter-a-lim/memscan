@@ -110,6 +110,7 @@ const MASS_FRAGMENT = /* glsl */ `
   uniform float uParapet;
   uniform vec3 uLitWarm;
   uniform vec3 uLitPaper;
+  uniform vec3 uLitCool;
   uniform float uWinTone;
   varying vec3 vN;
   varying vec3 vL;
@@ -218,10 +219,20 @@ const MASS_FRAGMENT = /* glsl */ `
         // resolve. Aggregate four bays and three floors into one cell and light
         // it on the same fraction: the skyline still reads as thousands of
         // lamps instead of as a silhouette.
-        vec2 coarseId = floor(facCell / vec2(4.0, 3.0));
-        float lit = hash21(coarseId);
-        if (lit > 0.74) col = uLitWarm;
-        else if (lit > 0.68) col = uLitPaper;
+        // Aggregate only as far as the pixel needs: a cell of three pixels
+        // reads as a window, a cell of twenty reads as camouflage. A bay is
+        // 4.2 m wide and a floor 3.8 m tall, so the divisor is how many bays
+        // fit in three pixels.
+        vec2 agg = clamp(vec2(3.0) / max(vec2(bayPxX, bayPxY), vec2(0.08)), vec2(1.0), vec2(4.0, 3.0));
+        vec2 coarseId = floor(facCell / agg);
+        // The lit FRACTION belongs to the building, not the cell: a tower is
+        // more or less lit as a whole, so the field has bright and dark blocks
+        // instead of every face speckled at the same density.
+        float site = hash21(floor(vWorldPos.xz / 26.0) + 3.7);
+        float cell = hash21(coarseId);
+        float lit = cell * 0.55 + site * 0.45;
+        if (lit > 0.80) col = uLitWarm;
+        else if (lit > 0.775 && cell > 0.5) col = uLitCool;
         else if (lit > 0.34) col = uAO;
       }
       // Plinth and parapet belong to the mass, not to the lattice, so they
@@ -379,7 +390,8 @@ export function massMaterial(family: MassFamily | "L3" | "L4" | TriBand, opts: M
       uPlinth: { value: 3.9 * ALT_SCALE },
       uParapet: { value: 0.55 },
       uLitWarm: { value: raw(NEON.sodium) },
-      uLitPaper: { value: raw(NEON.paper) }
+      uLitPaper: { value: raw(NEON.paper) },
+      uLitCool: { value: raw(NEON.cyan) }
     },
     vertexShader: MASS_VERTEX,
     fragmentShader: MASS_FRAGMENT,

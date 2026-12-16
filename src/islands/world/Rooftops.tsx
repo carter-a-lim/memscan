@@ -174,9 +174,9 @@ function plan(volumes: Volume[]): Item[] {
   return out;
 }
 
-export function Rooftops() {
+export function Rooftops({ volumes: given }: { volumes?: Volume[] } = {}) {
   const group = useRef<Group | null>(null);
-  const volumes = useMemo(makeCity, []);
+  const volumes = useMemo(() => given ?? makeCity(), [given]);
   const items = useMemo(() => plan(volumes), [volumes]);
 
   const built = useMemo(() => {

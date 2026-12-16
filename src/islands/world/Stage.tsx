@@ -5,12 +5,14 @@ import { stackFallback } from "../../lib/mode";
 import { isMobile } from "./descent";
 import { ORBIT_ALT } from "./descent";
 import { Layers } from "./Layers";
-import { Blocks } from "./Blocks";
-import { Rooftops } from "./Rooftops";
+import { City } from "./City";
+import { makeCity } from "./massing";
 import { Overpass } from "./Overpass";
 import { Traffic } from "./Traffic";
 import { Signs } from "./Signs";
 import { Ground } from "./Ground";
+import { Street } from "./Street";
+import { StreetLife } from "./StreetLife";
 import { SkyDome } from "./SkyDome";
 import { Post } from "./Post";
 import { Landing } from "./Landing";
@@ -70,13 +72,14 @@ function FogDrive() {
     // city is read from, and lifts off further down so a canyon recedes into
     // silhouettes instead of ending in a flat wall of colour.
     const low = 1 - Math.min(1, Math.max(0, Math.log(alt / 30) / Math.log(300 / 30)));
-    fog.near = 320 + 80 * t;
-    fog.far = (800 + 900 * t) + 700 * low;
+    fog.near = 420 + 120 * t;
+    fog.far = (1150 + 550 * t) + 900 * low;
   });
   return null;
 }
 
 function World() {
+  const city = useMemo(() => makeCity(true), []);
   const aspect = useThree((state) => state.size.width / state.size.height);
   const layerHost = useRef<Group | null>(null);
 
@@ -90,8 +93,7 @@ function World() {
         }}
       >
         <Layers aspect={aspect} host={layerHost} />
-        <Blocks />
-        <Rooftops />
+        <City buildings={city} />
         <Overpass />
         <Traffic />
         <Signs />
@@ -99,6 +101,8 @@ function World() {
       </group>
       <FogDrive />
       <Ground />
+      <Street />
+      <StreetLife />
       <Landing />
       <SkyDome />
       <Descent />
@@ -118,6 +122,9 @@ export default function WorldStage() {
         gl={{ antialias: true, alpha: true, stencil: false, depth: true, powerPreference: "high-performance" }}
         onCreated={({ gl, scene, camera }) => {
           gl.setClearColor(0x000000, 0);
+          // One frame's draw calls are counted by hand: the post pass renders
+          // last, so the renderer's own counter only ever shows its final quad.
+          gl.info.autoReset = false;
           // Aerial perspective in the sky's own mid field: the far city has to
           // dissolve into the night the way it dissolves into haze by day, and
           // that band is what closes the gap between the city's far edge and

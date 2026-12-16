@@ -172,7 +172,7 @@ const FRAGMENT = /* glsl */ `
       float maxPx = uRes.x - 1.0;
       float t = clamp((dc - uDNear) / max(uDFar - uDNear, 1e-4), 0.0, 1.0);
       // Explicit near > mid > far weight multiplier: 2.5 -> 2.0 -> 1.5 px.
-      float weight = t < 0.5 ? mix(1.25, 1.0, t * 2.0) : mix(1.0, 0.75, (t - 0.5) * 2.0);
+      float weight = t < 0.5 ? mix(1.35, 1.15, t * 2.0) : mix(1.15, 1.0, (t - 0.5) * 2.0);
       // A low-frequency wobble keeps the stroke from reading as a ruled
       // vector outline; the depth/normal edge still sets where the line sits.
       float wobble =
