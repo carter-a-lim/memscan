@@ -13,6 +13,7 @@ import {
 import { NEON, RAMP, mixHex } from "./manifest";
 import { world } from "./state";
 import { hazeFade } from "./hazeFade";
+import { QUAY as COAST } from "./Bay";
 
 /**
  * The city past the city, from orbit only.
@@ -110,6 +111,8 @@ function fillSlices(mesh: InstancedMesh, colours: Float32Array, done: () => void
       const district = Math.sin(c * 0.09 + 1.7) * Math.sin(r * 0.13 - 0.4);
       if (rnd() < 0.05 + Math.max(0, district) * 0.28 + (1 - fade) * 0.8) continue;
       const x = (c - (COLUMNS - 1) / 2) * PITCH * (1 + t * 0.25) + (rnd() - 0.5) * 5;
+      // The coast: the field stops at the bay rather than running out onto it.
+      if (x > COAST - 30) continue;
       // The skyline band: a ridge of taller blocks at 2.4-3.6 km, so the horizon
       // has a silhouette instead of a taper.
       const ridge = Math.exp(-Math.pow((r - ROWS * 0.45) / (ROWS * 0.18), 2));
@@ -132,6 +135,7 @@ function fillSlices(mesh: InstancedMesh, colours: Float32Array, done: () => void
       const district = Math.sin(c * 0.05 - 0.8) * Math.sin(r * 0.1 + 1.1);
       if (rnd() < 0.25 - Math.max(0, district) * 0.2) continue;
       const x = (c - (FAR_COLUMNS - 1) / 2) * FAR_PITCH * (1 + t * 0.45) + (rnd() - 0.5) * 40;
+      if (x > COAST - 40) continue;
       const h = 50 + rnd() * 190 * (0.5 + t * 0.7);
       put(x, z, 50 + rnd() * 70, 50 + rnd() * 70, h, rnd() < 0.65 ? roof : roof2, rnd() * 0.4);
     }
@@ -190,11 +194,13 @@ function buildGrid(): BufferGeometry {
     if (z < -(depth + PITCH)) break;
     const fade = Math.min(1, Math.max(0, (-z - NEAR) / 2400));
     const tint = c.clone().lerp(new Color(RAMP.L3.base), 0.35 + 0.55 * fade);
-    quad(-half * (1 + (r / ROWS) * 0.35), z - w / 2, half * (1 + (r / ROWS) * 0.35), z + w / 2, tint);
+    const east = Math.min(half * (1 + (r / ROWS) * 0.35), COAST - 6);
+    quad(-half * (1 + (r / ROWS) * 0.35), z - w / 2, east, z + w / 2, tint);
   }
   // avenues
   for (let cidx = 0; cidx < COLUMNS; cidx += 4) {
     const x = (cidx - (COLUMNS - 1) / 2) * PITCH;
+    if (x > COAST - 12) continue;
     const tint = c.clone().lerp(new Color(RAMP.L3.base), 0.55);
     quad(x - w / 2, -NEAR, x + w / 2, -depth, tint);
   }

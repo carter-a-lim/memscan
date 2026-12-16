@@ -12,6 +12,7 @@ import { Overpass } from "./Overpass";
 import { Traffic } from "./Traffic";
 import { Signs } from "./Signs";
 import { Ground } from "./Ground";
+import { Bay } from "./Bay";
 import { Street } from "./Street";
 import { StreetLife } from "./StreetLife";
 import { SkyDome } from "./SkyDome";
@@ -174,6 +175,7 @@ function World() {
       {stage >= 1 ? (
         <>
           <Ground />
+          <Bay />
           <FarCity />
         </>
       ) : null}
