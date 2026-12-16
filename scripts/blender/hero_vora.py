@@ -265,8 +265,34 @@ def build(spec: dict):
     kit.blade_sign(s, "-y", -pw, pw, -pd, pd, pw - 10.0, 20.0, 22.0, 2.0, dark)
     kit.blade_sign(s, "-y", ax - aw, ax + aw, -ad, ad, ax - 24.0, 120.0, 34.0, 2.4, fam)
     kit.decal(s, "+x", bx - bw, bx + bw, -bd, bd, 0.0, 96.0, 26.0, 16.0, dark, bars=True)
+    # the cool half of the register: magenta rails on the screen frame, so the
+    # plaza sees a hot/cold duel and not another amber lamp
+    for du in (-12.2, 12.2):
+        s.box(kit.face_point("+x", bx - bw, bx + bw, -bd, bd, du, 96.0, 0.5),
+              kit.face_size("+x", 0.35, 0.4, 14.0), "RED")
     kit.decal(s, "-y", bx - 25.0, bx + 25.0, -23.0, 23.0, bx, 205.0, 20.0, 12.0,
               fam, bars=True)
+
+    # -- the visor: one asymmetric overhang, braced from below -------------
+    # The crown needs a shape the orbit reads at 120 px; a stepped top is not
+    # one. A single unbraced slab off the +X flank, with three struts under it
+    # and a magenta reveal, breaks the symmetry of the whole tower.
+    kit.bevel(s, (bx + 30.0, -2.0, 339.0), (12.0, 30.0, 4.4), chamfer=0.7, top=0.3, mat=fam)
+    for sy in (-10.0, 0.0, 10.0):
+        s.beam((bx + 22.0, sy, 330.0), (bx + 33.0, sy, 337.0), 0.7, 0.7, dark)
+    s.box((bx + 34.5, -2.0, 336.6), (7.0, 27.0, 0.35), "RED")
+    s.box((bx + 34.9, -2.0, 341.4), (0.4, 27.0, 0.4), "RED")
+
+    # -- the ring platform: a second, brighter crown line beneath the deck --
+    ring_parapet(s, bx + 1.0 - 20.0, bx + 1.0 + 20.0, -19.0, 19.0, 349.0,
+                 t=0.9, h=2.4, mat=fam)
+    kit.cove_light(s, "-y", bx + 1.0 - 20.0, bx + 1.0 + 20.0, -19.0, 19.0, 349.4,
+                   depth=0.9, mat="RED")
+    kit.cove_light(s, "+x", bx + 1.0 - 20.0, bx + 1.0 + 20.0, -19.0, 19.0, 349.4,
+                   depth=0.9, mat="RED")
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            s.box((bx + 1.0 + sx * 18.0, sy * 17.0, 351.2), (1.3, 1.3, 1.8), "LIT")
 
     # -- crown: deck, dishes, mast, marker ---------------------------------
     kit.bevel(s, (bx + 1.0, 0.0, 358.5), (48.0, 44.0, 5.0), chamfer=1.0, top=0.4, mat=dark)
@@ -282,8 +308,8 @@ def build(spec: dict):
     s.box((bx + 1.0, 0, 379.2), (1.6, 1.6, 1.6), "RED")
 
     # -- a last greeble pass on the crown, at the scale the orbit sees ------
-    kit.greeble_scatter(s, rng, "-y", bx - 23.0, bx + 25.0, -22.0, 22.0, 336.0, 354.0,
-                        int(3 * dens), mat=fam)
+    kit.greeble_scatter(s, rng, "-y", bx - 23.0, bx + 25.0, -22.0, 22.0, 336.0, 346.0,
+                        int(2 * dens), mat=fam)
     kit.greeble_scatter(s, rng, "+x", bx - 23.0, bx + 25.0, -22.0, 22.0, 280.0, 322.0,
                         int(2 * dens), mat=dark)
 
