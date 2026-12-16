@@ -42,6 +42,7 @@ export const CUT_FRAMES: number[] = [493, 583, 1393, 1669];
 
 /** One frame, one map: `frame.ts` owns the geometry and the transform. */
 import { ALLEY, DECK, EYE, ORIGIN_Z, PARAPET, SET_SCALE, SIGN, STREET, worldFrame } from "./frame";
+import { guard } from "./pan";
 export { ALLEY, DECK, EYE, ORIGIN_Z, PARAPET, SET_SCALE, SIGN, STREET, worldFrame };
 
 /* ------------------------------------------------------------- the timeline */
@@ -191,12 +192,6 @@ export const RUN = {
   push: { crouch: 0.2, extend: 0.12, hang: 0.08, catch: 0.13, down: 0.07, up: 0.1, land: 0.04 }
 };
 
-/** The two glances, inside the run because that is what a person does. */
-const GLANCES = [
-  { t: 3.15, travel: 0.4, hold: 0.45, ret: 0.3, yaw: -42, pitch: -6, dir: -1 },
-  { t: 4.85, travel: 0.4, hold: 0.45, ret: 0.3, yaw: 42, pitch: -6, dir: 1 }
-];
-
 /**
  * The run as a distance: constant 5.5 m/s, then one linear brake that comes to
  * rest exactly at tEnd — geometry, not a clamp, so nothing stops in a frame.
@@ -291,23 +286,14 @@ export function shotAt(t: number): Shot {
     const bod = travel(RUN.dist, tr);
     const s = cam.s;
     const v = cam.v;
-    let turned = 0;
-    let yawOff = 0;
-    let pitchOff = 0;
-    let headRoll = 0;
-    for (const g of GLANCES) {
-      const tIn = time - g.t;
-      if (tIn < 0) continue;
-      let k = 0;
-      if (tIn < g.travel) k = ACROSS(tIn / g.travel) * 1.018;
-      else if (tIn < g.travel + g.hold) k = 1;
-      else if (tIn < g.travel + g.hold + g.ret) k = 1 - ARRIVE((tIn - g.travel - g.hold) / g.ret);
-      else continue;
-      turned = Math.max(turned, Math.min(1, k));
-      yawOff += g.yaw * k;
-      pitchOff += g.pitch * k;
-      headRoll += rad(-1.8 * g.dir) * k;
-    }
+    // A full 90° each side, as one pure curve: anticipation, eased sweep, hold,
+    // and a return that is quicker than the sweep. `pan.ts` owns the shape; the
+    // names below are the ones the rest of the run band was written against.
+    const head = guard(time);
+    const turned = head.turned;
+    const yawOff = head.yawDeg;
+    const pitchOff = head.pitchDeg;
+    const headRoll = head.rollRad;
     const ph = Math.PI * 2 * RUN.stride * tr;
     const amp = (v / RUN.vmax) * (1 - (1 - RUN.turnedBob) * turned);
     const sway = RUN.sway * Math.sin(ph / 2) * amp;
@@ -321,8 +307,8 @@ export function shotAt(t: number): Shot {
     const bodyZ = RUN.z0 + bod.s;
     const chest: V3 = [RUN.x, 1.1, bodyZ];
     const aheadLook: V3 = [
-      eye[0] + Math.sin(yaw) * ahead - 5 * arrive,
-      EYE - 0.26 + ahead * Math.tan(rad(pitchOff)) - 2.4 * arrive,
+      eye[0] + Math.sin(yaw) * ahead - 5 * arrive * (1 - turned),
+      EYE - 0.26 + ahead * Math.tan(rad(pitchOff)) - 2.4 * arrive * (1 - turned),
       RUN.z0 + s + Math.cos(yaw) * ahead
     ];
     return {

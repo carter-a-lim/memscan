@@ -39,6 +39,7 @@ import { Crash } from "./Crash";
 import { Fall } from "./Fall";
 import { NameSign } from "./NameSign";
 import { Roof } from "./Roof";
+import { RoofDetail } from "./RoofDetail";
 import { SideStreet } from "./SideStreet";
 import { ORIGIN_Z, SET_SCALE, STREET } from "./frame";
 import { live } from "./live";
@@ -96,6 +97,7 @@ function Set() {
   return (
     <group position={[0, STREET * SET_SCALE, ORIGIN_Z]} scale={SET_SCALE} name="cutscene-set">
       <Roof />
+      <RoofDetail />
       <NameSign />
       <Fall />
       <Crash />
