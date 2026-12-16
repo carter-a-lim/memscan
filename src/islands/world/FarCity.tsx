@@ -13,7 +13,7 @@ import {
 import { NEON, RAMP, mixHex } from "./manifest";
 import { world } from "./state";
 import { hazeFade } from "./hazeFade";
-import { QUAY as COAST } from "./Bay";
+
 
 /**
  * The city past the city, from orbit only.
@@ -50,6 +50,13 @@ const seed = (n: number) => {
     return s / 2147483647;
   };
 };
+
+/**
+ * Where the city ends to the east. The blocks stop here and the far field with
+ * them, so the plan has a coast and the frame has an edge; what lies beyond is
+ * the haze and nothing is drawn on it.
+ */
+const COAST = 262;
 
 const TOTAL = COLUMNS * ROWS + FAR_COLUMNS * FAR_ROWS;
 
@@ -135,7 +142,6 @@ function fillSlices(mesh: InstancedMesh, colours: Float32Array, done: () => void
       const district = Math.sin(c * 0.05 - 0.8) * Math.sin(r * 0.1 + 1.1);
       if (rnd() < 0.25 - Math.max(0, district) * 0.2) continue;
       const x = (c - (FAR_COLUMNS - 1) / 2) * FAR_PITCH * (1 + t * 0.45) + (rnd() - 0.5) * 40;
-      if (x > COAST - 40) continue;
       const h = 50 + rnd() * 190 * (0.5 + t * 0.7);
       put(x, z, 50 + rnd() * 70, 50 + rnd() * 70, h, rnd() < 0.65 ? roof : roof2, rnd() * 0.4);
     }
