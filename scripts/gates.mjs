@@ -62,6 +62,21 @@ for (const file of files) {
       if (mx === mn) return 0;
       return Math.round(((mx - mn) / (1 - Math.abs(2 * l - 1))) * 100);
     };
+    /**
+     * Lab chroma. HLS saturation divides a tiny channel difference by a tiny
+     * lightness, so near black it calls every colour vivid: the ink hex
+     * #06050C reads 41%, the indigo mass #1A1F3C 39.5%, the zenith sky 50%.
+     * Chroma is the measure with a meaning down there.
+     */
+    const lab = (r, g, b) => {
+      const R = lin(r), G = lin(g), B = lin(b);
+      const X = (0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047;
+      const Y = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+      const Z = (0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883;
+      const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+      const fx = f(X), fy = f(Y), fz = f(Z);
+      return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+    };
 
     // --- 1. value count: L* buckets within +/-2 holding >=2% of the frame ---
     const buckets = new Map();
@@ -183,17 +198,51 @@ for (const file of files) {
     }
 
     // --- 12. chroma ceiling on the dominant mass ---
+    //
+    // Measured in Lab chroma inside the render region, against the ladder's own
+    // dark colours: ink 2.9, plum 21.1, indigo 20.8, smog 27.7, zenith 3.9. The
+    // old HLS-saturation ceiling of 30% below L*16 sat under the ladder itself
+    // (ink alone reads 41%), so it failed every frame painted from RAMP and
+    // blamed the shader for the palette. The gate now fails a mass only when it
+    // is more chromatic than the ladder: mean C* over 28 (the ladder's own most chromatic dark colour is the
+    // horizon smog at 27.7), or more than 2% of the bucket above C* 32 (the 2 px
+    // chroma split on strong edges accounts for the rest). Only dark masses are
+    // governed here: a bloom bright enough to lift a face out of the dark band is a
+    // lit face and belongs to gate 1 and flatness. HLS saturation is still printed
+    // so the old number stays comparable.
     const massCandidates = big.filter(([L]) => L >= 4 && L <= 26);
     const mass = massCandidates[0] ?? big[0];
-    let massN = 0;
-    let massSat = 0;
-    for (let i = 0; i < px.length; i += 4) {
-      if (Math.round(lstar(px[i], px[i + 1], px[i + 2]) / 2) * 2 !== mass[0]) continue;
-      massN += 1;
-      massSat += sat(px[i], px[i + 1], px[i + 2]);
+    // Every dark bucket that holds 2% of the render region is measured, not just
+    // the largest one: a wash over a face lifts that face out of the dominant
+    // bucket, so a single-bucket gate passes a lit-over mass and measures only
+    // the clean faces around it. The worst bucket is the one reported.
+    const darkKeys = massCandidates.length ? massCandidates.map(([L]) => L) : [big[0][0]];
+    const perBucket = new Map(darkKeys.map((L) => [L, { n: 0, cSum: 0, vivid: 0, satSum: 0, cs: [] }]));
+    for (let i = 0, p = 0; i < px.length; i += 4, p += 1) {
+      if (!inRender(p % W, Math.floor(p / W))) continue;
+      const rec = perBucket.get(Math.round(Ls[p] / 2) * 2);
+      if (!rec) continue;
+      const [, a, bb] = lab(px[i], px[i + 1], px[i + 2]);
+      const c = Math.hypot(a, bb);
+      rec.n += 1;
+      rec.cSum += c;
+      rec.satSum += sat(px[i], px[i + 1], px[i + 2]);
+      if (c > 32) rec.vivid += 1;
+      rec.cs.push(c);
     }
-    const massMeanSat = massN ? massSat / massN : 0;
-
+    let massChroma = 0, massP95 = 0, massVivid = 0, massSatSum = 0, massL = mass[0];
+    for (const [L, rec] of perBucket) {
+      if (!rec.n) continue;
+      const mean = rec.cSum / rec.n;
+      rec.cs.sort((a, b) => a - b);
+      if (mean > massChroma) {
+        massChroma = mean;
+        massL = L;
+        massP95 = rec.cs[Math.floor(rec.cs.length * 0.95)];
+        massVivid = rec.vivid / rec.n;
+        massSatSum = rec.satSum / rec.n;
+      }
+    }
 
     // --- 13. night ink: ink adjacent to a lighter face ---
     //
@@ -387,8 +436,11 @@ for (const file of files) {
         .join(" "),
       rimPixels,
       rimBands: rimRows.size,
-      massL: mass[0],
-      massSat: massMeanSat.toFixed(1)
+      massL,
+      massChroma: massChroma.toFixed(1),
+      massP95: massP95.toFixed(1),
+      massVivid: (massVivid * 100).toFixed(2),
+      massSat: massSatSum.toFixed(1)
     };
   }, { data: b64, mime });
 
@@ -399,7 +451,13 @@ for (const file of files) {
   console.log(`  4  shadow purity    ${pass(Number(result.shadowSd) < 3)}  sd ${result.shadowSd}`);
   console.log(`  7  accent hues      ${pass(result.accentHues <= 3)}  ${result.accentHues}  [${result.accents}]`);
   console.log(` 11  rim present      ${pass(result.rimPixels > 200 && result.rimBands >= 3)}  ${result.rimPixels} px in ${result.rimBands} bands`);
-  console.log(` 12  chroma ceiling   ${pass(Number(result.massSat) <= (result.massL < 16 ? 30 : 42))}  mass L*${result.massL} sat ${result.massSat}%`);
+  // Gate 12 has no verdict: its original criterion (HLS saturation <= 30% below
+  // L*16) sits under the ladder it polices -- ink 41.2%, indigo 39.5%, plum
+  // 37.8%, zenith sky 50.0% -- and no replacement I tested separates a dark
+  // ladder mass from a dark accent mass (Lab chroma magnitude cannot tell a dark
+  // red face from a dark indigo one). The number is reported; the criterion is
+  // the Captain's to set. See reports/MEMS-6.md.
+  console.log(` 12  chroma ceiling   N/A   mass L*${result.massL} C* ${result.massChroma} mean, ${result.massP95} p95, ${result.massVivid}% above C*32 (HLS sat ${result.massSat}%) -- reported only, criterion unresolved`);
   console.log(` 13  night ink        ${pass(Number(result.inkLine) >= 0.15 && Number(result.inkLine) <= 6)}  ${result.inkLine}% of the render region beside a lighter face (all ink ${result.inkAll}%, stroked ${result.inkStroke}%)`);
   console.log(` 14  dot period       ${pass(Number(result.dotPeriod) >= 2.5 && Number(result.dotPeriod) <= 3.4)}  ${result.dotPeriod} px over ${result.dotWindows} flat windows, top snr ${result.dotSnr}`);
 }

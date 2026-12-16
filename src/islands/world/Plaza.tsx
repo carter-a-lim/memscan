@@ -15,7 +15,7 @@ import {
 } from "three";
 import { Batched, type Box } from "./batch";
 import { Avs } from "./Avs";
-import { Halos, Landmark, Splash, WallWash } from "./Halos";
+import { Halos, Landmark, Splash } from "./Halos";
 import { massMaterial } from "./toon";
 import { NEON, PLAZA, RAMP, VALUES, mixHex } from "./manifest";
 
@@ -423,7 +423,6 @@ export function Plaza() {
       <Batched items={paint(hard, NEON.acid)} />
       <Avs />
       <Splash />
-      <WallWash />
       <Halos />
       <Landmark />
       <Blade />

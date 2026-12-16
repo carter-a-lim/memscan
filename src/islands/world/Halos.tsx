@@ -10,7 +10,7 @@ import {
   PlaneGeometry,
   SRGBColorSpace
 } from "three";
-import { NEON, PLAZA, RAMP } from "./manifest";
+import { NEON, PLAZA, RAMP, mixHex } from "./manifest";
 import { world } from "./state";
 
 /**
@@ -153,7 +153,10 @@ export function Halos() {
       dummy.scale.setScalar(spot.size * 0.55);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
-      mesh.setColorAt(i, ink.set(spot.color).multiplyScalar(spot.power * 0.8));
+      // Halation is light, not dye: pulling each emitter's colour most of the
+      // way to paper keeps the bloom while stopping it tinting the masses it
+      // crosses — a mass face that gains chroma is the gate failure, not the cue.
+      mesh.setColorAt(i, ink.set(mixHex(spot.color, NEON.paper, 0.6)).multiplyScalar(spot.power * 0.8));
     });
     mesh.instanceMatrix.needsUpdate = true;
     if (m.instanceColor) m.instanceColor.needsUpdate = true;
