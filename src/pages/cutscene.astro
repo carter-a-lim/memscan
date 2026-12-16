@@ -58,7 +58,7 @@ import { CONTENT, PROJECTS, SIDE_QUESTS, STORIES, TOWER_LABEL } from "../islands
 
 <style>
   :root {
-    --doc-vh: 2000vh;
+    --doc-vh: 2490vh;
   }
   html,
   body {
@@ -133,10 +133,8 @@ import { CONTENT, PROJECTS, SIDE_QUESTS, STORIES, TOWER_LABEL } from "../islands
       0 1px 2px rgba(0, 0, 0, 0.8),
       0 0 14px rgba(0, 0, 0, 0.65);
   }
-  .cut-hud[data-mode="roof"] .cut-land,
-  .cut-hud[data-mode="jump"] .cut-land,
-  .cut-hud[data-mode="street"] .cut-land,
-  .cut-hud[data-mode="crash"] .cut-land {
+  /* Landing is his input and it exists only while he is falling. */
+  .cut-hud:not([data-mode="fall"]) .cut-land {
     opacity: 0;
     pointer-events: none;
   }
