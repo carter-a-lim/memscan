@@ -6,6 +6,10 @@ import { isMobile } from "./descent";
 import { ORBIT_ALT } from "./descent";
 import { Layers } from "./Layers";
 import { Blocks } from "./Blocks";
+import { Rooftops } from "./Rooftops";
+import { Overpass } from "./Overpass";
+import { Traffic } from "./Traffic";
+import { Signs } from "./Signs";
 import { Ground } from "./Ground";
 import { SkyDome } from "./SkyDome";
 import { Post } from "./Post";
@@ -87,6 +91,10 @@ function World() {
       >
         <Layers aspect={aspect} host={layerHost} />
         <Blocks />
+        <Rooftops />
+        <Overpass />
+        <Traffic />
+        <Signs />
         <Rain aspect={aspect} />
       </group>
       <FogDrive />

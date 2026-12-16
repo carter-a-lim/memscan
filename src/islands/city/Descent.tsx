@@ -51,9 +51,8 @@ export function Descent() {
     const navs = Array.from(document.querySelectorAll<HTMLElement>(".nav-item[data-station]"));
     const mini = Array.from(document.querySelectorAll<HTMLElement>(".stations-mini b"));
     const altValue = document.getElementById("alt-value");
-    const billboard = document.getElementById("billboard-link");
 
-    dom.current = { stations, navs, mini, altValue, billboard };
+    dom.current = { stations, navs, mini, altValue, billboard: null };
 
     const maxScroll = () =>
       Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
@@ -235,29 +234,7 @@ export function Descent() {
         root.style.setProperty("--k", k.toFixed(4));
       }
 
-      // The sign is a real door: the DOM link sits exactly over the painted
-      // sign while the street plane is up, so the in-world element is the
-      // function and not decoration.
-      if (rig.billboard) {
-        const viewY = KERB + LANDING.sign.y * U + offsetAt(LAYERS[STREET], world.lagAlt[STREET]);
-        const viewX = LANDING.sign.x * U;
-        const { width, height } = sizeRef.current;
-        const aspect = width / height;
-        const visible =
-          y < 190 && Math.abs(viewY) < 1.35 && viewY > -1.1 && Math.abs(viewX) / aspect < 0.95;
-        if (visible) {
-          const w = ((LANDING.sign.w * U) / aspect) * 0.5 * width;
-          const h = LANDING.sign.h * U * 0.5 * height;
-          const px = ((viewX / aspect) * 0.5 + 0.5) * width;
-          const py = (-viewY * 0.5 + 0.5) * height;
-          rig.billboard.style.transform = `translate3d(${(px - w / 2).toFixed(1)}px, ${(py - h / 2).toFixed(1)}px, 0)`;
-          rig.billboard.style.width = `${w.toFixed(1)}px`;
-          rig.billboard.style.height = `${h.toFixed(1)}px`;
-          rig.billboard.style.visibility = "visible";
-        } else {
-          rig.billboard.style.visibility = "hidden";
-        }
-      }
+      // The VOCAVIEW link is projected onto the in-world board by `Signs.tsx`.
 
       // A live frame counter, so a capture harness can tell a running descent
       // from a canvas that quietly failed: a check that passes on a dead canvas

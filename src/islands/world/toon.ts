@@ -141,8 +141,13 @@ const MASS_FRAGMENT = /* glsl */ `
     // shade. A corner mass seen from its left therefore reads light roof /
     // base facade / shade flank, three RAMP faces with no gradient between
     // them, while a level street still gets a lit canyon wall.
+    // At night the roof is the darkest large thing in the city: it faces a sky
+    // with nothing left in it. So the roof and the camera-facing wall share the
+    // base step, and the light step belongs to the flank the city's own glow
+    // rakes across. That is what stops the massing reading as pale daylight
+    // slabs from above.
     float band;
-    if (n.y > 0.45) band = 2.0;
+    if (n.y > 0.45) band = 0.0;
     else if (abs(n.z) > 0.55) band = 1.0;
     else band = d >= 0.04 ? 2.0 : 0.0;
     vec3 col = band == 2.0 ? uLight : (band == 1.0 ? uBase : uShade);

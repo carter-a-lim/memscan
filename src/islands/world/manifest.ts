@@ -45,8 +45,8 @@ export const VALUES = {
 export const RAMP = {
   K0: { light: "#0C0E1C", base: "#05060F", shade: "#020308", ao: "#000000" },
   K1: { light: "#141327", base: "#0B0A16", shade: "#060510", ao: "#030208" },
-  L3: { light: "#46305A", base: "#241733", shade: "#140C1E", ao: "#0A0610" },
-  L4: { light: "#354272", base: "#1A1F3C", shade: "#0E1124", ao: "#070916" },
+  L3: { light: "#2A1E3B", base: "#241733", shade: "#140C1E", ao: "#0A0610" },
+  L4: { light: "#202842", base: "#1A1F3C", shade: "#0E1124", ao: "#070916" },
   S0: { light: "#0A0C1C", base: "#05060F", shade: "#020309", ao: "#000000" },
   S1: { light: "#2A1D4C", base: "#1A1233", shade: "#100B20", ao: "#080514" },
   S2: { light: "#54275A", base: "#3B1B3F", shade: "#2A1230", ao: "#1A0B1E" },

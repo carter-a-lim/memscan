@@ -1,0 +1,136 @@
+import { useEffect, useMemo, useRef } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import { CanvasTexture, Group, Mesh, MeshBasicMaterial, SRGBColorSpace, Vector3 } from "three";
+import { massMaterial } from "./toon";
+import { NEON, VALUES } from "./manifest";
+import { world } from "./state";
+
+/**
+ * Blade signs down the canyon, naming the things Carter actually built.
+ *
+ * The register's rule is that every in-world element *is* the function: a sign
+ * is not set dressing, it is a project of his, and the VOCAVIEW board is the
+ * door to vocaview.com — the DOM link is projected onto it every frame, so the
+ * click target is a real anchor and not a canvas hit test.
+ *
+ * A blade runs out from the wall so its face looks down the street, which is
+ * the only orientation the camera can read at 47 m. Letters stack vertically,
+ * one lamp per letter column, black ground: no glow, no gradient.
+ */
+
+interface Board {
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  ink: string;
+  side: 1 | -1;
+}
+
+const BOARDS: Board[] = [
+  { name: "VOCAVIEW", x: 11.2, y: 12.4, z: -44, w: 2.6, h: 10.5, ink: NEON.sodium, side: 1 },
+  { name: "VORA", x: -11.2, y: 15.0, z: -78, w: 2.2, h: 6.4, ink: NEON.cyan, side: -1 },
+  { name: "OFFMENU", x: 11.4, y: 9.4, z: -128, w: 2.4, h: 8.4, ink: NEON.acid, side: 1 },
+  { name: "MUSTANG", x: -11.4, y: 11.8, z: -186, w: 2.6, h: 8.0, ink: NEON.paper, side: -1 },
+  { name: "COMPASS", x: 11.6, y: 13.4, z: -244, w: 2.4, h: 8.0, ink: NEON.cyan, side: 1 }
+];
+
+function boardTexture(name: string, ink: string): CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 1024;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = VALUES.K0;
+  ctx.fillRect(0, 0, 256, 1024);
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, 236, 1004);
+  ctx.fillStyle = ink;
+  ctx.font = '700 150px "Chakra Petch", "Bahnschrift", sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const letters = name.split("");
+  const step = Math.min(170, 940 / letters.length);
+  const top = 512 - (step * letters.length) / 2 + step / 2;
+  letters.forEach((letter, i) => {
+    ctx.fillText(letter, 128, top + i * step);
+  });
+  const tex = new CanvasTexture(canvas);
+  tex.colorSpace = SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+export function Signs() {
+  const group = useRef<Group | null>(null);
+  const camera = useThree((state) => state.camera);
+  const frame = useMemo(() => massMaterial("violet", { facade: false }), []);
+  const textures = useMemo(() => BOARDS.map((b) => boardTexture(b.name, b.ink)), []);
+  const anchorRef = useRef<Mesh | null>(null);
+  const projected = useMemo(() => new Vector3(), []);
+
+  useEffect(() => {
+    return () => {
+      textures.forEach((t) => t.dispose());
+    };
+  }, [textures]);
+
+  useFrame(() => {
+    if (group.current) group.current.position.y = -world.alt;
+
+    // Project the VOCAVIEW board onto the page so its DOM link sits exactly on
+    // the painted sign. Below the district the board is off frame and the link
+    // hides, so nothing invisible is clickable.
+    const el = document.getElementById("billboard-link");
+    const mesh = anchorRef.current;
+    if (!el || !mesh) return;
+    mesh.getWorldPosition(projected);
+    const dist = projected.distanceTo(camera.position);
+    const ndc = projected.clone().project(camera);
+    const onScreen = ndc.z < 1 && Math.abs(ndc.x) < 1.1 && Math.abs(ndc.y) < 1.1 && dist < 220;
+    if (!onScreen) {
+      el.style.visibility = "hidden";
+      return;
+    }
+    const heightPx = (965 / dist) * BOARDS[0].h;
+    const widthPx = heightPx * (BOARDS[0].w / BOARDS[0].h);
+    const px = (ndc.x * 0.5 + 0.5) * window.innerWidth;
+    const py = (-ndc.y * 0.5 + 0.5) * window.innerHeight;
+    el.style.transform = `translate3d(${(px - widthPx / 2).toFixed(1)}px, ${(py - heightPx / 2).toFixed(1)}px, 0)`;
+    el.style.width = `${widthPx.toFixed(1)}px`;
+    el.style.height = `${heightPx.toFixed(1)}px`;
+    el.style.visibility = "visible";
+  });
+
+  return (
+    <group ref={group}>
+      {BOARDS.map((board, i) => (
+        <group key={board.name} position={[board.x - board.side * board.w * 0.5, board.y, board.z]}>
+          {/* the bracket that holds the board off the wall */}
+          <mesh material={frame} position={[board.side * board.w * 0.1, board.h / 2 + 0.4, 0]}>
+            <boxGeometry args={[board.w * 0.9, 0.16, 0.16]} />
+          </mesh>
+          <mesh material={frame} position={[board.side * board.w * 0.1, -board.h / 2 - 0.4, 0]}>
+            <boxGeometry args={[board.w * 0.9, 0.16, 0.16]} />
+          </mesh>
+          {/* the board itself, lit on both faces so it reads from either side */}
+          <mesh
+            ref={i === 0 ? anchorRef : undefined}
+            position={[0, 0, 0]}
+            rotation={[0, 0, 0]}
+          >
+            <boxGeometry args={[board.w, board.h, 0.22]} />
+            <meshBasicMaterial map={textures[i]} toneMapped={false} />
+          </mesh>
+          {/* a sodium line under the board, so it hangs in the dark */}
+          <mesh position={[0, -board.h / 2 - 0.3, 0]}>
+            <boxGeometry args={[board.w * 0.8, 0.06, 0.3]} />
+            <meshBasicMaterial color={board.ink} toneMapped={false} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}

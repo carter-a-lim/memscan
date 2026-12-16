@@ -43,7 +43,7 @@ export function Landing() {
     []
   );
   const pool = useMemo(
-    () => new MeshBasicMaterial({ color: new Color(RAMP.S2.shade), toneMapped: false }),
+    () => new MeshBasicMaterial({ color: new Color(RAMP.L4.shade), toneMapped: false }),
     []
   );
 
@@ -135,24 +135,31 @@ export function Landing() {
           <planeGeometry args={[dw, 0.022]} />
         </mesh>
       ))}
-      {/* The road takes the light: two flat sodium-shade pools under the
-          window and door, three streaks running back toward the camera. */}
-      <mesh material={pool} rotation={[-Math.PI / 2, 0.2, 0]} position={[0.36, 0.05, -2.55]}>
-        <planeGeometry args={[0.32, 0.16]} />
+      {/* The road is wet, so the kerb light runs back toward the camera in
+          long thin streaks and pools under the window and the door: the street
+          reads as a surface, not as the bottom edge of the frame. Nothing here
+          blends — a streak is a flat sodium line on a flat K0 road. */}
+      <mesh material={pool} rotation={[-Math.PI / 2, 0, 0]} position={[1.1, 0.05, -2.6]}>
+        <planeGeometry args={[0.42, 0.26]} />
       </mesh>
-      <mesh material={pool} rotation={[-Math.PI / 2, -0.16, 0]} position={[0.74, 0.05, -2.2]}>
-        <planeGeometry args={[0.26, 0.13]} />
+      <mesh material={pool} rotation={[-Math.PI / 2, 0, 0]} position={[0.72, 0.05, -2.35]}>
+        <planeGeometry args={[0.26, 0.18]} />
       </mesh>
       {[
-        [0.14, 0.018, 0.3, -1.62],
-        [0.34, 0.015, 0.62, -1.8],
-        [0.55, 0.02, 0.38, -1.7],
-        [0.78, 0.014, 0.7, -1.92]
+        [0.92, 0.018, 0.62, -2.55],
+        [1.06, 0.014, 0.46, -2.5],
+        [1.14, 0.02, 0.7, -2.6],
+        [1.22, 0.012, 0.38, -2.45]
       ].map(([sx, sw, sl, sz], i) => (
         <mesh key={`streak-${i}`} material={sodium} rotation={[-Math.PI / 2, 0, 0]} position={[sx, 0.05, sz]}>
           <planeGeometry args={[sw, sl]} />
         </mesh>
       ))}
+      {/* one cyan reflection off the door, and one magenta off a sign above */}
+      <mesh material={cyan} rotation={[-Math.PI / 2, 0, 0]} position={[1.28, 0.05, -2.62]}>
+        <planeGeometry args={[0.012, 0.5]} />
+      </mesh>
+
       {/* The door, with its one cyan edge. */}
       <mesh material={dark} position={[dx, dh / 2, -3.185]}>
         <planeGeometry args={[dw, dh]} />

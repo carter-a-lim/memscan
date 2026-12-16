@@ -16,7 +16,7 @@ import { world } from "./state";
  * the rig, which the descent moves down by the camera's altitude.
  */
 
-interface Volume {
+export interface Volume {
   x: number;
   y: number;
   z: number;
@@ -24,6 +24,8 @@ interface Volume {
   d: number;
   h: number;
   tone: "L3" | "L4";
+  /** True for the volume that carries the block's roof, so clutter can sit on it. */
+  top: boolean;
 }
 
 const seed = (n: number) => {
@@ -34,24 +36,26 @@ const seed = (n: number) => {
   };
 };
 
-function makeCity(): Volume[] {
+export function makeCity(): Volume[] {
   const rnd = seed(1234);
   const out: Volume[] = [];
   const COLS = 11;
   // The grid reaches about 1800 units back, so the fog has a city to fade
   // through instead of a far edge to end on. The first nine rows are untouched
   // so the established near massing keeps its exact volumes.
-  const ROWS = 26;
+  const ROWS = 30;
   const NEAR_ROWS = 9;
-  const TAPER = NEAR_ROWS * 2.2;
   for (let cz = 0; cz < ROWS; cz += 1) {
     for (let cx = 0; cx < COLS; cx += 1) {
       // The plan is centred on the camera's flight path: no column at x = 0 and
       // a row either side of z = 0, so the descent lands in a street
       // intersection and the two lower stations get canyon walls instead of an
       // empty apron in front of the grid.
-      const bx = (cx - 4.5) * 54 + (rnd() - 0.5) * 2.4;
-      const bz = 33 - cz * 66 + (rnd() - 0.5) * 2.4;
+      // 56 to a row, against blocks 34 to 62 deep: the rows crowd and overlap
+      // instead of sitting in a grid of gaps, which is what a city looks like
+      // from above and a suburb does not.
+      const bx = (cx - 4.5) * 56 + (rnd() - 0.5) * 8;
+      const bz = 30 - cz * 56 + (rnd() - 0.5) * 6;
       const tone: Volume["tone"] = rnd() < 0.45 ? "L3" : "L4";
       // Far rows carry two or three volumes: at that distance the silhouettes
       // overlap anyway, and the draw cost stays bounded.
@@ -59,11 +63,14 @@ function makeCity(): Volume[] {
       // The block stands on the ground: a total height of its own, split over
       // its volumes, with each higher volume set in from the one below. A shared
       // roof plane is what makes a massing read as one slab.
-      // Far rows vary their height as well as tapering, or the skyline they
-      // present to the haze is one flat shelf.
-      const taperBase = Math.max(0.32, 1 - cz / TAPER);
-      const taper = cz < NEAR_ROWS ? taperBase : taperBase * (0.8 + rnd() * 0.4);
-      const total = (26 + rnd() * (BLOCK_MAX_H - 26)) * taper;
+      // The skyline is a wall, not a bowl: the near rows are canyon walls the
+      // camera stands between, and the rows behind them stand taller again so
+      // the city stacks in depth instead of tapering away from the street.
+      // Nothing here exceeds the yardstick BLOCK_MAX_H, so the lens at 380 m
+      // still looks down on the massing rather than into it.
+      const tier = cz < NEAR_ROWS ? 0.62 : 0.86;
+      const spike = rnd() < 0.14 ? 1.0 : 0.86 + rnd() * 0.1;
+      const total = (22 + rnd() * (BLOCK_MAX_H - 22)) * tier * spike * 1.35;
       const weights: number[] = [];
       for (let p = 0; p < parts; p += 1) weights.push(0.5 + rnd());
       const sum = weights.reduce((a, b) => a + b, 0);
@@ -84,7 +91,8 @@ function makeCity(): Volume[] {
           w,
           d,
           h,
-          tone
+          tone,
+          top: p === parts - 1
         });
         yTop += h;
         wPrev = w;
