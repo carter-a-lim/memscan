@@ -67,6 +67,7 @@ export interface Stats {
   cam?: number[];
   body?: number[];
   pose?: string;
+  clips?: Record<string, number>;
   look?: number[];
   roll?: number;
   fov?: number;
@@ -499,6 +500,7 @@ const character = {
   mixer: null as AnimationMixer | null,
   actions: new Map<string, { play: () => void; time: number; enabled: boolean; setEffectiveWeight: (w: number) => void }>(),
   current: "",
+  durations: new Map<string, number>(),
   ready: false
 };
 
@@ -539,6 +541,7 @@ function Character({ host }: { host: React.RefObject<Group | null> }) {
           action.enabled = false;
           action.setEffectiveWeight(0);
           character.actions.set(c.name, action);
+          character.durations.set(c.name, c.duration);
         }
         mixer.update(0);
         character.mixer = mixer;
@@ -885,6 +888,7 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
     // The character, once it is in: clip by beat, local time from the sequence
     // clock, so a stepped capture and a live run pose identically.
     if (character.ready) {
+      if (!stats.clips) stats.clips = Object.fromEntries(character.durations);
       const clipFor =
         pose === "hide" ? null
         : pose === "run" ? "run"
@@ -900,7 +904,7 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
           : clipFor === "jump" ? Math.min(0.6666, Math.max(0, seq - (RUN.jump + 0.12)))
           : clipFor === "splat" ? Math.min(0.3332, Math.max(0, crashT.current - 2.4))
           : clipFor === "standup" ? Math.min(0.9166, Math.max(0, crashT.current - 3.6))
-          : clipFor === "star" ? seq % 1.1667
+          : clipFor === "star" ? Math.min((character.durations.get("star") ?? SPAN.fall) - 0.0167, Math.max(0, seq - AT.fallStart))
           : seq % 2.4167;
         playClip(clipFor, local);
         character.mixer.update(0);
