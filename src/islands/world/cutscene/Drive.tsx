@@ -61,6 +61,12 @@ export interface CutStats {
 }
 
 /** The contract's handle. The page owns the global's declaration; this fills it. */
+declare global {
+  interface Window {
+    __cutscene?: CutStats;
+  }
+}
+
 const host = window as unknown as { __cutscene?: CutStats };
 
 /** The frame's record in `live.ts`, which the parts read instead of the scroll. */
@@ -274,8 +280,9 @@ export function Drive(): null {
       fov: Math.round(camera.fov * 100) / 100,
       cut: shot.cut
     };
-    calls.current = gl.info.render.calls;
-    gl.info.reset();
+    // The count is taken after the post pass, in its own frame (priority 2),
+    // because the post pass is the last thing that draws: reading here counts
+    // the previous frame's tail and then zeroes it.
 
     fps.current.n += 1;
     const now = performance.now() / 1000;
@@ -285,6 +292,12 @@ export function Drive(): null {
     }
     stats.ready = true;
   });
+
+  // After the post pass: one full frame's draw calls, then reset.
+  useFrame(() => {
+    calls.current = gl.info.render.calls;
+    gl.info.reset();
+  }, 2);
 
   return null;
 }

@@ -10,7 +10,7 @@
  * board sits low on it and stays in frame from eye height on the deck.
  */
 
-import { useMemo } from "react";
+import { Suspense, useMemo } from "react";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { useLoader } from "@react-three/fiber";
@@ -21,30 +21,40 @@ import { NEON } from "../manifest";
 import { mass, emitter } from "./kit";
 import { SIGN, STREET } from "./frame";
 
-const tower = mass("L4", { facade: false });
-const board = mass("L3");
+const tower = mass("L3", { facade: false });
+const board = mass("L4");
 const hairline = emitter(NEON.cyan);
 const face = mass("L3");
 const litSlot = emitter(NEON.sodium);
 
 const URL = withBase("/models/sign-carter-lim.glb");
 
+/**
+ * A glb's slots arrive as materials by name, and a mesh may carry them as an
+ * array rather than one — read one and the whole name is dressed as mass, which
+ * looks exactly like a sign with its lights off.
+ */
 function dress(root: Object3D): Object3D {
+  const pick = (material: { name?: string } | null | undefined) =>
+    /LIT/i.test(material?.name ?? "") ? litSlot : face;
   root.traverse((object) => {
     if (!(object as Mesh).isMesh) return;
     const mesh = object as Mesh;
-    const slot = (mesh.material as { name?: string })?.name;
-    if (slot === "LIT") mesh.material = litSlot;
-    else mesh.material = face;
+    if (Array.isArray(mesh.material)) mesh.material = mesh.material.map(pick);
+    else mesh.material = pick(mesh.material as { name?: string });
   });
   return root;
 }
 
 /**
  * The board, set where the lock says it reads: the lettering block is 43.1 m
- * wide inside a 56 m board, centred, on the board's face at z 184.4.
+ * wide inside a 56 m board, centred. The camera looks down +z, so the letters
+ * stand at the *smallest* z — in front of the board, which is itself flush with
+ * the tower's face. Put the board in front of the letters and the name is
+ * occluded by its own backing, which is what a blank panel looks like.
  */
-const BOARD_FACE = SIGN.board.z;
+const LETTERS_Z = SIGN.board.z - 0.4;
+const BOARD_MID = SIGN.board.z + 0.3;
 
 function Letters() {
   const gltf = useLoader(GLTFLoader, URL, (loader) => {
@@ -54,7 +64,9 @@ function Letters() {
   }) as GLTF;
   const scene = useMemo(() => dress(gltf.scene), [gltf]);
   const cy = (SIGN.board.y0 + SIGN.board.y1) / 2;
-  return <primitive object={scene} position={[0, cy, BOARD_FACE + 0.02]} />;
+  // The letters are authored facing +z and the camera looks down +z, so the
+  // face has to be turned to the lens or the name reads mirrored from behind.
+  return <primitive object={scene} position={[0, cy, LETTERS_Z]} rotation-y={Math.PI} />;
 }
 
 export function NameSign() {
@@ -69,16 +81,18 @@ export function NameSign() {
       </mesh>
       {/* The board and its frame: the letters' backing, 0.6 m deep, with a
           hairline above and below so the block has an edge at any distance. */}
-      <mesh position={[0, cy, BOARD_FACE - 0.3]} material={board}>
+      <mesh position={[0, cy, BOARD_MID]} material={board}>
         <boxGeometry args={[b.x1 - b.x0, b.y1 - b.y0, 0.6]} />
       </mesh>
-      <mesh position={[0, b.y1 + 0.25, BOARD_FACE - 0.2]} material={hairline}>
+      <mesh position={[0, b.y1 + 0.25, BOARD_MID - 0.35]} material={hairline}>
         <boxGeometry args={[b.x1 - b.x0 - 4, 0.1, 0.34]} />
       </mesh>
-      <mesh position={[0, b.y0 - 0.25, BOARD_FACE - 0.2]} material={hairline}>
+      <mesh position={[0, b.y0 - 0.25, BOARD_MID - 0.35]} material={hairline}>
         <boxGeometry args={[b.x1 - b.x0 - 4, 0.1, 0.34]} />
       </mesh>
-      <Letters />
+      <Suspense fallback={null}>
+        <Letters />
+      </Suspense>
     </group>
   );
 }
