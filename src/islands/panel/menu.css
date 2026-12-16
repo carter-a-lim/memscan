@@ -1,0 +1,198 @@
+/*
+ * The menu's four tabs.
+ *
+ * Hairlines do the separating: a section label runs a rule out to the edge and
+ * its rows start under it; a stack entry is a name and a version on one line
+ * with what it does under them; a link row is the link and its note on the same
+ * baseline. No boxes, no fills, no shadow — the only colour in here is the one
+ * the shell already carries.
+ */
+
+.menu-panel {
+  animation: menu-in 200ms var(--pnl-ease) both;
+}
+
+/* --------------------------------------------------------------- sections */
+
+.menu-sec + .menu-sec {
+  margin-top: 26px;
+}
+
+.menu-h {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--pnl-55);
+}
+
+.menu-h span {
+  flex: none;
+}
+
+.menu-h::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--pnl-hair);
+}
+
+/* ------------------------------------------------------------------ rows */
+
+.menu-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.menu-row,
+.menu-link,
+.menu-stack {
+  border-top: 1px solid var(--pnl-hair);
+}
+
+.menu-rows > :first-child {
+  border-top: 0;
+}
+
+.menu-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  padding: 11px 0;
+}
+
+.menu-k {
+  font-family: var(--pnl-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--pnl-40);
+  font-variant-numeric: tabular-nums;
+}
+
+/* -------------------------------------------------------------------- cv */
+
+.menu-cv {
+  display: grid;
+  justify-items: start;
+  gap: 7px;
+  padding: 12px 0 4px;
+}
+
+/* ---------------------------------------------------------------- stack */
+
+.menu-cap {
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--pnl-hair);
+}
+
+.menu-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 14px;
+  align-items: center;
+  padding: 10px 0;
+}
+
+.menu-stack-n {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--pnl-paper);
+  overflow-wrap: anywhere;
+}
+
+.menu-stack-v {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.menu-stack-w {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--pnl-55);
+  overflow-wrap: anywhere;
+}
+
+/* The toolkit is his, not the site's: a stronger rule starts the region. */
+.menu-own {
+  margin-top: 8px;
+  padding: 12px 0 2px;
+  border-top: 1px solid var(--pnl-hair-strong);
+}
+
+/* ----------------------------------------------------------------- links */
+
+.menu-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  align-items: baseline;
+  padding: 11px 0;
+}
+
+.menu-link-l,
+.menu-link-n {
+  min-width: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.menu-link-n {
+  color: var(--pnl-55);
+}
+
+.menu-link-v {
+  min-width: 0;
+  text-align: right;
+}
+
+/* ----------------------------------------------------------- empty state */
+
+.menu-say {
+  margin: 0;
+  max-width: 46ch;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--pnl-70);
+}
+
+/* ---------------------------------------------------------- small screens */
+
+@media (max-width: 899px) {
+  .menu-sec + .menu-sec {
+    margin-top: 22px;
+  }
+
+  .menu-row {
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+
+/* ------------------------------------------------------- reduced motion */
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-panel {
+    animation: none;
+  }
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

@@ -1,0 +1,415 @@
+/*
+ * The panel: the site's only flat surface.
+ *
+ * Flat and opaque, on the ladder, with hairlines doing all the separating. No
+ * texture, no shadow, no blur, no gradient inside the surface, no radius — the
+ * only shape is the 16 px cut corner the site already uses, and the only colour
+ * is a hex from RAMP or NEON. It is a HUD over a running city, not a card.
+ *
+ * Loaded as a string into an async chunk (see `mount.tsx`), so none of this
+ * reaches first paint.
+ */
+
+.pnl {
+  --pnl-mass: #0b0a16; /* RAMP K1 base — a mass, so the surface is a body in the city */
+  --pnl-mass-2: #141327; /* RAMP K1 light — a field inside that body */
+  --pnl-paper: #fff4dc;
+  --pnl-sodium: #ffc24a;
+  --pnl-cyan: #35e0e0;
+  --pnl-magenta: #ff2a5a;
+  --pnl-hair: rgba(255, 244, 220, 0.14);
+  --pnl-hair-strong: rgba(255, 244, 220, 0.28);
+  --pnl-70: rgba(255, 244, 220, 0.7);
+  --pnl-55: rgba(255, 244, 220, 0.55);
+  --pnl-40: rgba(255, 244, 220, 0.4);
+  --pnl-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  --pnl-w: 460px;
+  --pnl-cut: 16px;
+  --pnl-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+
+  position: fixed;
+  z-index: 60;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: var(--pnl-w);
+  max-width: 100vw;
+  box-sizing: border-box;
+  background: var(--pnl-mass);
+  color: var(--pnl-paper);
+  border-left: 1px solid var(--pnl-hair);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--pnl-cut)), calc(100% - var(--pnl-cut)) 100%, 0 100%);
+  font-family: "Chakra Petch", "Bahnschrift", "Segoe UI", sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  text-align: left;
+  animation: pnl-in 200ms var(--pnl-ease) both;
+}
+
+/* ------------------------------------------------------------------ head */
+
+.pnl-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--pnl-hair);
+}
+
+.pnl-heading {
+  min-width: 0;
+}
+
+.pnl-index {
+  margin: 0 0 8px;
+  font-family: var(--pnl-mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  color: var(--pnl-sodium);
+  text-transform: lowercase;
+  font-variant-numeric: tabular-nums;
+}
+
+.pnl-title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+  text-shadow:
+    2px 0 rgba(53, 224, 224, 0.5),
+    -2px 0 rgba(255, 42, 90, 0.5);
+}
+
+.pnl-close {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin: -4px -4px 0 0;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--pnl-55);
+  background: transparent;
+  border: 1px solid var(--pnl-hair);
+  cursor: pointer;
+  transition:
+    color 160ms var(--pnl-ease),
+    border-color 160ms var(--pnl-ease);
+}
+
+.pnl-close:hover {
+  color: var(--pnl-paper);
+  border-color: var(--pnl-hair-strong);
+}
+
+.pnl-close-x {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.pnl-close-k {
+  font-family: var(--pnl-mono);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: var(--pnl-40);
+  text-transform: lowercase;
+}
+
+/* ------------------------------------------------------------------ body */
+
+.pnl-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px 28px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--pnl-hair) transparent;
+}
+
+.pnl-body::-webkit-scrollbar {
+  width: 10px;
+}
+
+.pnl-body::-webkit-scrollbar-thumb {
+  background: var(--pnl-hair);
+}
+
+/* ------------------------------------------------------- shared parts */
+
+.pnl-rule {
+  height: 1px;
+  margin: 16px 0;
+  border: 0;
+  background: var(--pnl-hair);
+}
+
+.pnl-machine {
+  margin: 0;
+  font-family: var(--pnl-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  color: var(--pnl-55);
+  text-transform: lowercase;
+  font-variant-numeric: tabular-nums;
+}
+
+.pnl-todo {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.pnl-todo-mark {
+  font-family: var(--pnl-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--pnl-magenta);
+}
+
+.pnl-todo-note {
+  font-family: var(--pnl-mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--pnl-40);
+}
+
+.pnl-fields {
+  margin: 0;
+  display: grid;
+  gap: 0;
+}
+
+.pnl-field {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 4px 14px;
+  align-items: baseline;
+  padding: 10px 0;
+  border-top: 1px solid var(--pnl-hair);
+}
+
+.pnl-field:first-child {
+  border-top: 0;
+}
+
+.pnl-field dt {
+  font-family: var(--pnl-mono);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--pnl-40);
+}
+
+.pnl-field dd {
+  margin: 0;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--pnl-paper);
+  overflow-wrap: anywhere;
+}
+
+.pnl-out {
+  color: var(--pnl-paper);
+  text-decoration: none;
+  border-bottom: 1px solid var(--pnl-sodium);
+  padding-bottom: 1px;
+  transition: background-color 160ms var(--pnl-ease);
+}
+
+.pnl-out:hover {
+  background: rgba(255, 194, 74, 0.16);
+}
+
+.pnl-shot {
+  position: relative;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  aspect-ratio: 3 / 2;
+  border: 1px solid var(--pnl-hair);
+  background: var(--pnl-mass-2);
+  text-align: center;
+}
+
+.pnl-shot--wide {
+  aspect-ratio: 16 / 9;
+}
+
+.pnl-shot-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ------------------------------------------------------------------ tabs */
+
+.pnl-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  margin: 0 0 18px;
+  border-bottom: 1px solid var(--pnl-hair);
+}
+
+.pnl-tab {
+  appearance: none;
+  flex: 1 1 auto;
+  min-height: 36px;
+  padding: 0 6px 9px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--pnl-55);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  transition: color 160ms var(--pnl-ease);
+}
+
+.pnl-tab:hover {
+  color: var(--pnl-paper);
+}
+
+.pnl-tab[aria-selected="true"] {
+  color: var(--pnl-sodium);
+  border-bottom-color: var(--pnl-sodium);
+}
+
+.pnl-tabpanel:focus {
+  outline: none;
+}
+
+/* --------------------------------------------------------------- variants */
+
+/* The bio is a wrist readout, not a dialog: it sits low on the wrist side, only
+   as tall as three lines, and never takes the frame. */
+.pnl[data-mode="bio"] {
+  top: auto;
+  right: auto;
+  bottom: 24px;
+  left: 24px;
+  width: min(380px, calc(100vw - 48px));
+  border: 1px solid var(--pnl-hair);
+  clip-path: polygon(0 0, calc(100% - var(--pnl-cut)) 0, 100% var(--pnl-cut), 100% 100%, 0 100%);
+}
+
+.pnl[data-mode="bio"] .pnl-head {
+  padding: 12px 14px 10px;
+}
+
+.pnl[data-mode="bio"] .pnl-title {
+  font-size: 18px;
+}
+
+.pnl[data-mode="bio"] .pnl-body {
+  padding: 4px 14px 14px;
+  overflow: visible;
+}
+
+/* ------------------------------------------------------------- the press */
+
+.pnl :focus-visible {
+  outline: 2px solid var(--pnl-cyan);
+  outline-offset: 2px;
+}
+
+.pnl a:focus-visible,
+.pnl button:focus-visible {
+  outline-offset: 3px;
+}
+
+/* ---------------------------------------------------------- small screens */
+
+@media (max-width: 899px) {
+  .pnl {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    height: 84vh;
+    height: 84dvh;
+    border-left: 0;
+    border-top: 1px solid var(--pnl-hair);
+    clip-path: none;
+  }
+
+  .pnl[data-mode="bio"] {
+    left: 12px;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    height: auto;
+  }
+
+  .pnl-head {
+    padding: 14px 16px 12px;
+  }
+
+  .pnl-title {
+    font-size: 21px;
+  }
+
+  .pnl-body {
+    padding: 14px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .pnl-field {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+}
+
+/* ------------------------------------------------------- reduced motion */
+
+@media (prefers-reduced-motion: reduce) {
+  /* `base.css` sets a universal 1 ms duration with `!important` for reduced
+     motion, so the surface's own opt-out has to carry the same weight or the
+     panel keeps a 1 ms fade, which the spec calls no fade at all. */
+  .pnl {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .pnl *,
+  .pnl *::before,
+  .pnl *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+@keyframes pnl-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
