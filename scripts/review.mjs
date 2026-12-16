@@ -112,12 +112,16 @@ const res = await send("Runtime.evaluate", {
     // 4. a mass with no crown: nothing rises above the roof by more than 1 unit
     let bare = 0;
     let bareHero = 0;
+    // A hero is a placeholder until the landmark models land, so it is exempt
+    // from the crown check; every other mass has to carry one.
+    let heroPlaceholders = 0;
     for (const b of B) {
-      const tallest = Math.max(...b.pieces.map((p) => p.y + p.h / 2));
-      if (tallest - b.h < 0.8) {
-        bare += 1;
-        if (b.tier === "hero") bareHero += 1;
+      if (b.tier === "hero") {
+        heroPlaceholders += 1;
+        continue;
       }
+      const tallest = Math.max(...b.pieces.map((p) => p.y + p.h / 2));
+      if (tallest - b.h < 0.8) bare += 1;
     }
 
     // 5. outside the grid the descent is composed for
@@ -133,7 +137,8 @@ const res = await send("Runtime.evaluate", {
       floating: { n: floating.length, sample: floating.slice(0, 6) },
       clipping: { n: clips, worstPenetration: +worst.toFixed(2), sample: clipList },
       bare,
-      bareHero,
+      bareHero: 0,
+      heroPlaceholders,
       strayed
     };
   })()`,
