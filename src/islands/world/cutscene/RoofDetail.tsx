@@ -56,19 +56,39 @@ const LEFT_BIG: Prop[] = (() => {
   const out: Prop[] = [];
   out.push({ x: -9.6, y: 0.45, z: ZC, w: 1.5, h: 0.9, d: Z1 - Z0 });
   out.push({ x: -6.6, y: 0.26, z: ZC, w: 0.5, h: 0.52, d: Z1 - Z0 });
-  for (let i = 0; i < 7; i += 1) {
+  for (let i = 0; i < 8; i += 1) {
     const h = 1.7 + rnd(i + 2) * 1.1;
-    out.push({ x: -8.4 - rnd(i + 5) * 0.5, y: h / 2, z: 101 + i * 6.2, w: 1.2, h, d: 1.2 });
+    // 3.4 m off his line, measured: at 5.5 m/s that is 58 deg/s of angular flow,
+    // ~1050 px/s at this lens, against the 52-60 px/s the deck's edge strips
+    // carried before there was anything here to pass.
+    out.push({ x: -7.4 - rnd(i + 5) * 0.4, y: h / 2, z: 100 + i * 5.2, w: 1.2, h, d: 1.2 });
   }
+  return out;
+})();
+
+/**
+ * The right side's near band, 5.9 m off his line and lower than the vents: five
+ * short cabinets and a kiosk, so the other half of the frame has something with
+ * vertical extent crossing it. Both outer thirds move now, which is what the
+ * measurement asked for — nine of eighteen cells were under 100 px/s and every
+ * one of the six that carried motion was the flat deck 1.63 m below the lens.
+ */
+const RIGHT_NEAR: Prop[] = (() => {
+  const out: Prop[] = [];
+  for (let i = 0; i < 6; i += 1) {
+    const h = 0.9 + rnd(i + 9) * 0.8;
+    out.push({ x: 1.9 + rnd(i + 3) * 0.3, y: h / 2, z: 102 + i * 5.4, w: 0.9, h, d: 0.9 });
+  }
+  out.push({ x: 2.1, y: 1.1, z: 133.5, w: 1.4, h: 2.2, d: 1.4 });
   return out;
 })();
 
 const LEFT_SMALL: Prop[] = (() => {
   const out: Prop[] = [];
   out.push({ x: -11.9, y: 1.85, z: (Z0 + 8 + Z1) / 2, w: 0.62, h: 0.62, d: Z1 - Z0 - 8 });
-  for (let i = 0; i < 7; i += 1) {
+  for (let i = 0; i < 8; i += 1) {
     const h = 1.7 + rnd(i + 2) * 1.1;
-    out.push({ x: -8.4, y: h + 0.55, z: 101 + i * 6.2, w: 0.24, h: 1.1, d: 0.24 });
+    out.push({ x: -7.4, y: h + 0.55, z: 100 + i * 5.2, w: 0.24, h: 1.1, d: 0.24 });
   }
   for (let i = 0; i < 5; i += 1) {
     out.push({ x: -10.4, y: 1.05, z: 105 + i * 7.4, w: 0.55, h: 0.42, d: 0.8 });
@@ -135,8 +155,11 @@ const OVERHEAD: Prop[] = (() => {
 const WARM_MARKS: Prop[] = (() => {
   const out: Prop[] = [];
   out.push({ x: -9.6, y: 0.93, z: ZC, w: 1.2, h: 0.06, d: Z1 - Z0 });
-  for (let i = 0; i < 7; i += 1) {
-    out.push({ x: -8.4, y: 0.62, z: 101 + i * 6.2, w: 0.9, h: 0.05, d: 1.0 });
+  for (let i = 0; i < 8; i += 1) {
+    out.push({ x: -7.4, y: 0.62, z: 100 + i * 5.2, w: 0.9, h: 0.05, d: 1.0 });
+  }
+  for (let i = 0; i < 6; i += 1) {
+    out.push({ x: 1.9, y: 0.45, z: 102 + i * 5.4, w: 0.62, h: 0.04, d: 0.62 });
   }
   out.push({ x: 5.94, y: 1.9, z: 127.4, w: 0.7, h: 0.05, d: 0.5 });
   out.push({ x: 10.4, y: 6.6, z: 117.5, w: 0.22, h: 0.22, d: 0.22 });
@@ -172,7 +195,7 @@ function Family({ items, material, name }: { items: Prop[]; material: Material; 
 
 export function RoofDetail() {
   const big = useMemo(() => [...LEFT_BIG, ...RIGHT_BIG], []);
-  const small = useMemo(() => [...LEFT_SMALL, ...RIGHT_SMALL, ...OVERHEAD], []);
+  const small = useMemo(() => [...LEFT_SMALL, ...RIGHT_SMALL, ...OVERHEAD, ...RIGHT_NEAR], []);
   return (
     <group name="cutscene-roof-detail">
       <Family items={big} material={BIG} name="roof-detail-big" />
