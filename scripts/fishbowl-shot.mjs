@@ -14,8 +14,10 @@ import { mkdir } from "node:fs/promises";
 
 const argv = {};
 for (const a of process.argv.slice(2)) {
-  const [k, v] = a.replace(/^--/, "").split("=");
-  argv[k] = v ?? "1";
+  const raw = a.replace(/^--/, "");
+  const at = raw.indexOf("=");
+  if (at < 0) argv[raw] = "1";
+  else argv[raw.slice(0, at)] = raw.slice(at + 1);
 }
 const base = (argv.url || "http://127.0.0.1:4331").replace(/\/$/, "");
 const route = argv.route || "/cutscene";
