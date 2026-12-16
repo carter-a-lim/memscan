@@ -82,9 +82,9 @@ function spots(): Emitter[] {
   out.push({ x: CX, y: DECK + 92, z: CZ + face, color: NEON.magenta, size: 26, power: 0.9 });
   // The blade, and the crown band the haze catches.
   out.push({ x: CX + 2.2, y: DECK + TOWER.podium + 30, z: CZ + TOWER.hz + 1.6, color: NEON.acid, size: 11, power: 0.8 });
-  out.push({ x: CX, y: DECK + TOWER.h - 8, z: CZ + face, color: NEON.magenta, size: 40, power: 0.7 });
-  out.push({ x: CX + 13, y: DECK + TOWER.h - 8, z: CZ + face, color: NEON.magenta, size: 20, power: 0.5 });
-  out.push({ x: CX - 13, y: DECK + TOWER.h - 8, z: CZ + face, color: NEON.magenta, size: 20, power: 0.5 });
+  out.push({ x: CX, y: DECK + TOWER.h - 8, z: CZ + face, color: NEON.sodium, size: 40, power: 0.7 });
+  out.push({ x: CX + 13, y: DECK + TOWER.h - 8, z: CZ + face, color: NEON.sodium, size: 20, power: 0.5 });
+  out.push({ x: CX - 13, y: DECK + TOWER.h - 8, z: CZ + face, color: NEON.sodium, size: 20, power: 0.5 });
   // The park's light columns, and the ring's lamps.
   for (let i = 0; i < 8; i += 1) {
     const a = (i / 8) * Math.PI * 2 + Math.PI / 8;

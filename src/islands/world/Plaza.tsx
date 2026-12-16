@@ -210,22 +210,27 @@ function glow(): Box[] {
   // The southern avenue, out of the plaza and into the city: two kerb lines, a
   // dashed centre and long smears on the wet stone. It is the road the descent
   // arrives on, so it is the one road that is lit all the way back.
-  for (let r = ROAD_OUT; r < 230; r += 1.6) {
-    for (const side of [-1, 1]) {
-      out.push(flat(CX + side * (BLVD - 0.35), CZ + r, 0.28, 1.5, 0.075, NEON.sodium));
-      out.push(flat(CX + side * (BLVD - 1.5), CZ + r, 0.14, 1.1, 0.07, mixHex(NEON.cyan, RAMP.K0.base, 0.55)));
+  // Twelve percent of the near ground sat above L 90, which is a field of paint
+  // with gaps in it, not a street with markings on it. A person at 2 m sees a
+  // couple of markings in the near field: the kerb dashes go out to a gap, the
+  // centre line thins to one in nine, and the smears are the kerb's own colour
+  // rather than four inks over the same stone.
+  let i = 0;
+  for (let r = ROAD_OUT; r < 230; r += 1.6, i += 1) {
+    if (i % 2 === 0) {
+      for (const side of [-1, 1]) {
+        out.push(flat(CX + side * (BLVD - 0.35), CZ + r, 0.24, 1.1, 0.075, NEON.sodium));
+      }
     }
-    if (Math.round(r / 1.6) % 3 === 0) {
-      out.push(flat(CX, CZ + r, 0.3, 1.1, 0.07, NEON.paper));
+    if (i % 9 === 4) {
+      out.push(flat(CX, CZ + r, 0.26, 0.9, 0.07, NEON.paper));
     }
-    if (Math.round(r / 1.6) % 7 === 0) {
-      const ink = [NEON.sodium, NEON.cyan, NEON.paper][Math.round(r) % 3];
-      out.push(flat(CX - 1.8, CZ + r + 0.7, 0.5, 4.5, 0.072, mixHex(ink, RAMP.L3.base, 0.6)));
-      out.push(flat(CX + 2.1, CZ + r + 2.2, 0.4, 6, 0.072, mixHex(ink, RAMP.L3.base, 0.7)));
+    if (i % 14 === 3) {
+      out.push(flat(CX - 1.8, CZ + r + 0.7, 0.34, 3.2, 0.072, mixHex(NEON.sodium, RAMP.L3.base, 0.66)));
     }
   }
   // Wet stone: the lights above smeared toward the kerb, in three lengths.
-  const inks = [NEON.paper, NEON.cyan, NEON.sodium, NEON.magenta];
+  const inks = [NEON.paper, NEON.sodium];
   for (let i = 0; i < 48; i += 1) {
     const a = (i / 48) * Math.PI * 2;
     const ink = inks[i % inks.length];
@@ -342,15 +347,17 @@ function towerFace(out: Box[]) {
       });
     }
   }
-  // Gantries: a service deck every 40 units with a magenta edge light.
+  // Gantries: a service deck every 40 units with a sodium edge light. Sodium
+  // owns this frame; the one cool note is the tower's own windows and the one
+  // hot note is its magenta screen, so the hardware does not compete with them.
   for (let g = 0; g < 4; g += 1) {
     const y = 30 + g * 40;
     if (y > TOWER.h - 24) break;
     band(y, y + 0.5, 20, RAMP.L4.shade);
-    band(y + 0.5, y + 0.8, 20, NEON.magenta);
+    band(y + 0.5, y + 0.8, 20, NEON.sodium);
   }
   // Crown: out of frame from the street, in frame from the avenue.
-  band(TOWER.h - 10, TOWER.h - 6, 18.4, NEON.magenta);
+  band(TOWER.h - 10, TOWER.h - 6, 18.4, NEON.sodium);
   band(TOWER.h - 6, TOWER.h - 5.4, 18.4, NEON.paper);
 }
 

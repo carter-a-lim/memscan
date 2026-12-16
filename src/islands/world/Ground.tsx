@@ -1,5 +1,6 @@
 import { DoubleSide } from "three";
 import { RAMP } from "./manifest";
+import { StreetSurface } from "./StreetSurface";
 
 /**
  * The ground the city stands on, in world space at y = 0.
@@ -13,9 +14,12 @@ import { RAMP } from "./manifest";
  */
 export function Ground() {
   return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -1800]}>
-      <planeGeometry args={[18000, 18000]} />
-      <meshBasicMaterial color={RAMP.K0.base} toneMapped={false} side={DoubleSide} fog />
-    </mesh>
+    <group>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -1800]}>
+        <planeGeometry args={[18000, 18000]} />
+        <meshBasicMaterial color={RAMP.K0.base} toneMapped={false} side={DoubleSide} fog />
+      </mesh>
+      <StreetSurface />
+    </group>
   );
 }
