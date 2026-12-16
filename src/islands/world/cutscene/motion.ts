@@ -350,7 +350,7 @@ function ride(body: V3): { pos: V3; look: V3 } {
     // grid and near enough that he is 7–12 m away for the whole band. The rig
     // holds its distance from the wall rather than from him, so as he drifts out
     // he grows in frame instead of the shot sliding sideways with him.
-    pos: [body[0] + 0.1, body[1] - 1.5, DECK.z1 + 11.5],
+    pos: [body[0] + 0.1, body[1] - 1.5, DECK.z1 + 9.5],
     // Aimed below him, not at him: at 13.4 deg of upward pitch the wall's flow
     // fans +/-14 deg across the frame, which is where "within a few degrees"
     // stops being true at the edges. At 4 deg the fan is +/-6 and he sits above

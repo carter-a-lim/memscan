@@ -65,6 +65,12 @@ export function Bare() {
       <mesh position={[cx, PARAPET / 2, DECK.z1 - 0.25]} material={dark}>
         <boxGeometry args={[w, PARAPET, 0.5]} />
       </mesh>
+      {/* The coping itself, catching the city's light: the bar across the bottom of
+          the edge shot, and the one thing in that frame that says "he is leaning
+          over something". Everything else at the lip is a flat value. */}
+      <mesh position={[cx, PARAPET + 0.02, DECK.z1 - 0.25]} material={lit}>
+        <boxGeometry args={[w, 0.04, 0.5]} />
+      </mesh>
       {/* The face he falls past: one mid tone, with one flat band every storey.
           Not a pattern — a fall past a featureless wall cannot be judged at all,
           because the figure then sits still in a void and the only thing that
@@ -84,6 +90,16 @@ export function Bare() {
           <boxGeometry args={[83, STREET, 28]} />
         </mesh>
       ))}
+      {/* Three flat marks down the face across the avenue, at 30, 70 and 110 m below
+          the lip. The eye needs a ladder to read a drop as a distance: one light at
+          the bottom is a light in the dark. */}
+      {[-30, -70, -110].map((y) =>
+        [-1, 1].map((side) => (
+          <mesh key={`${y}:${side}`} position={[side * 46, y, ALLEY.z + 0.48]} material={lit}>
+            <boxGeometry args={[83, 0.5, 0.04]} />
+          </mesh>
+        ))
+      )}
       {[-1, 1].map((side) => (
         <mesh key={side} position={[side * (ALLEY.width / 2 + 1), -STREET + 7, ALLEY.z + 8]} material={dark}>
           <boxGeometry args={[2, 14, 16]} />
