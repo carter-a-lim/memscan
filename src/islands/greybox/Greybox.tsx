@@ -546,7 +546,7 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       const eye = [RUN.x + sway, EYE + RUN.bob * Math.sin(ph) * amp + lift - 0.02 * arrive + dropped, RUN.z0 + s + overEdge * 3];
       return {
         pos: addDrift(eye as [number, number, number], t),
-        look: [eye[0] + Math.sin(yaw) * ahead - 5 * arrive, EYE - 0.26 + pitchOff - 2.4 * arrive - overEdge * 30, RUN.z0 + s + Math.cos(yaw) * ahead],
+        look: [eye[0] + Math.sin(yaw) * ahead - 5 * arrive, EYE - 0.26 + ahead * Math.tan(rad(pitchOff)) - 2.4 * arrive - overEdge * 30, RUN.z0 + s + Math.cos(yaw) * ahead],
         fov: 50 + RUN.widen * (v / RUN.vmax),
         roll: drift.roll + rad(RUN.roll) * Math.sin(ph / 2 + 0.6) * amp * (1 - 2 * turned) + headRoll,
         pose: "hide",
