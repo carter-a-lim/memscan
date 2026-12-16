@@ -14,6 +14,7 @@ import {
   Vector3
 } from "three";
 import { Batched, type Box } from "./batch";
+import { Halos, Splash } from "./Halos";
 import { massMaterial } from "./toon";
 import { NEON, PLAZA, RAMP, VALUES, mixHex } from "./manifest";
 
@@ -412,6 +413,8 @@ export function Plaza() {
       <Batched items={paint(lights, NEON.cyan)} fog={false} />
       <Batched items={paint(hard, NEON.acid)} />
       <AvLanes />
+      <Splash />
+      <Halos />
       <Blade />
       <Anchor />
     </group>

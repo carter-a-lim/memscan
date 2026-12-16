@@ -1,0 +1,217 @@
+import { useMemo } from "react";
+import { useFrame } from "@react-three/fiber";
+import {
+  AdditiveBlending,
+  CanvasTexture,
+  Color,
+  InstancedMesh,
+  MeshBasicMaterial,
+  Object3D,
+  PlaneGeometry,
+  SRGBColorSpace
+} from "three";
+import { NEON, PLAZA, RAMP } from "./manifest";
+
+/**
+ * Light as a thing in the frame, not a property of a material.
+ *
+ * The register is flat values and hard edges, which is exactly why an emitter
+ * needs halation: with no shading gradient anywhere, a light only reads as
+ * light if the air beside it is brighter than the air somewhere else. So one
+ * radial falloff, additive, drawn twice — once as a billboard on every emitter
+ * (halation) and once laid flat on the stone under it (splash). Two draw calls
+ * for the whole plaza, because both are instanced batches.
+ */
+
+const CX = PLAZA.x;
+const CZ = PLAZA.z;
+const TOWER = { hx: 9.4, hz: 9.4, h: 194.4, podium: 6.2 };
+const DECK = 0.42;
+const PARK_IN = 18.8;
+const ROAD_OUT = 45.5;
+const BLVD = 4.7;
+
+function useHalo() {
+  return useMemo(() => {
+    const size = 128;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d")!;
+    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    g.addColorStop(0, "rgba(255,255,255,1)");
+    g.addColorStop(0.26, "rgba(255,255,255,0.58)");
+    g.addColorStop(0.6, "rgba(255,255,255,0.13)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new CanvasTexture(canvas);
+    tex.colorSpace = SRGBColorSpace;
+    return tex;
+  }, []);
+}
+
+const haloMaterial = (tex: CanvasTexture, opacity: number) =>
+  new MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    blending: AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+    fog: false,
+    opacity
+  });
+
+interface Emitter {
+  x: number;
+  y: number;
+  z: number;
+  color: string;
+  size: number;
+  /** 0..1, how hard it blooms. Street lamps are 0.5, a screen is 1. */
+  power: number;
+}
+
+/** Every emitter in the plaza worth a halo, in one list. */
+function spots(): Emitter[] {
+  const out: Emitter[] = [];
+  const face = TOWER.hx + 1.2;
+  // The two screens: the brightest things in the frame.
+  out.push({ x: CX, y: DECK + 30, z: CZ + face, color: NEON.cyan, size: 30, power: 1 });
+  out.push({ x: CX, y: DECK + 92, z: CZ + face, color: NEON.magenta, size: 26, power: 0.9 });
+  // The blade, and the crown band the haze catches.
+  out.push({ x: CX + 2.2, y: DECK + TOWER.podium + 30, z: CZ + TOWER.hz + 1.6, color: NEON.acid, size: 11, power: 0.8 });
+  out.push({ x: CX, y: DECK + TOWER.h - 8, z: CZ + face, color: NEON.magenta, size: 40, power: 0.7 });
+  out.push({ x: CX + 13, y: DECK + TOWER.h - 8, z: CZ + face, color: NEON.magenta, size: 20, power: 0.5 });
+  out.push({ x: CX - 13, y: DECK + TOWER.h - 8, z: CZ + face, color: NEON.magenta, size: 20, power: 0.5 });
+  // The park's light columns, and the ring's lamps.
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    out.push({
+      x: CX + Math.cos(a) * (PARK_IN + 1.6),
+      y: DECK + 3.9,
+      z: CZ + Math.sin(a) * (PARK_IN + 1.6),
+      color: NEON.cyan,
+      size: 5,
+      power: 0.55
+    });
+  }
+  for (let i = 0; i < 24; i += 1) {
+    const a = (i / 24) * Math.PI * 2;
+    out.push({
+      x: CX + Math.cos(a) * (ROAD_OUT - 0.6),
+      y: DECK + 2.7,
+      z: CZ + Math.sin(a) * (ROAD_OUT - 0.6),
+      color: NEON.sodium,
+      size: 3.6,
+      power: 0.5
+    });
+  }
+  // The checkpoint gates, and the avenue's masts so the road reads lit.
+  for (const deg of [0, 90, 180, 270]) {
+    const a = (deg * Math.PI) / 180;
+    out.push({
+      x: CX + Math.cos(a) * (ROAD_OUT + 1),
+      y: DECK + 4.3,
+      z: CZ + Math.sin(a) * (ROAD_OUT + 1),
+      color: NEON.paper,
+      size: 6,
+      power: 0.6
+    });
+  }
+  for (let r = ROAD_OUT + 9; r < 220; r += 14.8) {
+    for (const side of [-1, 1]) {
+      out.push({ x: CX + side * (BLVD + 0.7), y: DECK + 3.3, z: CZ + r, color: NEON.sodium, size: 3.2, power: 0.45 });
+    }
+  }
+  return out;
+}
+
+/** Halation: a billboard per emitter, always facing the camera. */
+export function Halos() {
+  const tex = useHalo();
+  const list = useMemo(spots, []);
+  const mesh = useMemo(() => {
+    const m = new InstancedMesh(new PlaneGeometry(1, 1), haloMaterial(tex, 0.34), list.length);
+    m.frustumCulled = false;
+    m.renderOrder = 4;
+    return m;
+  }, [tex, list.length]);
+  const dummy = useMemo(() => new Object3D(), []);
+  const ink = useMemo(() => new Color(), []);
+  useMemo(() => {
+    const m = mesh.instanceColor ? mesh : mesh;
+    list.forEach((spot, i) => {
+      dummy.position.set(spot.x, spot.y, spot.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(spot.size * 0.55);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      mesh.setColorAt(i, ink.set(spot.color).multiplyScalar(spot.power * 0.8));
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  }, [mesh, list, dummy, ink]);
+  useFrame((state) => {
+    const cam = state.camera.position;
+    list.forEach((spot, i) => {
+      dummy.position.set(spot.x, spot.y, spot.z);
+      dummy.lookAt(cam);
+      dummy.scale.setScalar(spot.size * 0.55);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+  return <primitive object={mesh} />;
+}
+
+/** Splash: the same light laid flat, which is what the wet stone is made of. */
+export function Splash() {
+  const tex = useHalo();
+  const list = useMemo(() => {
+    const out: Array<{ x: number; z: number; w: number; d: number; color: string; power: number }> = [];
+    out.push({ x: CX, z: CZ + 16, w: 40, d: 30, color: NEON.cyan, power: 0.5 });
+    out.push({ x: CX + 3, z: CZ + 11, w: 30, d: 22, color: NEON.magenta, power: 0.45 });
+    for (const a of [0.4, 2.1, 3.6, 5.2]) {
+      out.push({
+        x: CX + Math.cos(a) * (PARK_IN + 3),
+        z: CZ + Math.sin(a) * (PARK_IN + 3),
+        w: 16,
+        d: 16,
+        color: NEON.sodium,
+        power: 0.4
+      });
+    }
+    for (let r = ROAD_OUT + 6; r < 200; r += 24) {
+      out.push({ x: CX, z: CZ + r, w: 13, d: 22, color: NEON.sodium, power: 0.34 });
+      out.push({ x: CX + 3.6, z: CZ + r + 8, w: 6, d: 13, color: NEON.cyan, power: 0.3 });
+      out.push({ x: CX - 3.6, z: CZ + r + 15, w: 5, d: 11, color: NEON.magenta, power: 0.24 });
+    }
+    return out;
+  }, []);
+  const mesh = useMemo(() => {
+    const m = new InstancedMesh(new PlaneGeometry(1, 1), haloMaterial(tex, 0.34), list.length);
+    m.frustumCulled = false;
+    m.renderOrder = 3;
+    const dummy = new Object3D();
+    const ink = new Color();
+    list.forEach((spot, i) => {
+      dummy.position.set(spot.x, DECK + 0.11, spot.z);
+      dummy.rotation.set(-Math.PI / 2, 0, 0);
+      dummy.scale.set(spot.w, spot.d, 1);
+      dummy.updateMatrix();
+      m.setMatrixAt(i, dummy.matrix);
+      m.setColorAt(i, ink.set(spot.color).multiplyScalar(spot.power));
+    });
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    return m;
+  }, [tex, list]);
+  return <primitive object={mesh} />;
+}
+
+/** A rim of the screen's own colour on the edge where wall meets light. */
+export function useScreenRim() {
+  return useMemo(() => new Color(RAMP.K0.base), []);
+}
