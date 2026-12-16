@@ -92,6 +92,11 @@ const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
 const mix3 = (a: V3, b: V3, k: number): V3 => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const rad = (d: number) => (d * Math.PI) / 180;
+/** Smoothstep, flattened at both ends: a move that starts and stops where it is. */
+const eased = (x: number): number => {
+  const c = clamp(x);
+  return c * c * (3 - 2 * c);
+};
 
 /* -------------------------------------------------------------- the descent */
 
@@ -373,16 +378,19 @@ function gazeAt(body: V3, t: number): { pos: V3; look: V3 } {
  */
 function ride(body: V3): { pos: V3; look: V3 } {
   return {
-    // 11.5 m off the face, which is far enough that its window grid reads as a
-    // grid and near enough that he is 7–12 m away for the whole band. The rig
-    // holds its distance from the wall rather than from him, so as he drifts out
-    // he grows in frame instead of the shot sliding sideways with him.
-    pos: [body[0] + 0.1, body[1] - 1.5, DECK.z1 + 9.5],
-    // Aimed below him, not at him: at 13.4 deg of upward pitch the wall's flow
-    // fans +/-14 deg across the frame, which is where "within a few degrees"
-    // stops being true at the edges. At 4 deg the fan is +/-6 and he sits above
-    // the belts rather than in the middle of them.
-    look: [body[0] + 0.1, body[1] - 0.85, body[2]]
+    /**
+     * Beside him, not in front of him. The lens sits `SIDE` metres off his own
+     * line and level with his chest, so he falls *next to* the camera — a profile
+     * in the frame, with the face behind him — instead of being circled by it.
+     *
+     * The aim has to carry no across-the-wall component, or every belt on the
+     * face arrives at an angle: a yawed camera sends the wall's horizontals to a
+     * vanishing point off the frame's centre line. So the aim runs straight along
+     * the wall's normal, at his own height and the camera's own x, which leaves
+     * him off centre by `SIDE` — and that off-centre profile is the shot.
+     */
+    pos: [body[0] + SIDE, body[1] + RIDE_DY, DECK.z1 + RIDE_Z],
+    look: [body[0] + SIDE, body[1] + RIDE_DY - 0.05, DECK.z1]
   };
 }
 
@@ -474,9 +482,15 @@ export function filmBody(t: number): V3 {
  * frame 680 in the first version of this move.
  */
 const RELEASE = BAND.watch;
-const PULL = 2.0;
-/** Metres of lateral swing out along the deck's line before the rig takes over. */
-const SWING = 1.0;
+/** Seconds in his head, falling, before the camera leaves him. */
+const FALL_FP = 1.10;
+/** Seconds of the sideways step out to his side. */
+const EXIT = 1.20;
+/** Metres to his side, in the riding shot. */
+const SIDE = 2.2;
+/** Metres off the face, and how far above him the lens rides. */
+const RIDE_Z = 9.5;
+const RIDE_DY = 0.15;
 
 const norm = (v: V3): V3 => {
   const l = Math.hypot(v[0], v[1], v[2]) || 1;
@@ -493,6 +507,41 @@ function slerp3(a: V3, b: V3, s: number): V3 {
   return [a[0] * sa + b[0] * sb, a[1] * sa + b[1] * sb, a[2] * sa + b[2] * sb];
 }
 
+/**
+ * His eyes after the lip: falling, looking down the shaft.
+ *
+ * The tip's 62 deg is held into the air and steepens to 70 as the drop takes over,
+ * which is what puts the shaft's walls past the lens — the flanks, the belts on
+ * them, the ladder marks — running up the frame while he goes down. The aim never
+ * leaves his own x line, so nothing level is tipped.
+ */
+function eyeFall(body: V3, u: number): { pos: V3; look: V3 } {
+  const pitch = rad(EDGE.pitch + 8 * eased(u));
+  const settle = 1 - eased(u);
+  const eye: V3 = [body[0], body[1] + EYE - EDGE.drop * settle, body[2] + EDGE.lean * settle];
+  const dir: V3 = [0, -Math.sin(pitch), Math.cos(pitch)];
+  return { pos: eye, look: add(eye, mul(dir, 10)) };
+}
+
+/**
+ * The release, in three moves and no cut.
+ *
+ * **One: he falls first.** From 9.70 the lens stays in his head for 1.10 s while
+ * the drop takes him, the shaft's walls streaking up past it. The old version
+ * began leaving immediately, so nobody ever got to be him in the air.
+ *
+ * **Two: it leaves to his side.** 1.20 s of translation out of his head, across
+ * to `SIDE` metres off his line and level with him, with the wall distance opening
+ * behind it and the aim turning from down-the-shaft to along the wall's normal.
+ * The rotation follows where he is; the camera itself never circles him.
+ *
+ * **Three: they fall together.** The rest of the band is the rig, which descends
+ * with him because it is defined from his own body every frame.
+ *
+ * Every target is the rig as it is *this* frame, not as it was at the release, so
+ * the move ends on a camera already descending with him: velocity continuous
+ * through the join as well as position.
+ */
 function handShot(time: number, cut: boolean, drift: { roll: number }): Shot {
   const body = filmBody(time);
   const eye = gazeAt(body, time);
@@ -511,42 +560,42 @@ function handShot(time: number, cut: boolean, drift: { roll: number }): Shot {
       cut
     };
   }
+
+  const since = time - RELEASE;
   const rig = ride(body);
-  const u = clamp((time - RELEASE) / PULL);
-  // The way out is a sideways step, not a step back. The lens leaves his head
-  // along the deck's own line — it swings `SWING` metres out over the parapet and
-  // comes back onto the rig's line — while the wall distance opens behind that
-  // swing and the drop is the last thing to arrive. Two consequences worth
-  // stating: the picture turns onto him while he is already in the air (he is
-  // drawn from 0.08 of the move, where it used to be 0.22), and because every
-  // target is the rig as it is *this* frame rather than as it was at release, the
-  // move ends on a camera already descending with him, with no velocity step at
-  // the join.
-  const swing = SWING * Math.pow(Math.sin(Math.PI * clamp((u - 0.04) / 0.86)), 1.6);
+  if (since < FALL_FP) {
+    const fell = eyeFall(body, clamp(since / FALL_FP));
+    return {
+      pos: addDrift(fell.pos, time),
+      look: add(fell.look, operatorDrift(time).pos),
+      fov: 50,
+      roll: drift.roll * 0.6,
+      pose: "hide",
+      body,
+      cut
+    };
+  }
+
+  const u = clamp((since - FALL_FP) / EXIT);
   // Smoothstep, not the family's own arrivals: ACROSS peaks at 4.95x its mean
-  // slope, and 7.5 m of wall distance inside 1.2 s of that is a 30 m/s lurch.
-  // These weights peak at 1.5x, which is why the move reads as a move.
+  // slope, and 7 m of wall distance inside 1.2 s of that is a 30 m/s lurch.
   const ease = (from: number, span: number) => {
     const x = clamp((u - from) / span);
     return x * x * (3 - 2 * x);
   };
-  const wx = ease(0.10, 0.70);
-  const wz = ease(0.0, 0.55);
-  // The height is the last thing to arrive, and deliberately so: for the first
-  // half of the move the lens stays at the lip's own height while it trucks out
-  // sideways, so what the picture shows is him dropping away from a camera that
-  // has not followed him yet. Only then does it come down and settle under him.
-  const wy = ease(0.05, 0.85);
+  // Lateral first, then the wall distance, then the drop — the order the note asks
+  // for, and the order that keeps him in frame the whole way out.
+  const wx = ease(0.0, 0.72);
+  const wz = ease(0.18, 0.82);
+  const wy = ease(0.34, 0.66);
+  const from = eyeFall(body, 1);
   const pos: V3 = [
-    eye.pos[0] + (rig.pos[0] - eye.pos[0]) * wx + swing,
-    eye.pos[1] + (rig.pos[1] - eye.pos[1]) * wy,
-    eye.pos[2] + (rig.pos[2] - eye.pos[2]) * wz
+    from.pos[0] + (rig.pos[0] - from.pos[0]) * wx,
+    from.pos[1] + (rig.pos[1] - from.pos[1]) * wy,
+    from.pos[2] + (rig.pos[2] - from.pos[2]) * wz
   ];
-  // The rotation is what presents the fall, so it leads the translation slightly
-  // and is complete before the rig takes over — the camera finds him, then stops
-  // hunting and rides.
-  const sr = ease(0.0, 0.70);
-  const dir = slerp3(norm(sub(eye.look, eye.pos)), norm(sub(rig.look, rig.pos)), sr);
+  const sr = ease(0.0, 0.80);
+  const dir = slerp3(norm(sub(from.look, from.pos)), norm(sub(rig.look, rig.pos)), sr);
   // Drift lifts the whole rig, look point and all, so it never re-aims a move
   // whose aim is square to the wall by construction.
   const lifted = addDrift(pos, time);
@@ -555,9 +604,9 @@ function handShot(time: number, cut: boolean, drift: { roll: number }): Shot {
     look: add(lifted, mul(dir, 10)),
     fov: 50,
     roll: drift.roll * (0.6 + 0.4 * sr),
-    // He is not drawn while the lens is inside him; the star clip is pinned to
-    // absolute time, so it is at the right second when the picture first shows him.
-    pose: u > 0.25 ? "fall" : "hide",
+    // He is not drawn while the lens is inside him, and it is inside him for the
+    // whole first-person fall; he appears as the camera comes out to his side.
+    pose: sr > 0.45 ? "fall" : "hide",
     body,
     cut
   };
