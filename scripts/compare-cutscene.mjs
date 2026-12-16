@@ -464,6 +464,12 @@ async function measure(pngPath) {
   }, b64);
 }
 
+// Whatever that probe did, the page has to still be answering.
+if (!(await page.evaluate((key) => Boolean(window[key]?.ready), api))) {
+  await page.goto(`${base}${route}`, { waitUntil: "load" });
+  await page.waitForFunction((key) => window[key] && window[key].ready === true, api, { timeout: 45000 });
+}
+
 /* -------------------------------------------------------- the four numbers */
 /**
  * The map back from world units to cutscene metres is the port's own, not this
@@ -472,16 +478,33 @@ async function measure(pngPath) {
  * production build and the module is not served, the contract's constants are
  * used and the report says so.
  */
-const conv = api !== "__cutscene" ? null : await page.evaluate(async () => {
+/**
+ * Read as source, not as a module: fetching the transformed file cannot make the
+ * dev server reload the page, and importing it can (and does — an import of a
+ * module the page has not loaded triggers Vite's dep pass, the island remounts,
+ * and the driver that was answering questions a moment ago is gone).
+ */
+const conv = await (async () => {
+  if (api !== "__cutscene") return null;
   try {
-    const m = await import("/src/islands/world/cutscene/frame.ts");
-    if (typeof m.SET_SCALE !== "number") return null;
-    return { scale: m.SET_SCALE, originZ: m.ORIGIN_Z, street: m.STREET, source: "cutscene/frame.ts on the route" };
+    const src = await page.evaluate(async () => {
+      const r = await fetch("/src/islands/world/cutscene/frame.ts");
+      return r.ok ? r.text() : null;
+    });
+    if (!src) return null;
+    const num = (name) => {
+      const m = src.match(new RegExp(`export const ${name}\s*=\s*(-?[0-9.]+)`));
+      return m ? Number(m[1]) : null;
+    };
+    const scale = num("SET_SCALE");
+    const originZ = num("ORIGIN_Z");
+    const street = num("STREET");
+    if (scale === null || originZ === null || street === null) return null;
+    return { scale, originZ, street, source: "cutscene/frame.ts, read from the route" };
   } catch {
     return null;
   }
-
-});
+})();
 const CONV = conv ?? {
   scale: Number(argv["alt-scale"] || 0.3132),
   originZ: Number(argv["origin-z"] || -1309),
