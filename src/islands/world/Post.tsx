@@ -20,7 +20,7 @@ import {
 } from "three";
 import { NEON, RAMP } from "./manifest";
 import { world } from "./state";
-import { LIGHT_WORLD, isMassMaterial } from "./toon";
+import { BARREL, LIGHT_WORLD, barrelForFov, isMassMaterial, warpStockMaterial } from "./toon";
 
 const INK = (() => {
   const hex = RAMP.INK.base;
@@ -274,7 +274,10 @@ export function Post({ dpr = 1 }: { dpr?: number }) {
       stencilBuffer: false
     });
 
-    const normal = new MeshNormalMaterial();
+    // The prepass has to bend with the beauty pass or the ink traces the
+    // straight silhouette and detaches from the body it is supposed to hold.
+    // Same snippet, same uniform object — the two stages cannot disagree.
+    const normal = warpStockMaterial(new MeshNormalMaterial());
     normal.toneMapped = false;
 
     const material = new ShaderMaterial({
@@ -384,6 +387,13 @@ export function Post({ dpr = 1 }: { dpr?: number }) {
     }
     const layerVisible = world.layerRoot?.visible ?? true;
     if (world.layerRoot) world.layerRoot.visible = false;
+
+    // The warp is driven by the lens it is imitating, not by a keyframe: the
+    // descent's own 50° is zero, and the curve reaches its ceiling only at the
+    // fishbowl's 100°. Written here because every world program reads this one
+    // number and this is the only place a frame is drawn.
+    const fov = (camera as { fov?: number }).fov;
+    BARREL.value = barrelForFov(typeof fov === "number" ? fov : 50);
 
     scene.overrideMaterial = built.normal;
     gl.setRenderTarget(built.rtND);

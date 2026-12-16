@@ -302,12 +302,6 @@ export function fovAt(phase: number): number {
   return 58;
 }
 
-/** The barrel, ramped with the fov and applied before the ink. */
-export function warpAt(phase: number): number {
-  const fov = fovAt(phase);
-  return Math.max(0, Math.min(0.16, ((fov - 50) / 24) * 0.16));
-}
-
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /**

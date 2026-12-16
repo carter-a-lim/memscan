@@ -7,7 +7,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { withBase } from "../../lib/url";
 import { NEON } from "./manifest";
-import { massMaterial } from "./toon";
+import { massMaterial, warpStockMaterial } from "./toon";
 import slots from "./heroes.json";
 
 /**
@@ -126,8 +126,12 @@ function bake(list: HeroSlot[], loaded: GLTF[]) {
         : family === "L4"
           ? massMaterial("violet", { facade: false })
           : family === "LIT"
-            ? new MeshBasicMaterial({ color: new Color(NEON.sodium), toneMapped: false })
-            : new MeshBasicMaterial({ color: new Color(NEON.magenta), toneMapped: false });
+            // The two emissive slots are the only part of a hero that is not the
+            // mass shader, and a lit strip on a bending wall is the one thing that
+            // reads as a mistake when it stays straight — so they take the same
+            // warp, from the same uniform.
+            ? warpStockMaterial(new MeshBasicMaterial({ color: new Color(NEON.sodium), toneMapped: false }))
+            : warpStockMaterial(new MeshBasicMaterial({ color: new Color(NEON.magenta), toneMapped: false }));
     return { family, geometry: merged, material };
   });
 }
