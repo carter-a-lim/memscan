@@ -22,6 +22,8 @@ const argOf = (name, fallback) => {
 const OUT = path.resolve(argOf("out", "renders"));
 const BASE = argOf("base", "http://127.0.0.1:5199");
 const ONLY = argOf("only", "");
+const SHEET = argOf("sheet", "landmarks");
+const SHEET_ONLY = args.includes("--sheet-only");
 const W = 1440;
 const H = 900;
 
@@ -33,11 +35,14 @@ const HEROES = [
   ["hero-campuscompass", "CAMPUSCOMPASS", 240]
 ];
 
-const shots = [
+const shots = SHEET_ONLY ? [] : [
   { id: "orbit", query: "shot=orbit" },
   { id: "lattice-probe", query: "shot=probe" },
+  { id: "compare-site-post", query: "shot=compare&heroes=0&shared=1" },
+  { id: "compare-fixed-post", query: "shot=compare&heroes=0" },
   { id: "district-380", query: "shot=district" },
   ...HEROES.flatMap(([slug]) => [
+    { id: `near-${slug}`, query: `shot=near&slug=${slug}` },
     { id: `read-${slug}`, query: `shot=read&slug=${slug}` },
     { id: `crown-${slug}`, query: `shot=crown&slug=${slug}` },
     { id: `whole-${slug}`, query: `shot=whole&slug=${slug}` }
@@ -89,10 +94,12 @@ for (const shot of shots) {
 // The contact sheet: the six reading frames on one page, drawn in the same
 // browser so there is no image library in the pipeline.
 if (!ONLY) {
-  const tiles = [
-    ["district-380", "district · 380 m station · 5 heroes, one field"],
-    ...HEROES.map(([slug, name, h]) => [`whole-${slug}`, `${name} · ${h} m · landmark read`])
-  ];
+  const tiles = SHEET === "near"
+    ? HEROES.map(([slug, name, h]) => [`near-${slug}`, `${name} · ${h} m · the 47 m station`])
+    : [
+        ["district-380", "district · 380 m station · 5 heroes, one field"],
+        ...HEROES.map(([slug, name, h]) => [`whole-${slug}`, `${name} · ${h} m · landmark read`])
+      ];
   const images = [];
   for (const [id, label] of tiles) {
     const b64 = await readFile(path.join(OUT, `${id}.png`)).then((b) => b.toString("base64"));
@@ -116,9 +123,9 @@ if (!ONLY) {
       .join("")}</div>
   </div></body></html>`);
   await sheet.waitForTimeout(600);
-  const sheetFile = path.join(OUT, "contact-sheet.png");
+  const sheetFile = path.join(OUT, SHEET === "near" ? "contact-sheet-near.png" : "contact-sheet.png");
   await sheet.screenshot({ path: sheetFile, clip: { x: 0, y: 0, width: W, height: 700 } });
-  console.log("contact-sheet ->", path.basename(sheetFile));
+  console.log(path.basename(sheetFile), "->");
 }
 
 await writeFile(path.join(OUT, "shots.json"), JSON.stringify(manifest, null, 2));

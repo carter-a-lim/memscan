@@ -66,9 +66,16 @@ def build(spec: dict):
     # -- the lit core in the gap, and the skybridges ------------------------
     core_x, core_w = 0.0, 9.0
     kit.exposed_core(s, core_x, 0, ph, a_top - 20.0, core_w, 11.0, dark, step=46.0)
-    for zb in (ph + (a_top - ph) * 0.42, a_top - 12.0):
-        s.box((0, 0, zb), (2 * (gap / 2 + aw + bw) - 6.0, 9.0, 7.0), fam)
-        s.box((0, -4.8, zb), (30.0, 0.5, 1.2), "LIT")
+    bridge_w = 2 * (gap / 2 + aw + bw) - 4.0
+    for zb in (ph + (a_top - ph) * 0.42, a_top - 14.0):
+        # Two storeys deep and 15 units thick: at station distance a 7-unit
+        # bridge is one ink hairline, which is what it looked like.
+        s.box((0, 0, zb), (bridge_w, 15.0, 12.0), fam)
+        s.box((0, 0, zb + 7.4), (bridge_w - 4.0, 17.0, 2.2), dark)
+        s.box((0, -8.0, zb - 1.4), (bridge_w * 0.72, 0.6, 1.6), "LIT")
+        s.box((0, 8.0, zb - 1.4), (bridge_w * 0.72, 0.6, 1.6), "LIT")
+        for sx in (-1, 1):
+            s.beam((sx * (gap / 2 + 4), -6.0, zb - 6.0), (sx * (gap / 2 + 4), -6.0, zb + 1.0), 1.4, 2.0, dark)
 
     # -- west crown: a sloping roof, three steps ----------------------------
     for i in range(3):

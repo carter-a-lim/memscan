@@ -60,6 +60,10 @@ def build(spec: dict):
         s.box_rot((0, 0, z + hh / 2), (w * 2, d * 2, hh), turn, mat)
         s.box_rot((0, 0, z + 1.2), (w * 2 + 2.4, d * 2 + 2.4, 2.4), turn, dark)
         s.box_rot((0, 0, z + hh - 1.2), (w * 2 + 2.2, d * 2 + 2.2, 2.4), turn, dark)
+        # A parapet around the plate's roof, so the stack reads as three roofs
+        # and not as one extruded box.
+        s.box_rot((0, 0, z + hh + 0.6), (w * 2 - 1.6, d * 2 - 1.6, 1.2), turn, dark)
+        s.box_rot((0, -d + 0.9, z + hh + 1.4), (w * 1.5, 0.8, 0.8), turn, "LIT")
         # Corner columns: they break the plate's face into bays.
         for sx in (-1, 1):
             for sy in (-1, 1):

@@ -58,13 +58,15 @@ const HEROES: Hero[] = [
 
 const params = new URLSearchParams(location.search);
 const SHOT = params.get("shot") ?? "district";
+const WITH_HEROES = params.get("heroes") !== "0";
+const SHARED_MASS = params.get("shared") === "1";
 const SLUG = params.get("slug") ?? "hero-mems";
 const hero = HEROES.find((h) => h.slug === SLUG) ?? HEROES[0];
 
 const hud = document.getElementById("hud")!;
 
 /** The frame's own arithmetic, read off the site rather than retyped. */
-const stationAlt = SHOT === "orbit" ? 2000 : 380;
+const stationAlt = SHOT === "orbit" ? 2000 : SHOT === "near" ? 47 : 380;
 const lateral = (alt: number) => 9 * Math.min(1, Math.max(0, (alt - 60) / 340));
 const pitch = pitchAt(stationAlt);
 
@@ -113,7 +115,11 @@ const ground = new THREE.Mesh(
 );
 ground.rotation.x = -Math.PI / 2;
 ground.position.set(0, 0, -1800);
-ground.userData.ndKeep = true;
+// A station shot renders the ground the way the site does — hidden from the
+// normal/depth pass, so "sky above" means what it means there. A landmark shot
+// cannot: the ground is the backdrop, and a haze threshold draws a neon band of
+// it across the frame. See the uHaze note in the post setup.
+ground.userData.ndKeep = SHOT !== "orbit" && SHOT !== "district" && SHOT !== "compare";
 scene.add(ground);
 
 // -- mass slots --------------------------------------------------------------
@@ -139,7 +145,12 @@ const FILLER_MAX = 74; // the field the heroes are meant to tower over
 function addFiller(root: THREE.Group, skip: Array<[number, number]>, clearFrom = 0) {
   const rnd = seedRnd(4242);
   const geom = new THREE.BoxGeometry(1, 1, 1);
-  const near = SHOT === "orbit" ? 2000 : 1500;
+  // Blocks.tsx culls a mass at fog.near + 0.8 * (fog.far - fog.near), so the
+  // station frames have a far edge at 704 units. The preview has to cull there
+  // too, or it shows blocks the site would have hidden — and, worse, shows them
+  // to the post pass as "haze above", which rims a whole field of them cyan.
+  const siteCull = (alt: number) => (alt === 2000 ? 400 + 0.8 * 500 : 320 + 0.8 * 480);
+  const near = stationAlt === 2000 ? siteCull(2000) : SHOT === "orbit" || SHOT === "district" || SHOT === "compare" ? siteCull(380) : 1500;
   for (let cz = 0; cz < 34; cz += 1) {
     for (let cx = 0; cx < 17; cx += 1) {
       const bx = (cx - 8) * 56 + (rnd() - 0.5) * 10;
@@ -151,7 +162,7 @@ function addFiller(root: THREE.Group, skip: Array<[number, number]>, clearFrom =
         if (Math.hypot(bx - sx, bz - sz) < 78) blocked = true;
       }
       if (blocked) continue;
-      const fam = rnd() < 0.5 ? "rust" : "violet";
+        const fam = rnd() < 0.5 ? "rust" : "violet";
       const parts = 2 + Math.floor(rnd() * 2);
       const total = 20 + rnd() * (FILLER_MAX - 20);
       let yTop = 0;
@@ -160,7 +171,7 @@ function addFiller(root: THREE.Group, skip: Array<[number, number]>, clearFrom =
         const w = p === 0 ? 32 + rnd() * 20 : Math.max(6, wPrev * (0.55 + rnd() * 0.3));
         const d = p === 0 ? 34 + rnd() * 26 : Math.max(w * 0.8, wPrev * 0.8);
         const hh = Math.max(4, (total / parts) * (0.7 + rnd() * 0.6));
-        const mesh = new THREE.Mesh(geom, massMaterial(fam));
+        const mesh = new THREE.Mesh(geom, SHARED_MASS ? (fam === "rust" ? MASS.L3 : MASS.L4) : massMaterial(fam));
         mesh.position.set(bx + (p ? (rnd() - 0.5) * 6 : 0), yTop + hh / 2, bz + (p ? (rnd() - 0.5) * 6 : 0));
         mesh.scale.set(w, hh, d);
         root.add(mesh);
@@ -265,9 +276,9 @@ async function boot() {
     camera.position.set(0, 119, 0);
     camera.rotation.set(-pitch, 0, 0);
     hud.textContent = "probe: boxes at 120 / 260 / 420 / 760";
-  } else if (SHOT === "orbit" || SHOT === "district") {
-    addFiller(fillerGroup, HEROES.map((h) => h.at));
-    for (const spec of HEROES) {
+  } else if (SHOT === "compare" || SHOT === "orbit" || SHOT === "district") {
+    addFiller(fillerGroup, WITH_HEROES ? HEROES.map((h) => h.at) : []);
+    for (const spec of WITH_HEROES ? HEROES : []) {
       const glb = await load(`/models/${spec.slug}.glb`);
       dressMaterials(glb);
       glb.position.set(spec.at[0], 0, spec.at[1]);
@@ -281,6 +292,23 @@ async function boot() {
     camera.position.set(lateral(stationAlt), stationAlt * ALT_SCALE, 0);
     camera.rotation.set(-pitch, 0, 0);
     hud.innerHTML = `${SHOT} — alt <b>${stationAlt} m</b> · pitch <b>${(pitch * 180 / Math.PI).toFixed(0)}°</b> · fov <b>50</b>`;
+  } else if (SHOT === "near") {
+    // The 47 m station: a standoff of 22 units from the tower's own face, so the
+    // camera is outside the podium and the 1-2 m kit is at the size a person
+    // walking past would see it. MEMS's podium is 250 units deep; a fixed
+    // distance would put the lens inside it.
+    const glb = await load(`/models/${hero.slug}.glb`);
+    dressMaterials(glb);
+    const box = new THREE.Box3().setFromObject(glb);
+    const halfDepth = -(box.min.z) + 0.0;
+    const dist = halfDepth + 22.0;
+    camera.position.set(lateral(47), 47 * ALT_SCALE, 0);
+    camera.rotation.set(-pitchAt(47), 0, 0);
+    glb.position.set(0.26 * dist, 0, -dist);
+    heroRoot.add(glb);
+    addFiller(fillerGroup, [[0.26 * dist, -dist]], 0.8 * dist);
+    scene.fog = new THREE.Fog(RAMP.S1.light, 320, 800);
+    hud.innerHTML = `${hero.name} · <b>${hero.h} m</b> · near · the 47 m station · pitch <b>${(pitchAt(47) * 180 / Math.PI).toFixed(0)}°</b> · dist <b>${dist}</b>`;
   } else if (SHOT === "crown") {
     // The crown and the top two setbacks, at the station's lens and pitch: the
     // slice where the modelling either holds up or does not.
@@ -416,7 +444,9 @@ async function boot() {
   // because its own frame is wall-to-wall city; here the ground plane is
   // visible, and a haze threshold paints a band of it neon cyan across the
   // frame. Empty depth still triggers, so silhouettes still get their rim.
-  u.uHaze.value = 1e9;
+  u.uHaze.value = SHOT === "orbit" || SHOT === "district" || SHOT === "compare"
+    ? (scene.fog as THREE.Fog).far * 0.88
+    : 1e9;
 
   sky.position.copy(camera.position);
 

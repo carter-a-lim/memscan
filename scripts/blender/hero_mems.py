@@ -82,11 +82,11 @@ def build(spec: dict):
             s.band("+x", -w / 2, w / 2, -d / 2 - 1.0, d / 2 + 1.0, z, 1.1, 0.9, dark)
         # Piers on the front, every bay-and-a-half.
         s.piers("-y", -w / 2 + 3.0, w / 2 - 3.0, -d / 2, d / 2, z0 + 2, z1 - 2,
-                max(2, int(round(w / (kit.BAY * 4)))), 1.2, 0.8, family)
+                max(2, int(round(w / (kit.BAY * 6)))), 1.2, 0.8, family)
         # Cornice at the top of the volume.
         s.ring(-w / 2, w / 2, -d / 2, d / 2, z1 - 2.2, 2.2, 1.4, dark)
         # The model's own banded curtain wall, on the two faces the camera sees.
-        kit.cladding(s, -w / 2, w / 2, -d / 2, d / 2, z0 + 3, z1 - 3, family)
+        kit.cladding(s, -w / 2, w / 2, -d / 2, d / 2, z0 + 3, z1 - 3, family, every=31.2)
         # A gantry on the front terrace edge, and the wall's service kit.
         if i < 2:
             s.gantry("-y", -w * 0.34, w * 0.34, -d / 2, z1 - 8.0, 2.0)
@@ -94,8 +94,10 @@ def build(spec: dict):
                         sides=("-y", "+x"))
         z0 = z1
 
-    # The exposed core: a lit spine on the key-lit flank, proud of the shaft.
-    kit.exposed_core(s, -shapes[0][0] / 2 - 4.5, 0, ph, tops[1] + 20.0, 9.0, 14.0, dark, step=60.0)
+    # The exposed core: a lit spine proud of the +X flank. +X is the flank the
+    # descent's camera looks at (it flies 8.5 units off centre), so a core on
+    # the key-lit -X side would never be seen.
+    kit.exposed_core(s, shapes[0][0] / 2 + 4.5, 0, ph, tops[1] + 20.0, 9.0, 16.0, dark, step=52.0)
 
     # Helipad on the second terrace.
     w2, d2 = shapes[1]
