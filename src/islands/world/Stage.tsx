@@ -17,7 +17,8 @@ import { isMobile } from "./descent";
 import { ORBIT_ALT } from "./descent";
 import { Layers } from "./Layers";
 import { Blocks } from "./Blocks";
-import { Sky } from "./Sky";
+import { Ground } from "./Ground";
+import { SkyDome } from "./SkyDome";
 import { RAMP } from "./manifest";
 import { Heroes, hullWidth } from "./Heroes";
 import { Rain } from "./Rain";
@@ -170,11 +171,12 @@ function World() {
         }}
       >
         <Layers aspect={aspect} host={layerHost} />
-        <Sky />
         <Blocks />
         <Heroes host={heroHost} />
         <Rain aspect={aspect} />
       </group>
+      <Ground />
+      <SkyDome />
       <Descent />
     </>
   );
@@ -187,6 +189,7 @@ export default function WorldStage() {
     <StageGuard>
       <Canvas
         dpr={dpr}
+        camera={{ fov: 75, near: 0.1, far: 16000 }}
         style={{ pointerEvents: "none", touchAction: "auto" }}
         gl={{ antialias: true, alpha: true, stencil: false, depth: true, powerPreference: "high-performance" }}
         onCreated={({ gl, scene, camera }) => {

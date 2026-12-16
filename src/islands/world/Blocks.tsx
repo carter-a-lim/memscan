@@ -1,14 +1,18 @@
 import { useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { BoxGeometry, Color, Group, MeshBasicMaterial, Quaternion, Vector3 } from "three";
-import { RAMP } from "./manifest";
+import { BLOCK_MAX_H, RAMP } from "./manifest";
 import { world } from "./state";
 
 /**
  * The city as real volume: boxes with width, depth and height, three to six
- * volumes per block with setbacks, depth at least 0.6x width so a side face is
- * always visible. The group carries no transform of its own — it is parented
- * into the rig, which the descent moves to the camera's altitude.
+ * volumes per block, stacking upward with a setback at every step, depth at
+ * least 0.6x width so a side face is always visible.
+ *
+ * Every block stands on the ground plane at y = 0 and carries its own roof
+ * height: the tallest is BLOCK_MAX_H, which is also the yardstick ALT_SCALE is
+ * derived from. The group carries no transform of its own — it is parented into
+ * the rig, which the descent moves down by the camera's altitude.
  */
 
 interface Volume {
@@ -33,28 +37,54 @@ function makeCity(): Volume[] {
   const rnd = seed(1234);
   const out: Volume[] = [];
   const COLS = 11;
-  const ROWS = 9;
+  // The grid reaches about 1800 units back, so the fog has a city to fade
+  // through instead of a far edge to end on. The first nine rows are untouched
+  // so the established near massing keeps its exact volumes.
+  const ROWS = 26;
+  const NEAR_ROWS = 9;
+  const TAPER = NEAR_ROWS * 2.2;
   for (let cz = 0; cz < ROWS; cz += 1) {
     for (let cx = 0; cx < COLS; cx += 1) {
-      const bx = (cx - (COLS - 1) / 2) * 54 + (rnd() - 0.5) * 2.4;
-      const bz = -cz * 66 - 90 + (rnd() - 0.5) * 2.4;
+      // The plan is centred on the camera's flight path: no column at x = 0 and
+      // a row either side of z = 0, so the descent lands in a street
+      // intersection and the two lower stations get canyon walls instead of an
+      // empty apron in front of the grid.
+      const bx = (cx - 4.5) * 54 + (rnd() - 0.5) * 2.4;
+      const bz = 33 - cz * 66 + (rnd() - 0.5) * 2.4;
       const tone: Volume["tone"] = rnd() < 0.45 ? "L3" : "L4";
-      const parts = 3 + Math.floor(rnd() * 4);
+      // Far rows carry two or three volumes: at that distance the silhouettes
+      // overlap anyway, and the draw cost stays bounded.
+      const parts = cz < NEAR_ROWS ? 3 + Math.floor(rnd() * 4) : 2 + Math.floor(rnd() * 2);
+      // The block stands on the ground: a total height of its own, split over
+      // its volumes, with each higher volume set in from the one below. A shared
+      // roof plane is what makes a massing read as one slab.
+      const taper = Math.max(0.35, 1 - cz / TAPER);
+      const total = (26 + rnd() * (BLOCK_MAX_H - 26)) * taper;
+      const weights: number[] = [];
+      for (let p = 0; p < parts; p += 1) weights.push(0.5 + rnd());
+      const sum = weights.reduce((a, b) => a + b, 0);
       let yTop = 0;
+      let wPrev = 0;
+      let dPrev = 0;
       for (let p = 0; p < parts; p += 1) {
-        const w = 16 + rnd() * 26;
-        const d = Math.max(w * 0.62, 12 + rnd() * 20);
-        const h = (p === 0 ? 44 + rnd() * 90 : 16 + rnd() * 48) * (1 - cz / (ROWS * 2.2));
+        const first = p === 0;
+        const w = first ? 32 + rnd() * 20 : Math.max(6, wPrev * (0.52 + rnd() * 0.3));
+        const d = first
+          ? Math.max(w * 0.68, 34 + rnd() * 28)
+          : Math.max(w * 0.72, dPrev * (0.6 + rnd() * 0.3));
+        const h = Math.max(4, (total * weights[p]) / sum);
         out.push({
-          x: bx + (rnd() - 0.5) * 2.2,
-          y: -h / 2 - yTop,
-          z: bz + (rnd() - 0.5) * 2.2,
+          x: bx + (rnd() - 0.5) * (first ? 2.2 : 6),
+          y: yTop + h / 2,
+          z: bz + (rnd() - 0.5) * (first ? 2.2 : 6),
           w,
           d,
           h,
           tone
         });
         yTop += h;
+        wPrev = w;
+        dPrev = d;
       }
     }
   }
