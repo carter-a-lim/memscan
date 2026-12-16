@@ -53,7 +53,7 @@
   {
     "slug": "hero-offmenu",
     "name": "OFFMENU",
-    "heightM": 300,
+    "heightM": 241.6,
     "file": "/models/hero-offmenu.glb",
     "position": [
       -540,
@@ -64,7 +64,7 @@
     "scale": 1,
     "family": "L3",
     "facade": false,
-    "clear": 62,
+    "clear": 92,
     "note": "Rotated stacked slabs. The turn is eight degrees a plate, so a yaw offset under 20 degrees keeps all three corners reading."
   },
   {
