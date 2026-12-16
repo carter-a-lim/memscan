@@ -100,7 +100,7 @@ def octagon(x, y, z, w, d, c):
     ]
 
 
-def chamfered_prism(s, x, y, z0, z1, w0, d0, w1, d1, mat, chamfer):
+def chamfered_prism(s, x, y, z0, z1, w0, d0, w1, d1, mat, chamfer, front=None):
     """A chamfered prism between two rectangular sections: the whole mass."""
     base = len(s.verts)
     slot = kit.SLOTS.index(mat)
@@ -113,7 +113,7 @@ def chamfered_prism(s, x, y, z0, z1, w0, d0, w1, d1, mat, chamfer):
     for i in range(8):
         j = (i + 1) % 8
         s.faces.append((base + i, base + j, base + 8 + j, base + 8 + i))
-        s.mats.append(slot)
+        s.mats.append(kit.SLOTS.index(front) if (i == 6 and front) else slot)
     s.boxes += 1
 
 
@@ -206,14 +206,13 @@ def build(spec):
     for i, (z, w, d) in enumerate(((0.0, 128.0, 108.0), (3.0, 123.0, 103.0))):
         s.box((0, 0, z + 1.5), (w, d, 3.0), fam if i % 2 == 0 else dark)
     for z0, z1, w0, d0, w1, d1, c in vols:
-        chamfered_prism(s, 0, 0, z0, z1, w0, d0, w1, d1, fam, c)
+        chamfered_prism(s, 0, 0, z0, z1, w0, d0, w1, d1, fam, c, front=dark)
 
     # -- gate court: wall wings, returns, two bastions ---------------------
     for sx in (-1, 1):
         s.box((sx * 57.0, -88.0, 3.5), (58.0, 5.0, 7.0), fam)
         s.box((sx * 88.0, -76.0, 3.5), (5.0, 20.0, 7.0), fam)
         s.box_rot((sx * 88.0, -88.0, 5.0), (16.0, 16.0, 10.0), 45, dark)
-        s.box_rot((sx * 88.0, -88.0, 10.4), (10.5, 10.5, 0.8), 45, fam)
     s.box((0, -78.0, 0.2), (30.0, 20.0, 0.4), dark)
     for sx in (-1, 1):
         s.box((sx * 14.2, -78.0, 0.28), (0.6, 19.6, 0.2), "LIT")
@@ -257,9 +256,6 @@ def build(spec):
         s.box((sx * 11.0, -70.0, 2.6), (1.1, 1.1, 0.7), "LIT")
     s.beam((-11.0, -70.0, 3.0), (11.0, -70.0, 3.0), 0.45, 0.6, dark)
     s.box((-4.5, -70.0, 3.0), (1.8, 0.6, 0.7), "LIT")
-    for k in (-1, 1):
-        s.box((k * 10.0, -74.0, 1.2), (1.0, 1.0, 2.4), fam)
-        s.box((k * 10.0, -74.0, 2.6), (0.8, 0.8, 0.5), "LIT")
 
     # -- hangar: a low armoured annex on +X, two doors, lit apron -----------
     s.box((66.0, -10.0, 7.0), (24.0, 48.0, 14.0), fam)
@@ -271,7 +267,8 @@ def build(spec):
         s.box((77.2, dy, 5.5), (0.8, 20.0, 10.4), dark)
         s.box((77.7, dy, 5.5), (0.4, 1.3, 10.2), fam)
         for i in range(3):
-            s.box((78.4, dy - 5.5 + i * 5.5, 13.2), (1.4, 1.9, 0.5), "LIT")
+            s.box((78.4, dy - 6.0 + i * 6.0, 13.2), (1.6, 4.6, 0.6), "LIT")
+        s.box((77.9, dy, 0.4), (0.5, 18.0, 0.6), "LIT")
         s.box((80.6, dy - 12.0, 12.9), (0.5, 0.9, 0.7), "RED")
     s.box((90.0, -10.0, 0.3), (28.0, 56.0, 0.6), dark)
     for sy in (-1, 1):
@@ -280,6 +277,10 @@ def build(spec):
     s.beam((104.0, -32.0, 25.0), (100.5, -32.0, 26.2), 0.6, 0.6, fam)
     s.box((99.6, -32.0, 26.0), (3.4, 2.2, 1.0), "LIT")
     s.box((66.0, -10.0, 17.0), (10.0, 14.0, 5.0), dark)
+
+    for x in (-40.0, 40.0):
+        s.box((x, -54.25, 1.4), (2.6, 0.5, 2.8), "LIT")
+    s.box((66.0, -34.25, 1.7), (2.6, 0.5, 3.4), "LIT")
 
     # -- armoured corners: plates on the chamfers, shaft only --------------
     for sx in (-1, 1):
@@ -330,14 +331,20 @@ def build(spec):
     s.gantry("+x", -24.0, 22.0, face_x(222.0, vols), 222.0, 2.4, dark)
     s.box((face_x(222.0, vols) + 0.25, -1.0, 221.1), (0.4, 36.0, 0.45), "LIT")
 
-    # -- observation slits: the whole window schedule ----------------------
+    # -- awake: the slits burn deep, a stair band climbs the shaded face --
     for i in range(4):
-        s.box((-20.0 + i * 12.0, face_y(272.0, vols) - 0.25, 272.0), (1.1, 0.5, 6.0), "LIT")
+        s.box((-20.0 + i * 12.0, face_y(272.0, vols) - 0.3, 272.0), (1.9, 0.5, 7.0), "LIT")
     for i in range(2):
-        s.box((face_x(272.0, vols) + 0.25, -10.0 + i * 20.0, 272.0), (0.5, 1.1, 6.0), "LIT")
+        s.box((face_x(272.0, vols) + 0.3, -10.0 + i * 20.0, 272.0), (0.5, 1.9, 7.0), "LIT")
+    for z0, z1 in ((54.0, 110.0), (110.0, 166.0)):
+        s.box((16.0, face_y((z0 + z1) * 0.5, vols) - 0.35, (z0 + z1) * 0.5),
+              (1.5, 0.5, z1 - z0), "LIT")
+    # a lit crown line at the 250 m setback: the eye's scale reference
+    s.box((0.0, face_y(251.0, vols) - 0.3, 251.2), (60.0, 0.4, 0.7), "LIT")
+    s.box((face_x(251.0, vols) + 0.3, 0.0, 251.2), (0.4, 44.0, 0.7), "LIT")
 
     # -- roof deck and parapet ---------------------------------------------
-    chamfered_prism(s, 0, 0, roof, roof + 3.4, 70.0, 54.0, 70.0, 54.0, fam, 4.0)
+    chamfered_prism(s, 0, 0, roof, roof + 3.4, 70.0, 54.0, 70.0, 54.0, fam, 4.0, front=dark)
     cornice(s, 0, 0, 70.0, 54.0, 4.0, roof + 3.4, 2.2, 1.4, dark)
     for sx in (-1, 1):
         for sy in (-1, 1):
@@ -346,13 +353,13 @@ def build(spec):
     # -- crown: low control cab, raised helipad, comms lattice ------------
     cbase = roof + 3.4
     cab = roof + 14.0
-    chamfered_prism(s, -6.0, 0.0, cbase, cab, 40.0, 28.0, 38.0, 26.0, fam, 3.0)
+    chamfered_prism(s, -6.0, 0.0, cbase, cab, 40.0, 28.0, 38.0, 26.0, fam, 3.0, front=dark)
     cornice(s, -6.0, 0.0, 34.0, 24.0, 3.0, cab - 1.0, 1.2, 1.2, dark)
     for sy in (-1, 1):
         s.box((-6.0, sy * 12.6, cab - 5.0), (20.0, 0.5, 0.9), "LIT")
     for sx in (-1, 1):
         s.box((-6.0 + sx * 17.5, 0.0, cab - 5.0), (0.5, 16.0, 0.9), "LIT")
-    chamfered_prism(s, -6.0, 0.0, cab, cab + 2.0, 42.0, 30.0, 42.0, 30.0, fam, 3.0)
+    chamfered_prism(s, -6.0, 0.0, cab, cab + 2.0, 42.0, 30.0, 42.0, 30.0, fam, 3.0, front=dark)
     lattice(s, cab + 2.0, h - 1.0, (16.0, 11.0), (5.0, 3.5), dark)
     s.box((-6.0, 0.0, h - 1.1), (3.0, 3.0, 1.2), dark)
     s.box((-6.0, 0.0, h - 0.5), (1.5, 1.5, 1.0), "RED")
@@ -374,7 +381,6 @@ def build(spec):
 
     # -- roof plant ---------------------------------------------------------
     for px, py, w, d, hh in (
-        (-20.0, 8.0, 12.0, 8.0, 5.0),
         (-6.0, 12.0, 8.0, 7.0, 6.5),
     ):
         s.box((px, py, roof + 3.4 + hh * 0.5), (w, d, hh), dark)
@@ -575,15 +581,16 @@ def render(spec, solid, root):
 
     _plane(scene, "ground", 400000.0, -0.15, "01030A", 0.6, 0.95)
 
-    _sun(scene, "key-sodium", (-560.0, -680.0, 600.0), PAL["LIT"], 2.0, 4.0)
-    _sun(scene, "rim-sodium", (-420.0, 760.0, 300.0), PAL["LIT"], 0.35, 4.0, shadow=False)
-    _sun(scene, "rim-cyan", (640.0, 800.0, 420.0), PAL["CYAN"], 3.0, 3.0)
-    _sun(scene, "fill-magenta", (-720.0, 260.0, 180.0), PAL["RED"], 0.4, 5.0, shadow=False)
-    _sun(scene, "fill-violet", (-120.0, -900.0, 360.0), "6A5AA0", 1.2, 6.0, shadow=False)
+    _sun(scene, "key-sodium", (600.0, 520.0, 560.0), PAL["LIT"], 2.6, 4.0)
+    _sun(scene, "rim-sodium", (200.0, 900.0, 360.0), PAL["LIT"], 0.5, 4.0, shadow=False)
+    _sun(scene, "rim-cyan", (-720.0, -240.0, 320.0), PAL["CYAN"], 1.4, 3.0, shadow=False)
+    _sun(scene, "fill-magenta", (720.0, -420.0, 160.0), PAL["RED"], 0.35, 5.0, shadow=False)
+    _sun(scene, "fill-violet", (-560.0, -720.0, 380.0), "6A5AA0", 1.5, 6.0, shadow=False)
     _point(scene, "gate-light", (0.0, -66.0, 15.0), PAL["LIT"], 16000.0, 14.0)
     _point(scene, "gate-room", (0.0, -60.0, 10.0), PAL["LIT"], 9000.0, 8.0, shadow=False)
     _point(scene, "gate-front", (0.0, -62.0, 8.5), PAL["LIT"], 12000.0, 9.0, shadow=False)
-    _point(scene, "hangar-light", (78.0, -20.0, 12.0), PAL["LIT"], 16000.0, 11.0)
+    _point(scene, "hangar-light", (80.0, -23.0, 12.0), PAL["LIT"], 18000.0, 11.0)
+    _point(scene, "hangar-light-b", (80.0, 3.0, 12.0), PAL["LIT"], 16000.0, 11.0, shadow=False)
     _point(scene, "apron-cyan", (94.0, 8.0, 22.0), PAL["CYAN"], 7000.0, 12.0, shadow=False)
     _point(scene, "pad-light", (47.0, 0.0, roof + 7.0), PAL["LIT"], 4200.0, 9.0, shadow=False)
     _point(scene, "pad-under", (44.0, 0.0, roof - 12.0), PAL["RED"], 2200.0, 10.0, shadow=False)
@@ -598,7 +605,7 @@ def render(spec, solid, root):
     shots = (
         ("whole", (200.0 * k, -425.0 * k, 100.0 * k), (0.0, 0.0, 180.0 * k), 50.0),
         ("crown", (150.0, -205.0, roof + 42.0), (30.0, 0.0, roof + 12.0), 38.0),
-        ("base", (82.0, -155.0, 24.0), (0.0, -14.0, 34.0), 60.0),
+        ("base", (118.0, -128.0, 22.0), (4.0, -12.0, 36.0), 60.0),
     )
     files = []
     suffix = "preview" if spec["preview"] else "1440"
