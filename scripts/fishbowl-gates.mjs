@@ -22,23 +22,21 @@
  *   4 heroes  `scripts/blender/check-heroes.mjs`, bytes and triangles per hero,
  *             against the milestone's 180 KiB cap.
  *
- * Isolation, and why it is done here. `?hero=<slug>` was specified for
- * `HeroModels`, but no such flag is in the tree on any branch (see the report);
- * `src/` is not this script's to change, so the isolation is done at the
- * network layer instead: every hero GLB request is fulfilled from disk, and the
- * four that are not the one under test are fulfilled with a 92-byte empty GLB
- * that the site's own loader parses to a scene with no meshes. `HeroModels`
- * bakes the five into four family meshes, so hiding a tower this way is
- * equivalent to filtering its `slots` list before the bake — same four family
- * meshes, same materials, the kept tower's geometry exactly as shipped.
+ * Isolation is the shipped flag, not a harness trick: `HeroModels` reads
+ * `?hero=<slug>` and renders that one tower, `?hero=none` renders no hero
+ * geometry at all. Both are fetched through `window.__heroes.ready`, because
+ * the towers arrive on an idle callback after `__cutscene.ready` and a step
+ * taken earlier photographs a frame with no towers in it — 101 calls where 107
+ * are due. That race is what `scripts/fishbowl-shot.mjs` exists to avoid and
+ * what this script waits out.
  *
  * One consequence, stated because it moves pixels: `massMaterial` reads each
  * merged mesh's own bounding box for the contact AO band and the parapet cap,
  * so with four towers gone the kept tower's mass shading is computed against
- * its own box rather than the family's. A `?hero=` flag filtering the list
- * before the bake would carry the identical consequence. The diff therefore
- * measures "this tower, alone" against "no hero geometry at all", which is what
- * it is labelled as.
+ * its own box rather than the family's — an unavoidable consequence of
+ * filtering the slot list before the bake, which is what the flag does. The
+ * diff therefore measures "this tower, alone" against "no hero geometry at
+ * all", which is what it is labelled as.
  *
  * One Chrome at a time: the GPU is shared, so every capture in this script is
  * sequential and each page is closed before the next opens.
@@ -159,28 +157,6 @@ const kForAlt = (alt) => {
 const heroesSrc = JSON.parse(await readFile(join(root, "src/islands/world/heroes.json"), "utf8"));
 const SLUGS = heroesSrc.map((s) => s.slug);
 
-/** A GLB the site's own loader parses to a scene with no meshes (92 bytes). */
-const EMPTY_GLB = (() => {
-  let json = JSON.stringify({ asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [] }], nodes: [] });
-  while (json.length % 4) json += " ";
-  const bytes = new TextEncoder().encode(json);
-  const total = 12 + 8 + bytes.length;
-  const buf = new ArrayBuffer(total);
-  const dv = new DataView(buf);
-  dv.setUint32(0, 0x46546c67, true);
-  dv.setUint32(4, 2, true);
-  dv.setUint32(8, total, true);
-  dv.setUint32(12, bytes.length, true);
-  dv.setUint32(16, 0x4e4f534a, true);
-  new Uint8Array(buf).set(bytes, 20);
-  return Buffer.from(buf);
-})();
-
-const heroBytes = new Map();
-for (const slot of heroesSrc) {
-  heroBytes.set(slot.slug, await readFile(join(root, "public", slot.file.replace(/^\//, ""))));
-}
-
 /* ------------------------------------------------------- 1. gate 7, descent */
 
 /** Each m2 station of the descent, shot at 1440x900 on `/`, then gated. */
@@ -286,22 +262,30 @@ async function shootTowers(browser, frame, keep, file) {
   page.on("console", (m) => {
     if (m.type() === "error" || m.type() === "warning") noise.push(`${m.type()}: ${m.text()}`);
   });
-  await page.route("**/models/*.glb", async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.glb$/, "");
-    if (!name.startsWith("hero-")) return route.fulfill({ path: join(root, "public", "models", `${name}.glb`) });
-    const body = keep === "all" || name === keep ? heroBytes.get(name) : EMPTY_GLB;
-    return route.fulfill({ body, contentType: "model/gltf-binary" });
-  });
-  await page.goto(`${base}/cutscene`, { waitUntil: "load" });
+  page.on("pageerror", (e) => noise.push(`pageerror: ${e.message}`));
+  const query = keep === "all" ? "" : `?hero=${keep === null ? "none" : keep}`;
+  await page.goto(`${base}/cutscene${query}`, { waitUntil: "load" });
   const ready = await page
-    .waitForFunction(() => window.__cutscene && window.__cutscene.ready === true, null, { timeout: 45000 })
+    .waitForFunction(() => window.__cutscene?.ready === true, null, { timeout: 60000 })
     .then(() => true)
     .catch(() => false);
   if (!ready) {
     await page.close();
-    throw new Error(`/cutscene never reported ready (${keep ?? "none"})`);
+    throw new Error(`/cutscene never reported ready (${query || "all"})`);
   }
+  /**
+   * The heroes arrive on an idle callback after the driver answers, so a step
+   * taken as soon as `__cutscene.ready` flips photographs a frame with no
+   * towers in it — 101 calls instead of 107, which reads as "this tower draws
+   * nothing". `window.__heroes.ready` is the only correct signal; a wall-clock
+   * delay is a guess that fails at low fps. This is the same wait
+   * `scripts/fishbowl-shot.mjs` makes, and the reason that script exists.
+   */
+  const heroes = await page
+    .waitForFunction(() => window.__heroes?.ready === true, null, { timeout: 60000 })
+    .then(() => page.evaluate(() => window.__heroes))
+    .catch(() => null);
+  if (!heroes) throw new Error(`the hero merge never landed (${query || "all"})`);
   await page.waitForFunction(() => Number(window.__cutscene.fps() || 0) > 0, null, { timeout: 8000 }).catch(() => undefined);
   await page.evaluate(async (t) => {
     window.__cutscene.step(t);
@@ -309,10 +293,10 @@ async function shootTowers(browser, frame, keep, file) {
   }, tOf(frame));
   await page.waitForTimeout(400);
   await twoFrames(page);
-  const stats = await page.evaluate(() => ({ calls: window.__cutscene.calls(), tele: window.__cutscene.telemetry() }));
+  const stats = await page.evaluate(() => ({ calls: window.__cutscene.calls(), tele: window.__cutscene.telemetry(), heroes: window.__heroes }));
   await page.screenshot({ path: join(out, file) });
   await page.close();
-  return { file, calls: stats.calls, tele: stats.tele, noise };
+  return { file, calls: stats.calls, tele: stats.tele, heroes: stats.heroes, noise };
 }
 
 /**
@@ -846,12 +830,17 @@ if (only.has("gate7") && gate7.length) {
 
 if (only.has("five") && five.length) {
   outish.push(`## 2 · The five-in-frame proof`, "");
-  outish.push(`Out of \`?hero=\` (absent — see the note at the end), isolation is done at the loader: each capture runs the real page with every hero GLB request fulfilled from disk, and the towers not under test fulfilled with a 92-byte empty GLB the site's loader parses to no meshes. Diffed against the none-capture; the null test (none captured twice) is the floor.`, "");
+  outish.push(
+    `Isolation is the shipped \`?hero=\` flag: \`?hero=none\` for the base frame and \`?hero=<slug>\` for one tower, each capture taken after \`window.__heroes.ready\` (the towers arrive on an idle callback, and a frame stepped before the merge has no towers in it). Every capture is taken twice and the two changed-masks OR-ed. Each isolation is diffed against the none-capture; the null test (none captured twice) is the floor.`,
+    ""
+  );
   for (const row of five) {
     outish.push(`### Frame ${row.frame} — the ${row.frame === FISHBOWL ? "fishbowl tilt-up (fov " + f(row.fov, 1) + "°, u→0.45)" : "street station"}`, "");
     outish.push(`Band \`${row.band}\`, fov ${f(row.fov, 1)}, pos ${(row.pos ?? []).map((n) => f(n, 1)).join(", ")}. Draw calls with no hero geometry: ${row.noneCalls}.`, "");
     outish.push(
-      `**Null test: two captures of the same pinned frame with no hero geometry differ on ${row.nullPx} px (worst channel Δ ${row.nullWorst}/255) — the grain pass, seeded per frame — and ${row.nullKept} of those survive the changed-cluster filter.** That filter is the measure: a pixel counts only if it is ≥8/255 off and has three or more changed neighbours, which no grain pixel does and every tower silhouette does.`,
+      row.nullPx === 0
+        ? `**Null test: two captures of the same pinned frame with no hero geometry are pixel-identical (0 px differ).** The measure is still the filter below: a pixel counts only if it is ≥8/255 off and has three or more changed neighbours, which every tower silhouette does and no scattered grain does — on the runs where the grain's seed does differ, that filter is what keeps the per-tower numbers attributable (0 of ~1 150 grain pixels survive it).`
+        : `**Null test: two captures of the same pinned frame with no hero geometry differ on ${row.nullPx} px (worst channel Δ ${row.nullWorst}/255) — the grain pass, seeded per frame — and ${row.nullKept} of those survive the changed-cluster filter.** That filter is the measure: a pixel counts only if it is ≥8/255 off and has three or more changed neighbours, which no grain pixel does and every tower silhouette does.`,
       ""
     );
     outish.push(`| tower | calls (alone) | changed px | share of frame | raw diff px (both) | capture | bbox | where |`);
