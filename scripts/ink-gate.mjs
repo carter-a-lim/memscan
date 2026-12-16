@@ -162,7 +162,8 @@ for (const s of Object.values(shots)) {
   console.log(`   continuity     ${pct(r.continuity)} of ${r.boundaryPx} mass-slot boundary px, ${pct(r.continuityFigure)} of every slot, ${pct(r.continuityDrawn)} of the body as drawn`);
   console.log(`   ink on body    ${pct(r.precision)} of ${r.inkFigurePx} figure ink px within 2 px of it (${r.inkBackgroundPx} ink px on the city)`);
   console.log(`   halftone       ${n(r.halftone.period)} px over ${r.halftone.windows} flat windows (four-fold snr ${n(r.halftone.snr, 0)}), band L* ${n(r.halftone.baseL, 1)}`);
-  console.log(`   lit band       ${r.halftone.litPx} px solid (largest dot ${r.halftone.dotPx} px), patch ${pct(r.halftone.litPatch)} on the step, snr ${n(r.halftone.litSnr)}`);
+  console.log(`   lit band       body: ${r.halftone.litN} px on the light step, largest solid run ${r.halftone.litPx} px — too small for the filter`);
+  console.log(`   unscreened lit face  ${r.halftone.litFacePx} px window on a lit plane, four-fold snr ${n(r.halftone.litFaceSnr)} (a screened face reads 158-167)`);
 }
 
 if (skinnedMove) {
@@ -189,6 +190,7 @@ if (bent) {
   checks.push(["outline continuity", `${pct(bent.continuity)} mass slots, ${pct(bent.continuityDrawn)} as drawn`, bent.continuity >= 0.98]);
   checks.push(["ink is on the body", pct(bent.precision), bent.precision >= 0.95]);
   checks.push(["dot period", `${n(bent.halftone.period)} px`, bent.halftone.period >= 2.5 && bent.halftone.period <= 3.4]);
+  checks.push(["lit face unscreened", `snr ${n(bent.halftone.litFaceSnr, 1)}`, bent.halftone.litFaceSnr > 0 && bent.halftone.litFaceSnr < 4]);
   checks.push(["ink follows the limb", `${n(skinnedMove?.inkMove, 1)} px ink / ${n(skinnedMove?.silMove, 1)} px body`, !!skinnedMove && skinnedMove.inkMove >= 0.6 * skinnedMove.silMove]);
 }
 console.log("\n── verdict on the skinned body (mat=skin, run)");
