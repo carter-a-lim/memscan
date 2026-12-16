@@ -99,7 +99,7 @@ export function Bare() {
         <mesh
           key={`chute-${i}`}
           position={[p.x, p.y, p.z]}
-          material={p.tone === "body" ? flank : p.tone === "ledge" ? storey : mid}
+          material={p.tone === "ledge" ? storey : flank}
         >
           <boxGeometry args={[p.w, p.h, p.d]} />
         </mesh>

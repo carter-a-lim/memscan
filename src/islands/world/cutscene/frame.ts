@@ -85,7 +85,7 @@ export const CHUTE = {
   x1: 22,
   /** From the face's own plane, out past the third-person lens (z1 > body.z + 4.5). */
   z0: DECK.z1 + 0.06,
-  z1: 148,
+  z1: 148.3,
   /** Below the deck: 3.2 m down to 10.6 m down. */
   y0: -10.6,
   y1: -3.2,
@@ -96,7 +96,7 @@ export const CHUTE = {
    * they sat outside a 74-degree horizontal frame and the void had no edges at all,
    * which is why the covered stretch was a flat field with nothing moving in it.
    */
-  hole: { x0: -4.6, x1: -2.2, z0: 144.6, z1: 147.2 },
+  hole: { x0: -4.6, x1: -2.2, z0: 144.6, z1: 147.9 },
   /**
    * Storey edges on the void's far wall — the wall the lens faces for the whole
    * covered stretch, 1.4 m away and, without these, one flat value with nothing
@@ -107,7 +107,7 @@ export const CHUTE = {
    * no rib in it is a freeze. One rib is always in the picture, passing at 4.6 a
    * second — about what a lift shaft's floors do at this speed.
    */
-  bands: { h: 0.34, at: [-4.6, -6.0, -7.4, -8.8, -10.2], depth: 0.06 }
+  bands: { h: 0.34, at: [-4.6, -6.0, -7.4, -8.8, -10.2], depth: 0.06, outerWidth: 20 }
 };
 
 export interface Piece {
@@ -148,16 +148,21 @@ export function chutePieces(): Piece[] {
   // The ledges are part of the chute, not decoration beside it: they sit on the
   // void's walls and the coverage harness reads them as solid, which is what they
   // are.
-  const { h: bh, at, depth } = CHUTE.bands;
+  const { h: bh, at, depth, outerWidth: OUTER_RIB_W } = CHUTE.bands;
   for (const y of at) {
-    // Inside the void, and again on the block's outer skin: he leaves the void four
-    // frames before the walls clear, and those frames were a flat face otherwise.
-    for (const z of [hole.z1 - depth / 2, z1 + depth / 2]) {
+    // Inside the void, and again on the block's outer skin. The outer run is wide:
+    // the rig looks at that skin from 2 m and 2 m to the side of the void, so ribs
+    // cut to the void's own width sit outside its frame and the cover's picture
+    // changes scale and level at the cut with nothing there to carry the flow.
+    for (const [z, w] of [
+      [hole.z1 - depth / 2, hole.x1 - hole.x0],
+      [z1 + depth / 2, OUTER_RIB_W]
+    ]) {
       pieces.push({
         x: (hole.x0 + hole.x1) / 2,
         y,
         z,
-        w: hole.x1 - hole.x0,
+        w,
         h: bh,
         d: depth,
         tone: "ledge"

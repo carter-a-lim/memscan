@@ -546,7 +546,7 @@ const FALL_FP = 1.10;
  * one more axis starting and stopping.
  */
 const SIDE = 2.2;
-const RIG_Z_REL = 4.5;
+const RIG_Z_REL = 4.4;
 const RIDE_DY = 0.15;
 /**
  * Quintic smootherstep: zero first *and* second derivative at both ends. Every
