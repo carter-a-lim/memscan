@@ -53,6 +53,16 @@ const files = slots
   .map((slot) => path.join("public", slot.file.replace(/^\//, "")))
   .filter((file) => !only || file.toLowerCase().includes(only.toLowerCase()));
 
+// A hero that is rebuilt before its slot exists would otherwise come out of the
+// build plain and silently, which is how four heroes shipped at 55 B/tri.
+if (only && files.length === 0) {
+  console.error(
+    `✗ --only ${only} matches no slot in src/islands/world/heroes.json — ` +
+      `add the slot first, or the build will leave the GLB uncompressed`
+  );
+  process.exit(1);
+}
+
 await MeshoptEncoder.ready;
 await MeshoptDecoder.ready;
 

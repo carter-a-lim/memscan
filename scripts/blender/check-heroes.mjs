@@ -117,6 +117,17 @@ for (const slot of slots) {
     console.error(`✗ ${slot.name}: ${(bytes / 1024).toFixed(1)} KiB is over the ${BUDGET_HERO / 1024} KiB per-hero budget`);
     failed = true;
   }
+  // An uncompressed GLB is not a style choice: flat-shaded plain export costs
+  // ~55 B/tri where Meshopt costs ~9, so it is six times the first load for the
+  // same geometry, and the site's loader expects the decoder path either way.
+  if (!compressed) {
+    const per = tris > 0 ? (bytes / tris).toFixed(1) : "?";
+    console.error(
+      `✗ ${slot.name}: plain-encoded at ${per} B/tri — run "npm run heroes" ` +
+        `(or node scripts/blender/compress-heroes.mjs) before committing`
+    );
+    failed = true;
+  }
 
   let decodedTris = 0;
   let heightM = 0;

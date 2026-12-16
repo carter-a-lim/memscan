@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "fonts": "node scripts/sync-fonts.mjs",
     "shots": "node scripts/verify.mjs",
-    "heroes": "node scripts/blender/build-heroes.mjs && node scripts/blender/compress-heroes.mjs"
+    "heroes": "node scripts/blender/build-heroes.mjs && node scripts/blender/compress-heroes.mjs && node scripts/blender/check-heroes.mjs",
+    "check-heroes": "node scripts/blender/check-heroes.mjs"
   },
   "dependencies": {
     "@astrojs/react": "^6.0.6",

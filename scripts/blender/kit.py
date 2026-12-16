@@ -31,6 +31,8 @@ from __future__ import annotations
 
 import math
 import os
+import shutil
+import subprocess
 
 import bpy
 from mathutils import Matrix, Vector
@@ -388,7 +390,36 @@ def finish(s: Solid, path: str, name: str) -> dict:
     out = s.counts()
     out["bytes"] = os.path.getsize(path)
     out["path"] = path
+    compress(path)
+    out["compressed_bytes"] = os.path.getsize(path)
     return out
+
+
+def compress(path: str) -> None:
+    """Compress the GLB this build just wrote, inside the build path.
+
+    A plain export is ~54 bytes per triangle and a Meshopt one is ~9, so an
+    uncompressed GLB is six times the first load for the same geometry. The
+    compression lived only in a hand-run step, which is how four plain heroes
+    reached the branch. Running it here means a hero cannot leave Blender
+    uncompressed, and a failure stops the build instead of shipping the big file.
+    """
+    slug = os.path.splitext(os.path.basename(path))[0]
+    root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(path)), "..", ".."))
+    node = shutil.which("node")
+    if node is None:
+        raise RuntimeError(
+            "node is not on PATH — the hero build must compress its GLB "
+            "(scripts/blender/compress-heroes.mjs); a plain export is 6x the bytes"
+        )
+    args = [node, os.path.join("scripts", "blender", "compress-heroes.mjs"), "--", "--only", slug]
+    res = subprocess.run(args, cwd=root, capture_output=True, text=True)
+    if res.returncode != 0:
+        detail = " | ".join(line for line in (res.stdout + res.stderr).splitlines() if line.strip())
+        raise RuntimeError(f"compress-heroes failed for {slug} (exit {res.returncode}): {detail}")
+    for line in res.stdout.splitlines():
+        if "meshopt" in line or "already" in line or "hero" in line.lower():
+            print("  compress:", line.strip())
 
 
 # -- parameters -------------------------------------------------------------
