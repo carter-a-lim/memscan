@@ -248,12 +248,13 @@ if (mode === "scroll") {
  */
 if (mode === "stations") {
   const stations = [
+    { alt: 2000, name: "orbit" },
     { alt: 380, name: "380" },
     { alt: 47, name: "47" },
     { alt: 2.3, name: "2" }
   ];
-  const w = 1440;
-  const h = 900;
+  for (const size of sizes) {
+  const [w, h] = size.split("x").map(Number);
   const page = await open(w, h);
   await page.goto(`${base}/`, { waitUntil: "load" });
   await page.waitForFunction(() => document.documentElement.dataset.city === "ready", null, { timeout: 90000 });
@@ -277,11 +278,13 @@ if (mode === "stations") {
         if (alt !== null && last !== null && Math.abs(alt - last) < 0.02) break;
         last = alt;
       }
+      if (alt !== null && (best.alt === null || Math.abs(alt - s.alt) < Math.abs(best.alt - s.alt))) best = { y: Math.round(y), alt };
       return alt;
     };
     const maxScroll = await page.evaluate(() => Math.max(1, document.documentElement.scrollHeight - window.innerHeight));
     let lo = 0;
     let hi = maxScroll;
+    let best = { y: 0, alt: null };
     let alt = await probe(0);
     for (let i = 0; i < 22 && Math.abs(alt - s.alt) > 0.3; i += 1) {
       const mid = (lo + hi) / 2;
@@ -290,16 +293,35 @@ if (mode === "stations") {
       if (alt > s.alt) lo = mid;
       else hi = mid;
     }
-    const y = Math.round((lo + hi) / 2);
-    alt = await probe(y);
+    // The bisect's last midpoint is not the answer when the station was already
+    // satisfied at the top of the document (2000 m sits at scroll 0), so take
+    // the probe that actually landed closest rather than the interval midpoint,
+    // then refine it: one scroll pixel is about 0.06 m down here.
+    for (let y = Math.max(0, best.y - 40); y <= Math.min(maxScroll, best.y + 40); y += 8) await probe(y);
+    alt = await probe(best.y);
     const altText = await settleAlt(page);
     const doc = await readDoc(page);
-    const file = `${out}/station-${s.name}m-1440x900.png`;
+    const calls = await page.evaluate(() => window.__calls ?? null);
+    const fps = await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          let n = 0;
+          const t0 = performance.now();
+          const tick = () => {
+            n += 1;
+            if (performance.now() - t0 < 1000) requestAnimationFrame(tick);
+            else resolve(Math.round((n * 1000) / (performance.now() - t0)));
+          };
+          requestAnimationFrame(tick);
+        })
+    );
+    const file = `${out}/station-${s.name}m-${w}x${h}.png`;
     await page.screenshot({ path: file });
-    rows.push({ route: "/", station: s.name, target: s.alt, alt, altText, doc, file });
-    console.log(`station ${s.name} m  y ${doc.scrollY}/${doc.maxScroll}  alt ${alt?.toFixed(2)} m  HUD ${altText} m  ${file}`);
+    rows.push({ route: "/", size: `${w}x${h}`, station: s.name, target: s.alt, alt, altText, doc, calls, fps, file });
+    console.log(`station ${s.name} m  ${w}x${h}  y ${doc.scrollY}/${doc.maxScroll}  alt ${alt?.toFixed(2)} m  HUD ${altText} m  calls ${calls}  fps ${fps}  ${file}`);
   }
   await page.close();
+  }
 }
 
 if (noise.length) console.log(`${noise.length} console message(s):\n` + noise.slice(0, 8).join("\n"));
