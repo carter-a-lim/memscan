@@ -60,8 +60,8 @@ import { CONTENT, PROJECTS, SIDE_QUESTS, STORIES, TOWER_LABEL } from "../islands
   :root {
     --doc-vh: 2490vh;
   }
-  html,
-  body {
+  html:has(#cutstage),
+  body:has(#cutstage) {
     background: #05060f;
   }
   #cutstage {

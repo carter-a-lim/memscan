@@ -23,8 +23,11 @@ import InkGate from "../islands/world/cutscene/InkGate";
 </html>
 
 <style>
-  html,
-  body {
+  /* Scoped to a page that owns #inkgate: cssCodeSplit is off, so an unscoped
+     `html, body` rule here lands in the one stylesheet every page inlines and
+     takes the descent's scroll away with it. */
+  html:has(#inkgate),
+  body:has(#inkgate) {
     margin: 0;
     height: 100%;
     background: #05060f;

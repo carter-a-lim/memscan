@@ -112,7 +112,7 @@ export function City() {
       const g = new BufferGeometry();
       g.setAttribute("position", new BufferAttribute(c.position, 3));
       g.setAttribute("normal", new BufferAttribute(c.normal, 3));
-      g.setAttribute("aCap", new BufferAttribute(c.cap, 3));
+      g.setAttribute("aCap", new BufferAttribute(c.cap, 4));
       g.computeBoundingSphere();
       return g;
     });

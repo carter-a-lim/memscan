@@ -72,10 +72,11 @@ const SRGB_GLSL = /* glsl */ `
 
 const MASS_VERTEX = /* glsl */ `
   uniform vec3 uLightWorld;
-  // (is a massing volume, its top in local units, its building's lit figure).
-  // A geometry without the attribute reads zero, so nothing that is not a
-  // volume grows a cap line.
-  attribute vec3 aCap;
+  // (is a massing volume, its top in local units, its building's lit figure,
+  // its facade character). A geometry without the attribute reads zero, so
+  // nothing that is not a volume grows a cap line.
+  attribute vec4 aCap;
+  varying float vChar;
   varying vec3 vN;
   varying vec3 vL;
   varying float vWorldY;
@@ -88,6 +89,7 @@ const MASS_VERTEX = /* glsl */ `
     vN = normalize(normalMatrix * normal);
     vTopGap = aCap.x > 0.5 ? aCap.y - position.y : -1e6;
     vSite = aCap.z;
+    vChar = aCap.w;
     vL = normalize((viewMatrix * vec4(uLightWorld, 0.0)).xyz);
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldY = wp.y;
@@ -137,6 +139,7 @@ const MASS_FRAGMENT = /* glsl */ `
   varying float vWorldY;
   varying float vTopGap;
   varying float vSite;
+  varying float vChar;
   varying vec3 vWorldPos;
   varying vec3 vWorldN;
   varying float vFogDepth;
@@ -182,6 +185,23 @@ const MASS_FRAGMENT = /* glsl */ `
     vec3 col = band == 2.0 ? uLight : (band == 1.0 ? uBase : uShade);
     if (roofBounce > 0.0) col = mix(col, uBase, 0.35 * roofBounce);
 
+    // A district from above is a plan of roofs at three tones, not a field of
+    // identical slabs: each roof takes one of three rungs off its building's own
+    // hash, and the plant on it is a hard-edged cell at deck scale. Both are
+    // gated by how many pixels a cell covers, so neither survives as noise.
+    if (n.y > 0.45) {
+      float rung = hash21(vec2(vSite * 41.0, 7.3));
+      col = mix(col, uBase, 0.22 * step(0.34, rung));
+      col = mix(col, uAO, 0.30 * step(0.72, rung));
+      float deckPx = 9.0 / max(fwidth(vWorldPos.x + vWorldPos.z), 1e-6);
+      if (deckPx > 2.5) {
+        vec2 deck = floor(vec2(vWorldPos.x, vWorldPos.z) / 9.0);
+        float kit = hash21(deck + vSite * 3.7);
+        if (kit > 0.80) col = mix(col, uAO, 0.55);
+        else if (kit < 0.10) col = mix(col, uLight, 0.35);
+      }
+    }
+
     // Screen-space Ben-Day: cell fixed in 1440-reference pixels so distance
     // cannot change the period. At night a face is nearly black, so a screen
     // mixed toward ink would be invisible: the dots are the mound's own light
@@ -211,160 +231,138 @@ const MASS_FRAGMENT = /* glsl */ `
     // more or less lit as a whole. Two hashes of the same site read every wall,
     // so a lit block and a dark block stand next to each other instead of every
     // face speckling at one density.
-    float occ = 0.2 + 0.72 * vSite;
+    // ── Facade: floors and columns ────────────────────────────────────────
+    //
+    // What this replaces: every opening chose its own lit state, its own lamp
+    // and its own width, so a wall resolved as bright cells of random size on a
+    // dark plane. Confetti. A wall of a city reads as FLOORS first and COLUMNS
+    // second — continuous slab lines across the face, piers between the bays,
+    // and the light inside that grid grouped by storey and by room. So the
+    // lattice is drawn whether or not anything in it is lit, a lit room shares
+    // one lamp, and the openings are one shape per building character instead
+    // of a random subdivision of the bay.
+    float occ = 0.34 + 0.56 * vSite;
+    float ribbon = step(1.5, vChar);
+    float civic = 1.0 - step(0.5, vChar);
 
     if (uFacadeOn > 0.5 && abs(vWorldN.y) < 0.5) {
       float bayPxX = 1.0 / max(facFw.x * uPxScale, 1e-6);
       float bayPxY = 1.0 / max(facFw.y * uPxScale, 1e-6);
+      vec2 f = fract(facCell);
+      vec2 id = floor(facCell);
+      bool columns = bayPxX >= 3.0;
+
+      // How much of this building is inhabited. A civic slab is mostly empty at
+      // midnight; a ribbon-glazed office is mostly not.
+      float duty = mix(0.30, 0.60, vSite);
+      duty = mix(duty, duty * 0.55, civic);
+      duty = mix(duty, min(0.88, duty * 1.5), ribbon);
+
       if (bayPxY >= 3.0) {
-        vec2 f = fract(facCell);
-        vec2 id = floor(facCell);
-        // A wall seen down its own length compresses horizontally until a bay
-        // is under three pixels; the columns then merge into one opening per
-        // floor, and the lamp is dropped, because a lit band across a facade is
-        // a wash. The bands and slabs alone still read as a receding wall.
-        bool columns = bayPxX >= 3.0;
-        float bayPx = min(bayPxX, bayPxY);
+        // The opening, one shape for the whole building: a civic slot between
+        // stone piers, a punched window in a residential wall, a ribbon of
+        // glass with a mullion at every bay on a commercial floor.
+        float ox0 = 0.22;
+        float ox1 = 0.80;
+        float oy0 = 0.30;
+        float oy1 = 0.86;
+        if (civic > 0.5) {
+          ox0 = 0.30; ox1 = 0.70; oy0 = 0.05; oy1 = 0.95;
+        } else if (ribbon > 0.5) {
+          ox0 = 0.045; ox1 = 0.955; oy0 = 0.18; oy1 = 0.84;
+        }
+        // Two bays make a room. Its light is one lamp, its windows arrive as a
+        // run, and its storey decides how much of the floor is awake.
+        float room = floor(id.x / 2.0);
+        float floorPick = hash21(vec2(id.y * 1.31, vSite * 61.0));
+        float roomPick = hash21(vec2(room * 2.7 + vSite * 17.0, id.y * 1.93));
+        float storeyLit = duty * (0.40 + 0.60 * floorPick);
+        float lit = step(roomPick, storeyLit);
+        // A lit room is not wall-to-wall light: one pane in six is dark, which
+        // is what stops a run of windows reading as a painted stripe.
+        lit *= step(0.16, hash21(id + vec2(vSite * 7.0, 3.3)));
 
-        // Glazing is not a chessboard. A bay decides how many panes it holds
-        // and where the mullions sit, a floor decides whether it has openings
-        // at all, and each pane is lit on its own fraction — so a wall of the
-        // same lattice never resolves as one grid of one-size squares. The
-        // 3-and-a-bit pixel floor is where this whole subdivision switches off:
-        // below it the panes are noise, and the slab lines carry the wall.
-        float hb = hash21(id + vec2(0.37, 0.91));
-        float hf = hash21(vec2(id.y * 1.71, 12.3));
-        // One floor in eight is solid spandrel: a bonded wall between glazed
-        // ones. One in twelve is a continuous ribbon with no vertical mullion.
-        float spandrel = step(hf, 0.125);
-        float ribbon = step(0.915, hf);
-        float nc = 1.0;
-        if (bayPx > 9.0 && ribbon < 0.5) nc = hb < 0.14 ? 1.0 : (hb < 0.64 ? 2.0 : 3.0);
-        // The split is never centred, so two panes of a bay differ in width.
-        float s1 = 0.34 + 0.30 * hash21(id + vec2(5.3, 2.1));
-        float s2 = min(0.94, s1 + 0.30 + 0.14 * hash21(id + vec2(2.9, 8.7)));
-        float gx0 = uPane.x;
-        float gx1 = 1.0 - uPane.x;
-        // Sill heights vary by floor: a full-height plate on one, a punched
-        // opening on the next. Vertical variety is half of what stops the
-        // lattice reading as a chessboard.
-        float hf2 = hash21(vec2(id.y * 3.3, 4.7));
-        float gy0 = mix(uPane.y, 0.03, step(0.74, hf2));
-        float gy1 = 1.0 - uPane.z;
-        float e1 = gx0 + s1 * (gx1 - gx0);
-        float e2 = gx0 + s2 * (gx1 - gx0);
-        // A transom only where a bay is big enough to hold two rows of panes.
-        float tr = step(16.0, bayPx) * step(0.55, hash21(id + vec2(9.1, 4.4)));
-        float ty = gy0 + (0.40 + 0.18 * hash21(id + vec2(3.3, 6.6))) * (gy1 - gy0);
-        // Mullion width in bay fractions: 1.6 reference pixels, always.
-        float mw = 1.6 * facFw.x;
-        float mh = 1.6 * facFw.y;
+        float fam = hash21(vec2(room * 3.3 + vSite * 23.0, id.y * 2.1));
+        vec3 lamp = fam > 0.80 ? uLitPaper : (fam > 0.94 ? uLitCool : uLitWarm);
+        if (ribbon > 0.5) lamp = fam > 0.66 ? (fam > 0.92 ? uLitPaper : uLitCool) : uLitWarm;
 
-        float inX = step(gx0, f.x) * step(f.x, gx1);
-        float inY = step(gy0, f.y) * step(f.y, gy1);
-        float win = inX * inY * (1.0 - spandrel);
-
-        float kcol = nc > 1.5 ? step(e1, f.x) : 0.0;
-        if (nc > 2.5) kcol += step(e2, f.x);
-        float krow = tr > 0.5 ? step(ty, f.y) : 0.0;
-        float pane = kcol * 2.0 + krow;
-
-        // Per-pane light: its own duty cycle, its own family, and some are
-        // blinds, some paper-white, some cyan rather than sodium. A busy block
-        // still lights a larger share of them than a dark one.
-        float ph = hash21(vec2(id.x * 17.0 + pane * 3.7, id.y * 11.0 + pane * 1.3));
-        float pf = 0.10 + 0.66 * hash21(vec2(pane + 2.0, id.x * 1.9 + id.y * 7.0));
-        float lit = step(1.0 - min(0.62, pf * (0.26 + 0.52 * occ)), ph);
-        float fam = hash21(vec2(id.x * 5.1 + pane * 2.3, id.y * 2.9 + pane));
-        vec3 lamp = fam < 0.66 ? uLitWarm : (fam < 0.76 ? uLitPaper : uLitCool);
-
-        // A dark pane is not one value: some hold a reflection of the mass
-        // opposite, some are void, some a dim room behind the glass.
-        float hg = hash21(vec2(id.x * 3.1 + pane * 1.9, id.y * 2.7));
-        vec3 glass = uOff;
-        if (hg < 0.24) glass = uAO;
-        else if (hg > 0.86) glass = uShade;
+        // A dark pane is not one value: some hold the mass opposite in them,
+        // some are void, some a dim room behind the glass.
+        float gl = hash21(vec2(room * 1.7 + vSite * 5.0, id.y * 3.1));
+        vec3 glass = gl < 0.22 ? uAO : (gl > 0.88 ? uShade : uOff);
         glass = mix(glass, lamp, lit);
-        // Blinds: a lit pane with slats across it, four to a bay.
-        float blind = lit * step(0.80, fam);
-        if (blind > 0.5) glass = mix(glass, uShade, step(0.5, fract(f.y * 5.0)));
+        // Blinds: a lit pane with slats across it, four to a storey.
+        if (lit > 0.5 && fam > 0.86) glass = mix(glass, uShade, step(0.5, fract(f.y * 5.0)));
 
+        float inX = step(ox0, f.x) * step(f.x, ox1);
+        float inY = step(oy0, f.y) * step(f.y, oy1);
+        float win = inX * inY;
         col = mix(col, glass, win);
 
-        // The frame: mullions and the transom, in the mass's own shade, so the
-        // opening reads as glazing set into a wall and not as a hole punched
-        // through it.
-        float frame = 0.0;
-        if (nc > 1.5) frame = step(abs(f.x - e1), mw);
-        if (nc > 2.5) frame = max(frame, step(abs(f.x - e2), mw));
-        if (tr > 0.5) frame = max(frame, step(abs(f.y - ty), mh));
-        col = mix(col, band == 2.0 ? uShade : uAO, frame * inX * inY);
+        // Depth of surface: a head shadow under the lintel, a lit sill under
+        // the opening, and a jamb line down each side of it. Three hard steps,
+        // no gradient, and at 47 m they are what makes an opening a hole in a
+        // wall rather than a sticker on it.
+        float head = max(1.8 * facFw.y, 1e-6);
+        float sill = max(1.2 * facFw.y, 1e-6);
+        float jamb = max(1.4 * facFw.x, 1e-6);
+        if (win > 0.5 && f.y < oy0 + head) col = uAO;
+        if (inX > 0.5 && f.y <= oy0 && f.y > oy0 - sill) col = mix(col, uLight, 0.55);
+        if (inY > 0.5 && (f.x < ox0 + jamb || f.x > ox1 - jamb)) col = mix(col, uAO, 0.7);
 
-        // The floor slab: 1.5 reference pixels of shade, with the slab's lit
-        // edge under it. Two hard steps, no blend.
-        float lw = 1.2 * max(facFw.y, 1e-5);
-        if (f.y < lw) col = band == 2.0 ? uShade : uAO;
-        else if (f.y < 1.7 * lw) col = band == 2.0 ? uLight : uShade;
+        // The mullion: 1.5 reference pixels of frame between two bays of a
+        // ribbon floor, and the pier that a punched wall already has is left
+        // in the wall's own tone, so the columns read as columns.
+        if (columns && ribbon > 0.5) {
+          float mw = max(1.7 * facFw.x, 1e-6);
+          float edge = min(f.x, 1.0 - f.x);
+          if (edge < mw) col = band == 2.0 ? uShade : uAO;
+        }
 
-        // A recessed bay sits a step back in the wall, so a sixty-metre plane
-        // breaks into cells instead of reading as one sheet of glass. Three
-        // values only: set back, flush, proud.
-        float bayStep = hash21(id + vec2(4.7, 0.3));
-        if (bayStep < 0.30) col = mix(col, uAO, 0.55);
-        else if (bayStep > 0.86) col = mix(col, uLight, 0.38);
+        // The floor slab, drawn over the openings so it runs the whole face:
+        // 2.2 reference pixels of shade and a 1 px edge that catches the city's
+        // glow. This is the line the eye counts storeys by.
+        float slab = max(2.2 * facFw.y, 1e-6);
+        if (f.y < slab) col = band == 2.0 ? uShade : uAO;
+        else if (f.y < slab + max(1.1 * facFw.y, 1e-6)) col = mix(col, uLight, 0.4);
 
-        // Grime runs down from every sill: a hard-edged tongue of it under the
-        // opening, half a floor deep, on two bays in three. A wall where every
-        // sill is dirty is a wall with a texture; a wall where one in three is
-        // dirty is a wall that has rained on.
-        float sill = hash21(id + vec2(7.3, 2.9));
-        float tongue = 1.0 - smoothstep(0.0, 0.30 + 0.45 * sill, f.y);
-        if (step(0.34, sill) > 0.5) col = mix(col, uAO, tongue * 0.6);
-        float streak = hash21(vec2(floor(facCell.x * 3.0), id.y * 0.31));
-        if (streak > 0.94) col = mix(col, uAO, (1.0 - f.y) * 0.4);
+        // A bay is not one plane: a third of them sit back in the wall and a
+        // few stand proud, so a sixty-metre face breaks into cells.
+        float bayStep = hash21(vec2(room * 4.7, id.y * 0.7) + vSite);
+        if (bayStep < 0.26) col = mix(col, uAO, 0.45);
+        else if (bayStep > 0.90) col = mix(col, uLight, 0.30);
 
-        // Decals, tags and numbers at small scale, in ink and shade only.
-        float decal = hash21(floor(facCell / vec2(2.7, 2.1)) + vec2(11.3, 5.1));
-        if (decal > 0.983) col = mix(col, uShade, 0.8);
-        else if (decal > 0.972) col = mix(col, uLight, 0.5);
-
-        // Emissive at the strong end: a lit bezel band across a few bays every
-        // sixth floor. It is a lamp, so it is a flat value, never a glow.
-        float bezel = step(5.5, mod(id.y, 6.0)) * step(0.74, hash21(vec2(id.y, 9.2)));
-        col = mix(col, uLitCool, bezel * inX * inY * 0.6);
-
-        // Soot at the top of the mass, where the roof has washed down.
-        float soot = smoothstep(uObjHeight * 0.78, uObjHeight, vWorldPos.y - uObjMinY);
-        col = mix(col, uAO, soot * 0.45);
-      } else if (uFacadeOn > 0.5 && abs(vWorldN.y) < 0.5 && bayPxY > 0.4) {
-        // Long range. A window bay is under a pixel here, so the lattice is
-        // gone — but a far tower is not unlit, it is lit cells too small to
-        // resolve. Aggregate four bays and three floors into one cell and light
-        // it on the same fraction: the skyline still reads as thousands of
-        // lamps instead of as a silhouette.
-        // Aggregate only as far as the pixel needs: a cell of three pixels
-        // reads as a window, a cell of twenty reads as camouflage. A bay is
-        // 4.2 m wide and a floor 3.8 m tall, so the divisor is how many bays
-        // fit in three pixels.
-        vec2 agg = clamp(vec2(3.0) / max(vec2(bayPxX, bayPxY), vec2(0.08)), vec2(1.0), vec2(4.0, 3.0));
-        vec2 coarseId = floor(facCell / agg);
-        float cell = hash21(coarseId);
-        // A thousand lit cells averaged over a wall is a dim sodium mass, not
-        // black with dots on it. The face carries that average; the cells only
-        // decide which few of them are the bright ones. That is what makes a
-        // tower read as a lit mass at 380 m and from orbit.
-        vec3 body = mix(uAO, uLitWarm, 0.07 + 0.3 * occ);
-        col = mix(col, body, 0.48 + 0.36 * occ);
-        if (cell < occ * 0.40) col = uLitWarm;
-        else if (cell < occ * 0.40 + 0.015) col = uLitPaper;
-        else if (cell < occ * 0.40 + 0.09) col = uAO;
+        // Grime runs down from a sill now and then, and soot collects at the
+        // top of the mass where the roof has washed down.
+        float grime = hash21(vec2(room * 7.3, id.y * 0.31) + vSite);
+        if (grime > 0.72) col = mix(col, uAO, (1.0 - f.y) * 0.35);
+        float soot = smoothstep(uObjHeight * 0.80, uObjHeight, vWorldPos.y - uObjMinY);
+        col = mix(col, uAO, soot * 0.4);
+      } else if (bayPxY > 0.4) {
+        // Long range: a storey is still a pixel or two, a bay is not. So
+        // aggregate across the bays and keep the rows, which is what a district
+        // reads as at 380 m — horizontal bands of light, not a spray of dots.
+        float agg = clamp(3.0 / max(bayPxX, 0.08), 1.0, 8.0);
+        float room = floor(facCell.x / (2.0 * agg));
+        float roomPick = hash21(vec2(room * 1.9 + vSite * 7.0, id.y * 2.3));
+        float floorPick = hash21(vec2(id.y * 1.31, vSite * 61.0));
+        vec3 body = mix(uOff, uLitWarm, 0.08 + 0.26 * occ);
+        col = mix(col, body, 0.55 + 0.30 * occ);
+        if (step(roomPick, duty * (0.40 + 0.60 * floorPick)) > 0.5) {
+          col = mix(uLitWarm, uLitPaper, step(0.84, roomPick));
+        }
+        if (bayPxY > 1.8) {
+          float slab = max(1.4 * facFw.y, 1e-6);
+          if (f.y < slab) col = uAO;
+        }
       } else {
-        // Past the lattice entirely: the building is a lit mass and nothing
-        // more. Its own site hash decides how lit, so the far skyline keeps
-        // bright and dark blocks rather than one uniform field.
-        vec3 body = mix(uAO, uLitWarm, 0.06 + 0.26 * occ);
-        col = mix(col, body, 0.6 + 0.3 * occ);
+        // Past the lattice entirely: the mass is lit glass seen from too far to
+        // resolve, and its own hash decides how lit, so the far skyline keeps
+        // bright and dark blocks instead of one uniform field.
+        vec3 body = mix(uAO, uLitWarm, 0.07 + 0.30 * occ);
+        col = mix(col, body, 0.62 + 0.28 * occ);
       }
+
       // Every wall, panes or no panes. A face with no openings is not a blank
       // plane, it is a service wall, and it needs structure at three scales or
       // the eye has nothing to measure it against. Each term is gated by how

@@ -44,9 +44,27 @@ export interface Piece {
   site?: number;
   /** An emissive piece's own colour; the mass geometry ignores it. */
   color?: string;
+  /** Facade character code (0 civic, 1 residential, 2 commercial). */
+  char?: number;
 }
 
 export type Tier = "wall" | "filler" | "mid" | "tower" | "hero";
+
+/**
+ * What kind of building this is, as the facade shader reads it.
+ *
+ * The window field needs three different openings, not one lattice at three
+ * densities: a civic slab is vertical slots in stone piers, a residential block
+ * is punched windows in a wall, a commercial tower is a ribbon of glass with a
+ * mullion between each bay. It is one number per building, carried per vertex.
+ */
+export type Character = "civic" | "residential" | "commercial";
+
+export const CHARACTER_CODE: Record<Character, number> = {
+  civic: 0,
+  residential: 1,
+  commercial: 2
+};
 
 export interface Building {
   x: number;
@@ -65,6 +83,8 @@ export interface Building {
   volumes: Volume[];
   /** Height above the ground, world units. */
   h: number;
+  /** Which facade grammar its windows are drawn in. */
+  char: Character;
 }
 
 export const HERO_MAX_H = 120;
@@ -1078,7 +1098,29 @@ export function makeCity(detail = true): Building[] {
       // vertex, so a tower's windows agree with each other at any range and the
       // far city keeps bright and dark blocks instead of one flat density.
       const site = rnd();
-      for (const piece of ctx.pieces) piece.site = site;
+      // The character is a property of the building, not of its pieces: a tower
+      // is one grammar of opening from the plinth to the roof.
+      const char =
+        tower
+          ? tower.kind === "monolith" || tower.kind === "spire"
+            ? "civic"
+            : "commercial"
+          : tier === "tower"
+            ? rnd() < 0.6
+              ? "commercial"
+              : "residential"
+            : tier === "wall" || tier === "mid"
+              ? rnd() < 0.72
+                ? "residential"
+                : "commercial"
+              : rnd() < 0.55
+                ? "commercial"
+                : "residential";
+      const code = CHARACTER_CODE[char];
+      for (const piece of ctx.pieces) {
+        piece.site = site;
+        piece.char = code;
+      }
       for (const light of ctx.lights) light.site = site;
       for (const sign of ctx.signs) sign.site = site;
 
@@ -1092,7 +1134,8 @@ export function makeCity(detail = true): Building[] {
         signs: ctx.signs,
         shop: ctx.shop,
         volumes: ctx.volumes,
-        h
+        h,
+        char
       });
     }
   }
@@ -1116,7 +1159,8 @@ export function roofVolumes(buildings: Building[]): Volume[] {
 export function mergePieces(pieces: Piece[]): {
   position: Float32Array;
   normal: Float32Array;
-  /** Per vertex: (is a massing volume, its top in local units, its building). */
+  /** Per vertex: (is a massing volume, its top in local units, its building,
+   *  its facade character). */
   cap: Float32Array;
 } {
   // Counted first, then written into typed arrays by index. The city is five
@@ -1128,7 +1172,7 @@ export function mergePieces(pieces: Piece[]): {
 
   const pos = new Float32Array(verts * 3);
   const nrm = new Float32Array(verts * 3);
-  const cap = new Float32Array(verts * 3);
+  const cap = new Float32Array(verts * 4);
   let v = 0;
 
   const tri = (
@@ -1227,10 +1271,12 @@ export function mergePieces(pieces: Piece[]): {
     const isVolume = p.cap ? 1 : 0;
     const top = p.y + p.h / 2;
     const site = p.site ?? 0;
+    const kind = p.char ?? 1;
     for (let i = start; i < v; i += 1) {
-      cap[i * 3] = isVolume;
-      cap[i * 3 + 1] = top;
-      cap[i * 3 + 2] = site;
+      cap[i * 4] = isVolume;
+      cap[i * 4 + 1] = top;
+      cap[i * 4 + 2] = site;
+      cap[i * 4 + 3] = kind;
     }
   }
 
