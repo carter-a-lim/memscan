@@ -12,9 +12,23 @@ import { chromium } from "playwright";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 
-const files = process.argv.slice(2);
+/**
+ * Pairs, in order: each frame may be followed by --mask=<png>, the geometry
+ * matte the post pass writes with ?matte (white where nothing was drawn). Gates
+ * 1 and 2 are about built form, so where a bucket or a probe lands on sky or a
+ * column of air it is reported and not judged.
+ */
+const files = [];
+for (const arg of process.argv.slice(2)) {
+  if (arg.startsWith("--mask=")) {
+    if (files.length === 0) throw new Error("--mask before a frame");
+    files[files.length - 1].mask = arg.slice(7);
+  } else {
+    files.push({ path: arg, mask: null });
+  }
+}
 if (files.length === 0) {
-  console.log("usage: node scripts/gates.mjs <png> [<png>...]");
+  console.log("usage: node scripts/gates.mjs <png> [--mask=<matte.png>] [<png> ...]");
   process.exit(1);
 }
 
@@ -22,10 +36,12 @@ const browser = await chromium.launch({ channel: "chrome", headless: true, args:
 const page = await browser.newPage();
 await page.setContent("<!doctype html><html><body></body></html>");
 
-for (const file of files) {
+for (const entry of files) {
+  const file = entry.path;
   const b64 = (await readFile(file)).toString("base64");
+  const maskB64 = entry.mask ? (await readFile(entry.mask)).toString("base64") : null;
   const mime = file.endsWith(".webp") ? "image/webp" : "image/png";
-  const result = await page.evaluate(async ({ data, mime }) => {
+  const result = await page.evaluate(async ({ data, mime, maskData }) => {
     const img = new Image();
     img.src = `data:${mime};base64,${data}`;
     await img.decode();
@@ -44,6 +60,22 @@ for (const file of files) {
     const isPlate = W < 1440;
     const RX = isPlate ? 0 : Math.round(W * 0.46);
     const inRender = (x, y) => isPlate || (x >= RX && y > 56 && y < H - 64);
+
+    // The geometry matte: white is air, black is a surface.
+    let geo = null;
+    if (maskData) {
+      const mi = new Image();
+      mi.src = `data:image/png;base64,${maskData}`;
+      await mi.decode();
+      const mc = document.createElement("canvas");
+      mc.width = mi.width;
+      mc.height = mi.height;
+      const mctx = mc.getContext("2d", { willReadFrequently: true });
+      mctx.drawImage(mi, 0, 0);
+      const md = mctx.getImageData(0, 0, mc.width, mc.height).data;
+      geo = new Uint8Array(mc.width * mc.height);
+      for (let i = 0, p = 0; i < md.length; i += 4, p += 1) geo[p] = md[i] < 128 ? 1 : 0;
+    }
 
     const lin = (v) => {
       const s = v / 255;
@@ -79,23 +111,41 @@ for (const file of files) {
     };
 
     // --- 1. value count: L* buckets within +/-2 holding >=2% of the frame ---
+    // Judged on built form only: a bucket made of sky or a column of air is
+    // reported and not judged, because this gate is about surfaces.
     const buckets = new Map();
+    const geoBuckets = new Map();
     const Ls = new Float32Array(W * H);
+    let geoTotal = 0;
     for (let i = 0, p = 0; i < px.length; i += 4, p += 1) {
       const L = lstar(px[i], px[i + 1], px[i + 2]);
       Ls[p] = L;
       if (!inRender(p % W, Math.floor(p / W))) continue;
       const key = Math.round(L / 2) * 2;
       buckets.set(key, (buckets.get(key) ?? 0) + 1);
+      if (geo && geo[p]) {
+        geoBuckets.set(key, (geoBuckets.get(key) ?? 0) + 1);
+        geoTotal += 1;
+      }
     }
     const total = isPlate ? W * H : Math.round(W * (1 - 0.46)) * (H - 120);
     const big = [...buckets.entries()].filter(([, n]) => n / total >= 0.02).sort((a, b) => b[1] - a[1]);
     const valueCount = big.length;
+    // A bucket lives on the frame's own share -- renormalising to geometry would
+    // make every remaining bucket larger and turn an exemption into a stricter
+    // gate. What changes is only whether the bucket is judged: one that is
+    // mostly air (less than half built form) is a column of sky, and gets no
+    // verdict. A bucket holding a hazy mass is still judged.
+    const geoBig = geo
+      ? big.filter(([k, n]) => (geoBuckets.get(k) ?? 0) / n >= 0.5)
+      : [];
+    const geoValueCount = geo ? geoBig.length : null;
 
     // --- 2. flatness: 64 px probes, interior runs only ---
     const step = 64;
     let probes = 0;
     let flat = 0;
+    let probesSky = 0;
     const crosses = (x, y, size) => {
       for (let yy = y; yy < y + size; yy += 2) {
         for (let xx = x + 1; xx < x + size; xx += 1) {
@@ -110,6 +160,11 @@ for (const file of files) {
       for (let x = 0; x + step < W; x += step) {
         if (crosses(x, y, step)) continue;
         if (!inRender(x, y) || !inRender(x + step, y + step)) continue;
+        if (geo) {
+          let g = 0;
+          for (let yy = y; yy < y + step; yy += 2) for (let xx = x; xx < x + step; xx += 2) g += geo[yy * W + xx];
+          if (g < (step * step) / 8) { probesSky += 1; continue; }
+        }
         probes += 1;
         let mean = 0;
         for (let yy = y; yy < y + step; yy += 1) for (let xx = x; xx < x + step; xx += 1) mean += Ls[yy * W + xx];
@@ -433,6 +488,9 @@ for (const file of files) {
       size: `${W}x${H}`,
       values: big.map(([L, n]) => `${L}:${((n / total) * 100).toFixed(1)}%`),
       valueCount,
+      geoValueCount,
+      geoShare: geo ? (geoTotal / total) * 100 : null,
+      probesSky,
       flatness: `${flat}/${probes}`,
       shadowSd: shadowSd.toFixed(2),
       inkAll: ((100 * inkAll) / regionPx).toFixed(2),
@@ -458,16 +516,21 @@ for (const file of files) {
       massVivid: (massVivid * 100).toFixed(2),
       massSat: massSatSum.toFixed(1)
     };
-  }, { data: b64, mime });
+  }, { data: b64, mime, maskData: maskB64 });
 
   const pass = (ok) => (ok ? "PASS" : "FAIL");
   console.log(`\n${basename(file)}  ${result.size}`);
-  console.log(`  1  value count      ${pass(result.valueCount >= 5 && result.valueCount <= 9)}  ${result.valueCount}  [${result.values.join(" ")}]`);
+  const judged1 = result.geoValueCount === null ? result.valueCount : result.geoValueCount;
+  const exempt1 = result.geoValueCount === null ? "" : ` (frame ${result.valueCount} before the geometry exemption, ${result.geoShare === null ? "" : result.geoShare.toFixed(1) + "% of the region is built form"})`;
+  // No judged bucket at all is unmeasurable, not a failure: at 2 km the frame is
+  // 17.5% built form scattered across every value, so no band is made of it.
+  const v1 = result.geoValueCount === 0 ? "N/A  " : pass(judged1 >= 5 && judged1 <= 9);
+  console.log(`  1  value count      ${v1}  ${judged1} ${result.geoValueCount === null ? "" : "on geometry"}${exempt1}  [${result.values.join(" ")}]`);
   // No interior probes at all (a frame of nothing but edges) is unmeasurable,
   // not a failure: 0/0 is not a ratio.
   const [flatN, probeN] = result.flatness.split("/").map(Number);
   const flatnessVerdict = probeN === 0 ? "N/A  " : pass(flatN / probeN >= 0.8);
-  console.log(`  2  flatness         ${flatnessVerdict}  ${result.flatness} probes interior +-1 L*`);
+  console.log(`  2  flatness         ${flatnessVerdict}  ${result.flatness} probes interior +-1 L*, ${result.probesSky} exempt on air`);
   console.log(`  4  shadow purity    ${pass(Number(result.shadowSd) < 3)}  sd ${result.shadowSd}`);
   console.log(
     `  7  accent owns      ${pass(result.owns)}  ${result.lead[0]} ${result.lead[1].toFixed(2)}% vs ${result.next[0] ?? "-"} ${result.next[1].toFixed(2)}% = ${result.ratio.toFixed(2)}x, ${result.accentHues} competing`

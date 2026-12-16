@@ -59,6 +59,7 @@ const FRAGMENT = /* glsl */ `
   uniform float uChromaPx;
   uniform float uGrain;
   uniform vec3 uRim;
+  uniform float uMatte;
   uniform float uHaze;
   varying vec2 vUv;
 
@@ -201,6 +202,14 @@ const FRAGMENT = /* glsl */ `
       col = mix(col, uInk, ink);
     }
 
+    // A geometry matte for the gates: white where nothing was drawn, black where
+    // a surface is. It is how a gate tells a mass from a column of air.
+    if (uMatte > 0.5) {
+      float d = rawDepth(ivec2(gl_FragCoord.xy));
+      gl_FragColor = vec4(vec3(d >= 0.99995 ? 1.0 : 0.0), 1.0);
+      return;
+    }
+
     // Grain: +-3 levels, but held back where the frame is nearly black. A
     // uniform 3 levels on a value of 4 is 1.7 L* of spread, which is more than a
     // value step and reads as a gradient that is not there. Grain belongs on
@@ -283,7 +292,8 @@ export function Post({ dpr = 1 }: { dpr?: number }) {
         uInkBase: { value: 2.0 },
         uChromaPx: { value: 2.0 },
         uGrain: { value: 3 / 255 },
-        uRim: { value: new Vector3(...SRGB(NEON.cyan)) }
+        uRim: { value: new Vector3(...SRGB(NEON.cyan)) },
+        uMatte: { value: new URLSearchParams(location.search).has("matte") ? 1 : 0 }
       },
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
