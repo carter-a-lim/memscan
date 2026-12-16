@@ -465,9 +465,29 @@ async function measure(pngPath) {
 }
 
 /* -------------------------------------------------------- the four numbers */
-const S = 0.3132;
-const STREET_M = 170;
-const ORIGIN_Z = -1309;
+/**
+ * The map back from world units to cutscene metres is the port's own, not this
+ * script's memory of it: `cutscene/frame.ts` is imported from the dev server so
+ * the scale and the origin are read where they are defined. If the route is a
+ * production build and the module is not served, the contract's constants are
+ * used and the report says so.
+ */
+const conv = api !== "__cutscene" ? null : await page.evaluate(async () => {
+  try {
+    const m = await import("/src/islands/world/cutscene/frame.ts");
+    if (typeof m.SET_SCALE !== "number") return null;
+    return { scale: m.SET_SCALE, originZ: m.ORIGIN_Z, street: m.STREET, source: "cutscene/frame.ts on the route" };
+  } catch {
+    return null;
+  }
+
+});
+const CONV = conv ?? {
+  scale: Number(argv["alt-scale"] || 0.3132),
+  originZ: Number(argv["origin-z"] || -1309),
+  street: Number(argv["street"] || 170),
+  source: "the contract's constants (frame.ts is not served by this route)"
+};
 const wrapDeg = (r) => {
   let d = (r * 180) / Math.PI;
   while (d > 180) d -= 360;
@@ -479,6 +499,7 @@ const report = {
   generated: new Date().toISOString(),
   reference: { ...refMeta, sidecar: refSidecar, timeline: refTimeline },
   live: { route, api, head, gpu, software, size: `${W}x${H}`, console: noise.slice(0, 8) },
+  frameMap: CONV,
   defs: {
     luma: "Y' = .2126R + .7152G + .0722B on 8-bit sRGB, not linearised",
     bright: "Y' >= 128, 4-connected, regions >= 40 px",
@@ -502,7 +523,7 @@ for (const l of live) {
 
   const pos = Array.isArray(l.tele.pos) ? l.tele.pos : null;
   const posRaw = pos ? Math.hypot(pos[0] - ref.pos[0], pos[1] - ref.pos[1], pos[2] - ref.pos[2]) : null;
-  const mapped = pos ? [(pos[0] - 0) / S, (pos[1] - STREET_M * S) / S, (pos[2] - ORIGIN_Z) / S] : null;
+  const mapped = pos ? [pos[0] / CONV.scale, pos[1] / CONV.scale - CONV.street, (pos[2] - CONV.originZ) / CONV.scale] : null;
   const posMapped = mapped ? Math.hypot(mapped[0] - ref.pos[0], mapped[1] - ref.pos[1], mapped[2] - ref.pos[2]) : null;
   const useMapped = posMapped !== null && posRaw !== null && posMapped < posRaw;
   const posUsed = useMapped ? mapped : pos;
