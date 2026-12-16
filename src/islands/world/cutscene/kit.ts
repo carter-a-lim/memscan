@@ -8,7 +8,7 @@
  */
 
 import { Camera, Color, MeshBasicMaterial, Object3D, PerspectiveCamera, Vector3 } from "three";
-import { massMaterial, type MassOptions } from "../toon";
+import { massMaterial, warpStockMaterial, type MassOptions } from "../toon";
 import { NEON } from "../manifest";
 
 /** A prop's own step: the two mass families, nothing else. Light is an emitter. */
@@ -22,13 +22,15 @@ export function mass(step: Step = "L4", opts: MassOptions = {}) {
 /** A lit surface: one hex, no falloff, no glow. Never additively blended. */
 export function emitter(hex: string, opts: { fog?: boolean } = {}) {
   const color = new Color(hex);
-  const material = new MeshBasicMaterial({
-    color,
-    toneMapped: false,
-    fog: opts.fog ?? true,
-    transparent: false,
-    opacity: 1
-  });
+  const material = warpStockMaterial(
+    new MeshBasicMaterial({
+      color,
+      toneMapped: false,
+      fog: opts.fog ?? true,
+      transparent: false,
+      opacity: 1
+    })
+  );
   // An emitter is not a mass: the ink prepass must never see it.
   material.userData.registerMass = false;
   return material;
