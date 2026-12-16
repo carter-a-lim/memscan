@@ -304,14 +304,31 @@ export function WallWash() {
  */
 export function Landmark() {
   const tex = useHalo();
-  const list = useMemo(
-    () => [
+  const list = useMemo(() => {
+    const spots: { x: number; y: number; z: number; color: string; size: number; power: number }[] = [
       { x: CX, y: DECK + 120, z: CZ, color: NEON.cyan, size: 190, power: 0.5 },
       { x: CX, y: DECK + 10, z: CZ, color: NEON.sodium, size: 150, power: 0.55 },
       { x: CX, y: DECK + TOWER.h - 12, z: CZ, color: NEON.magenta, size: 120, power: 0.4 }
-    ],
-    []
-  );
+    ];
+    // The ring's own edge. At two kilometres the plaza is ninety pixels wide
+    // and its painted kerb is a fifth of a pixel, so the circle that holds the
+    // monument has no edge at all and the district reads as one more lit patch
+    // in the sprawl. The lit ring is drawn in the air instead, at the radius of
+    // the ring towers, so the square reads as a circle from orbit; it is off
+    // below nine hundred metres, where the paving carries the edge itself.
+    for (let i = 0; i < 24; i += 1) {
+      const a = (i / 24) * Math.PI * 2;
+      spots.push({
+        x: CX + Math.cos(a) * PLAZA.ring,
+        y: DECK + 3,
+        z: CZ + Math.sin(a) * PLAZA.ring,
+        color: i % 3 === 0 ? NEON.paper : NEON.sodium,
+        size: 34,
+        power: 0.16
+      });
+    }
+    return spots;
+  }, []);
   const mesh = useMemo(() => {
     const m = new InstancedMesh(new PlaneGeometry(1, 1), haloMaterial(tex, 0.2), list.length);
     m.frustumCulled = false;
