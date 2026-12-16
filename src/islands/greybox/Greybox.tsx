@@ -17,12 +17,12 @@ import {
   CRASH,
   DECK,
   EYE,
+  GLANCES,
   RUN,
   SHOTS,
   SIGN,
   STREET,
   TOWERS,
-  TURNS,
   WALL,
   rideFall,
   type Pose
@@ -181,6 +181,20 @@ function Set() {
         <meshBasicMaterial color={GREY.deck} />
       </mesh>
       <DeckMarks />
+      {/* The deck's furniture, so a glance at speed has something to catch:
+          vents, a stair head, two aerials. Eight boxes, one of each kind. */}
+      {[[-22, 132, 5, 1.1, 4], [16, 126, 4, 1.6, 6], [-30, 118, 6, 0.9, 3], [26, 138, 3, 2.2, 3], [-38, 140, 8, 1.2, 5], [34, 120, 5, 1.0, 4]].map(([x, z, w, h, d], i) => (
+        <mesh key={`prop${i}`} position={[x, h / 2, z]}>
+          <boxGeometry args={[w, h, d]} />
+          <meshBasicMaterial color={i % 2 ? GREY.mass : GREY.wall} />
+        </mesh>
+      ))}
+      {[[-12, 136], [9, 124]].map(([x, z], i) => (
+        <mesh key={`aerial${i}`} position={[x, 3.5, z]}>
+          <boxGeometry args={[0.18, 7, 0.18]} />
+          <meshBasicMaterial color={GREY.windowDark} />
+        </mesh>
+      ))}
       {/* The lip: without it the deck and the void are the same dark value. */}
       <mesh position={[(DECK.x0 + DECK.x1) / 2, 0.04, DECK.z1 - 0.35]}>
         <boxGeometry args={[deckW, 0.09, 0.7]} />
@@ -267,7 +281,7 @@ const POSE = (pose: Pose): Record<string, [number, number, number]> => {
       return { chest: [10, 0, 0], armL: [-120, 0, 24], foreL: [-20, 0, 0], armR: [-120, 0, -24], foreR: [-20, 0, 0], legL: [-40, 0, 6], shinL: [80, 0, 0], legR: [-20, 0, -6], shinR: [60, 0, 0] };
     case "fall":
       // The star: arms and legs out, and the root lays the body flat.
-      return { chest: [-4, 0, 0], armL: [0, 0, 78], foreL: [0, 0, 14], armR: [0, 0, -78], foreR: [0, 0, -14], legL: [0, 0, 30], shinL: [6, 0, 0], legR: [0, 0, -30], shinR: [6, 0, 0] };
+      return { chest: [0, 0, 0], armL: [0, 0, 84], foreL: [0, 0, 8], armR: [0, 0, -84], foreR: [0, 0, -8], legL: [4, 0, 34], shinL: [10, 0, 0], legR: [4, 0, -34], shinR: [10, 0, 0] };
     case "splat":
       // Nothing here is vertical: arms out to the sides, legs out, and the root
       // squash in SQUASH flattens the whole rig onto the asphalt. If this
@@ -291,9 +305,11 @@ const POSE = (pose: Pose): Record<string, [number, number, number]> => {
 // lays his arms along +-z: every limb lies in the picture plane and none of it
 // foreshortens into the view vector. Any root tilt reintroduces exactly that.
 const YAW: Partial<Record<Pose, number>> = { fall: 0 };
+// Face down and spine along the drop: a skydiver, not a man in a lift shaft.
+const FALL_TILT = Math.PI / 2;
 // Squash and stretch, on the ground: wider than tall, at every frame.
 const SQUASH: Partial<Record<Pose, [number, number, number]>> = { splat: [1.55, 0.26, 1.55] };
-const TILT: Partial<Record<Pose, number>> = { keel: -Math.PI / 2 };
+const TILT: Partial<Record<Pose, number>> = { fall: FALL_TILT, keel: -Math.PI / 2 };
 
 function Figure({ joints, host }: { joints: React.RefObject<Joints>; host: React.RefObject<Group | null> }) {
   const box = (color: string) => <meshBasicMaterial color={color} />;
@@ -502,39 +518,154 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       camLook = mix(a.look, b.look);
       fov = (a.fov ?? 50) + ((b.fov ?? 50) - (a.fov ?? 50)) * e;
 
-      // A head turn carries two things a pan on rails does not: a counter-roll
-      // that rolls out as the turn settles, and a dip while it is travelling.
-      for (const turn of TURNS) {
-        if (t > turn.t0 && t < turn.t1) {
-          const w = clamp((t - turn.t0) / (turn.t1 - turn.t0));
-          const bell = Math.sin(Math.PI * w);
-          camRoll = rad(-1.8 * turn.dir) * bell;
-          camPos[1] -= 0.014 * bell;
-        }
-      }
-
-      // Beat 3 is a distance before it is a camera move: nine metres of deck
-      // covered at 5.5 m/s, with a head that bobs at stride frequency.
+      // Beat 3 is a distance before it is a camera move, and the glances happen
+      // inside it: the head turns while the feet keep going, and the return
+      // runs straight into the next look instead of stopping at centre.
       if (t >= RUN.t0 && t < RUN.jump) {
         const accel = (RUN.vmax * RUN.vmax) / (2 * RUN.accelDist);
         const ta = RUN.vmax / accel;
-        const tr = Math.min(t - RUN.t0, RUN.tEnd - RUN.t0);
-        const travelled = tr < ta ? 0.5 * accel * tr * tr : RUN.accelDist + RUN.vmax * (tr - ta);
-        const s = Math.min(travelled, RUN.dist);
+        const tr = t - RUN.t0;
+        let s2 = 0;
+        let v = 0;
+        if (tr < ta) {
+          s2 = 0.5 * accel * tr * tr;
+          v = accel * tr;
+        } else {
+          s2 = RUN.accelDist + RUN.vmax * (tr - ta);
+          v = RUN.vmax;
+        }
+        // The last two metres are a deceleration, his head already coming down.
+        const brakeAt = RUN.dist - RUN.brakeDist;
+        if (s2 > brakeAt) v = RUN.vmax * (1 - 0.8 * clamp((s2 - brakeAt) / RUN.brakeDist));
+        const s = Math.min(s2, RUN.dist);
+
+        // How far through a glance he is, 0 to 1, and which way.
+        let turned = 0;
+        let yawOff = 0;
+        let pitchOff = 0;
+        let headRoll = 0;
+        for (const g of GLANCES) {
+          const tIn = t - g.t;
+          if (tIn < 0) continue;
+          let k = 0;
+          if (tIn < g.travel) k = ACROSS(tIn / g.travel) * 1.018;
+          else if (tIn < g.travel + g.hold) k = 1;
+          else if (tIn < g.travel + g.hold + g.ret) k = 1 - ARRIVE((tIn - g.travel - g.hold) / g.ret);
+          else continue;
+          turned = Math.max(turned, Math.min(1, k));
+          yawOff += g.yaw * k;
+          pitchOff += g.pitch * k;
+          headRoll += rad(-1.8 * g.dir) * k;
+        }
+
         const stop = t > RUN.tEnd ? 1 - clamp((t - RUN.tEnd) / 0.16) : 1;
-        const v = (tr < ta ? accel * tr : RUN.vmax) * stop;
-        speed.current += (v / RUN.vmax - speed.current) * (1 - Math.exp(-14 * dt));
+        speed.current += ((v * stop) / RUN.vmax - speed.current) * (1 - Math.exp(-14 * dt));
         bobPh.current += Math.PI * 2 * RUN.stride * dt * speed.current;
         const ph = bobPh.current;
-        const amp = speed.current;
-        const hold = clamp((t - RUN.tEnd) / (RUN.jump - RUN.tEnd));
-        const settle = RUN.settle * (0.5 - 0.5 * Math.cos(Math.PI * hold));
+        // A head that is turned steadies the bob and rolls against the body.
+        const amp = speed.current * (1 - (1 - RUN.turnedBob) * turned);
         const sway = RUN.sway * Math.sin(ph / 2) * amp;
-        camPos = [RUN.x + sway, EYE + RUN.bob * Math.sin(ph) * amp - settle, RUN.z0 + s];
+        const push = t > RUN.tEnd ? RUN.push : null;
+        let lift = 0;
+        if (push) {
+          const p = t - RUN.tEnd;
+          const c1 = push.crouch;
+          const c2 = c1 + push.extend;
+          const c3 = c2 + push.hang;
+          const c4 = c3 + push.catch;
+          if (p < c1) lift = -push.down * ARRIVE(p / c1);
+          else if (p < c2) lift = -push.down + (push.down + push.up) * ACROSS((p - c1) / push.extend);
+          else if (p < c3) lift = push.up;
+          else if (p < c4) lift = push.up - push.land * ARRIVE((p - c3) / push.catch);
+          else lift = push.up - push.land;
+        }
         const arrive = clamp((s - RUN.dist * 0.55) / (RUN.dist * 0.45));
-        camLook = [RUN.x + sway * 0.35 - 5 * arrive, EYE - 0.26 - 2.4 * arrive + 0.005 * Math.sin(ph + 0.9) * amp, RUN.z0 + s + 14 - 3 * arrive];
-        camRoll = rad(RUN.roll) * Math.sin(ph / 2 + 0.6) * amp;
-        fov = 50 + RUN.widen * amp;
+        const ahead = 14 - 4 * arrive;
+        const yaw = rad(yawOff);
+        camPos = [RUN.x + sway, EYE + RUN.bob * Math.sin(ph) * amp + lift - 0.02 * arrive, RUN.z0 + s];
+        camLook = [
+          camPos[0] + Math.sin(yaw) * ahead - 5 * arrive,
+          EYE - 0.26 + pitchOff + 0.005 * Math.sin(ph + 0.9) * amp - 2.4 * arrive,
+          RUN.z0 + s + Math.cos(yaw) * ahead
+        ];
+        camRoll = rad(RUN.roll) * Math.sin(ph / 2 + 0.6) * amp * (1 - 2 * turned) + headRoll;
+        fov = 50 + RUN.widen * speed.current;
+        pose = "hide";
+        bodyPos = [RUN.x, 0, RUN.z0 + s];
+      }
+
+      // Beat 3 is a distance before it is a camera move, and the glances happen
+      // inside it: the head turns while the feet keep going, and the return
+      // runs straight into the next look instead of stopping at centre.
+      if (t >= RUN.t0 && t < RUN.jump) {
+        const accel = (RUN.vmax * RUN.vmax) / (2 * RUN.accelDist);
+        const ta = RUN.vmax / accel;
+        const tr = t - RUN.t0;
+        let s2 = 0;
+        let v = 0;
+        if (tr < ta) {
+          s2 = 0.5 * accel * tr * tr;
+          v = accel * tr;
+        } else {
+          s2 = RUN.accelDist + RUN.vmax * (tr - ta);
+          v = RUN.vmax;
+        }
+        // The last two metres are a deceleration, his head already coming down.
+        const brakeAt = RUN.dist - RUN.brakeDist;
+        if (s2 > brakeAt) v = RUN.vmax * (1 - 0.8 * clamp((s2 - brakeAt) / RUN.brakeDist));
+        const s = Math.min(s2, RUN.dist);
+
+        // How far through a glance he is, 0 to 1, and which way.
+        let turned = 0;
+        let yawOff = 0;
+        let pitchOff = 0;
+        let headRoll = 0;
+        for (const g of GLANCES) {
+          const tIn = t - g.t;
+          if (tIn < 0) continue;
+          let k = 0;
+          if (tIn < g.travel) k = ACROSS(tIn / g.travel) * 1.018;
+          else if (tIn < g.travel + g.hold) k = 1;
+          else if (tIn < g.travel + g.hold + g.ret) k = 1 - ARRIVE((tIn - g.travel - g.hold) / g.ret);
+          else continue;
+          turned = Math.max(turned, Math.min(1, k));
+          yawOff += g.yaw * k;
+          pitchOff += g.pitch * k;
+          headRoll += rad(-1.8 * g.dir) * k;
+        }
+
+        const stop = t > RUN.tEnd ? 1 - clamp((t - RUN.tEnd) / 0.16) : 1;
+        speed.current += ((v * stop) / RUN.vmax - speed.current) * (1 - Math.exp(-14 * dt));
+        bobPh.current += Math.PI * 2 * RUN.stride * dt * speed.current;
+        const ph = bobPh.current;
+        // A head that is turned steadies the bob and rolls against the body.
+        const amp = speed.current * (1 - (1 - RUN.turnedBob) * turned);
+        const sway = RUN.sway * Math.sin(ph / 2) * amp;
+        const push = t > RUN.tEnd ? RUN.push : null;
+        let lift = 0;
+        if (push) {
+          const p = t - RUN.tEnd;
+          const c1 = push.crouch;
+          const c2 = c1 + push.extend;
+          const c3 = c2 + push.hang;
+          const c4 = c3 + push.catch;
+          if (p < c1) lift = -push.down * ARRIVE(p / c1);
+          else if (p < c2) lift = -push.down + (push.down + push.up) * ACROSS((p - c1) / push.extend);
+          else if (p < c3) lift = push.up;
+          else if (p < c4) lift = push.up - push.land * ARRIVE((p - c3) / push.catch);
+          else lift = push.up - push.land;
+        }
+        const arrive = clamp((s - RUN.dist * 0.55) / (RUN.dist * 0.45));
+        const ahead = 14 - 4 * arrive;
+        const yaw = rad(yawOff);
+        camPos = [RUN.x + sway, EYE + RUN.bob * Math.sin(ph) * amp + lift - 0.02 * arrive, RUN.z0 + s];
+        camLook = [
+          camPos[0] + Math.sin(yaw) * ahead - 5 * arrive,
+          EYE - 0.26 + pitchOff + 0.005 * Math.sin(ph + 0.9) * amp - 2.4 * arrive,
+          RUN.z0 + s + Math.cos(yaw) * ahead
+        ];
+        camRoll = rad(RUN.roll) * Math.sin(ph / 2 + 0.6) * amp * (1 - 2 * turned) + headRoll;
+        fov = 50 + RUN.widen * speed.current;
         pose = "hide";
         bodyPos = [RUN.x, 0, RUN.z0 + s];
       }

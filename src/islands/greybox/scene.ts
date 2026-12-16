@@ -10,7 +10,7 @@
  * the real build ever disagree about a duration, this table is what settles it.
  */
 
-export const DECK = { x0: -60, x1: 60, z0: 0, z1: 80 };
+export const DECK = { x0: -60, x1: 60, z0: 0, z1: 145 };
 export const STREET = 170;
 /** Eye height over the deck, and the parapet he looks over in beat 1. */
 export const EYE = 1.65;
@@ -46,13 +46,11 @@ export type Pose = "hide" | "stand" | "run" | "leap" | "fall" | "splat" | "land"
 /** Where he is and what he is doing, in seconds along the sequence. */
 export const BODY: Array<[number, number, number, number, Pose]> = [
   // t, x, y, z, pose
-  [0, -4, 0, 70, "hide"],
-  [6.55, -4, 0, 71, "hide"],
-  [6.9, -4, 0, 74, "run"],
-  [8.4, -4.4, 0, 80, "run"],
-  [8.9, -5, 0.5, 80.6, "leap"],
-  [9.4, -6, -60, 96, "fall"],
-  [9.7, -7, -90, 130, "fall"]
+  [0, -4, 0, 110, "hide"],
+  [9.0, -4, 0, 140, "hide"],
+  [9.2, -5, 0.5, 143.5, "leap"],
+  [9.5, -6, -60, 160, "fall"],
+  [9.55, -7, -90, 170, "fall"]
 ];
 
 export interface Shot {
@@ -70,49 +68,35 @@ export interface Shot {
  * (see `rideFall`), and the crash has its own table.
  */
 export const SHOTS: Shot[] = [
-  // 1 — the opening descent, settling on the sign at eye height.
-  { id: "drop-in", t: 0.0, pos: [-4, 88, 120], look: [-4, 40, -30], fov: 56 },
-  { id: "drop-in", t: 1.6, pos: [-4, 16, 62], look: [-4, 44, -30], fov: 52 },
-  { id: "settle", t: 2.6, pos: [-4, EYE, 70], look: [-4, 40, SIGN.z], fov: 50 },
-  { id: "settle", t: 3.05, pos: [-4, EYE, 70], look: [-4, 40, SIGN.z], fov: 50 },
+  // 1 — the opening descent, arriving on the deck already moving: the last key
+  // is four metres past the settle, so there is no still frame between the
+  // descent and the run.
+  { id: "drop-in", t: 0.0, pos: [-4, 88, 130], look: [-4, 40, -30], fov: 56 },
+  { id: "drop-in", t: 1.6, pos: [-4, 16, 116], look: [-4, 44, -30], fov: 52 },
+  { id: "settle", t: 2.6, pos: [-4, EYE, 114.5], look: [-4, 30, 126], fov: 52 },
 
-  // 2 — the head turns. Each one is authored the way a head actually moves:
-  // a few degrees the wrong way first, a fast sweep, a slight overshoot, a
-  // settle, and a hold long enough to read the sign — then the return.
-  { id: "anticipate", t: 3.16, pos: [-4, EYE, 70], look: [-1.2, 41, -53] },
-  { id: "glance-left", t: 3.34, pos: [-4, EYE, 70], look: [-46, 31, 6] },
-  { id: "over-left", t: 3.43, pos: [-4, EYE, 70], look: [-88, 24, 43] },
-  { id: "glance-left", t: 3.49, pos: [-4, EYE, 70], look: [-80, 24, 40] },
-  { id: "glance-left", t: 4.06, pos: [-4, EYE, 70], look: [-80, 24, 40] },
-  { id: "back", t: 4.18, pos: [-4, EYE, 70], look: [-4, 40, SIGN.z] },
-
-  { id: "anticipate", t: 4.28, pos: [-4, EYE, 70], look: [-7.2, 41, -57] },
-  { id: "glance-right", t: 4.42, pos: [-4, EYE, 70], look: [42, 27, 12] },
-  { id: "over-right", t: 4.5, pos: [-4, EYE, 70], look: [95, 16, 68] },
-  { id: "glance-right", t: 4.56, pos: [-4, EYE, 70], look: [90, 14, 62] },
-  { id: "glance-right", t: 5.08, pos: [-4, EYE, 70], look: [90, 14, 62] },
-
-  { id: "anticipate", t: 5.18, pos: [-4, EYE, 70], look: [-4, 44, -56] },
-  { id: "edge-down", t: 5.36, pos: [-4, EYE, 70], look: [-4, 2, 62] },
-  { id: "over-down", t: 5.44, pos: [-4, EYE, 70], look: [-4, -21, 112] },
-  { id: "edge-down", t: 5.5, pos: [-4, EYE, 70], look: [-4, -14, 100] },
-  { id: "edge-down", t: 6.15, pos: [-4, EYE, 70], look: [-4, -14, 100] },
-
-  // 3 — the jump and the hand-off. The run between them is driven by distance.
-  { id: "hand-off", t: 8.9, pos: [-4.6, EYE - 0.1, 80.4], look: [-4.8, -60, 96] },
-  { id: "hand-off", t: 9.7, pos: [-5.2, EYE - 1.6, 84], look: [-7, -150, 130] },
+  // 3 — the jump and the hand-off. Beats 2 and 3 between them are the run.
+  { id: "hand-off", t: 8.75, pos: [-4.6, EYE - 0.1, 143.4], look: [-4.8, -60, 159.8] },
+  { id: "hand-off", t: 9.55, pos: [-5.2, EYE - 1.6, 147.8], look: [-7, -150, 193.8] },
 
   // 6 — the fishbowl, and the alley with no transition.
   { id: "fishbowl", t: 0, pos: [2, EYE, 470], look: [0, 130, 200], fov: 86 },
   { id: "alley", t: 0, pos: [2, EYE, 476], look: [ALLEY.x, 6, ALLEY.z + 20], fov: 62 }
 ];
 
-/** The turn windows, for the counter-roll and the dip a real head turn carries. */
-export const TURNS: Array<{ t0: number; t1: number; dir: number }> = [
-  { t0: 3.16, t1: 3.5, dir: -1 },
-  { t0: 4.28, t1: 4.58, dir: 1 },
-  { t0: 5.18, t1: 5.52, dir: 0 }
+/**
+ * The glances, and they happen inside the run because that is what a person
+ * does: the head turns while the feet keep going. Travel 400 ms, hold 450,
+ * return 300 — and the return runs straight into the next look rather than
+ * stopping at centre.
+ */
+export const GLANCES: Array<{ t: number; travel: number; hold: number; ret: number; yaw: number; pitch: number; dir: number }> = [
+  { t: 3.15, travel: 0.4, hold: 0.45, ret: 0.3, yaw: -42, pitch: -6, dir: -1 },
+  { t: 4.85, travel: 0.4, hold: 0.45, ret: 0.3, yaw: 42, pitch: -6, dir: 1 }
 ];
+
+/** The turn windows, for the counter-roll and the dip a real head turn carries. */
+
 
 /**
  * The approach, in metres and seconds, because a run is a distance before it is
@@ -120,34 +104,41 @@ export const TURNS: Array<{ t0: number; t1: number; dir: number }> = [
  * three, then a last short step that dips and holds before the jump.
  */
 export const RUN = {
-  t0: 6.2,
-  tEnd: 8.4,
-  jump: 8.9,
+  t0: 2.6,
+  tEnd: 8.2,
+  jump: 8.75,
   x: -4,
-  z0: 71,
-  dist: 8.2,
+  z0: 117,
+  dist: 26.8,
   vmax: 5.5,
   accelDist: 3,
+  /** The last two metres are a deceleration, head already coming down. */
+  brakeDist: 2,
   /** Stride frequency at full run, and the head it moves. */
   stride: 2.9,
   bob: 0.028,
   sway: 0.02,
   roll: 0.8,
   widen: 6,
-  settle: 0.06
+  settle: 0.06,
+  /** Through a turned head the bob drops to 65% and the roll goes against the body. */
+  turnedBob: 0.65,
+  /** The push: crouch, extend, hang, then catch. Seconds, and metres of eye. */
+  push: { crouch: 0.2, extend: 0.12, hang: 0.08, catch: 0.13, down: 0.07, up: 0.1, land: 0.04 }
 };
 
 /** The fall rides him: parallel, level, six and a half metres out. */
 /**
- * The fall: beside and barely behind him at his mid-height, aimed **up 25° and
- * 24° off perpendicular toward the direction of travel**, so the wall recedes
- * and the windows streak up past him. The lift is constant, not keyed on the
- * altitude: at 25° of pitch the frame's bottom edge is the horizon at every
- * metre of the drop, which is the one thing that keeps the ground out of frame.
+ * The fall: under him and to his side, pitched up 18° at his chest with the
+ * wall behind and above. Looking up is the whole trick now that he is
+ * horizontal — at this pitch nothing below him can enter the field of view.
  */
 export function rideFall(body: [number, number, number]): { pos: [number, number, number]; look: [number, number, number] } {
-  const pos: [number, number, number] = [body[0] - 4.6, body[1] - 0.4, body[2] - 1.5];
-  return { pos, look: [pos[0] + 23, pos[1] + 5.5, pos[2] + 1] };
+  // He is flat: chest to the ground, spine down the drop. So the camera sits
+  // under him and to his side and looks **up** at his chest, which is what
+  // keeps the ground out of frame for the whole fall.
+  const pos: [number, number, number] = [body[0] - 5.2, body[1] - 1.7, body[2] - 2.4];
+  return { pos, look: [body[0] + 0.3, body[1] + 0.15, body[2] + 1.1] };
 }
 
 /** The crash: the camera lands first, catches itself, and only then looks up. */
