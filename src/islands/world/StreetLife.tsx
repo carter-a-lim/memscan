@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { BoxGeometry, Color, InstancedMesh, MeshBasicMaterial, Object3D, PlaneGeometry } from "three";
+import { BoxGeometry, Color, InstancedMesh, MeshBasicMaterial, Object3D } from "three";
+import { Batched, type Box } from "./batch";
 import { ALT_SCALE, NEON, RAMP, VALUES } from "./manifest";
 
 /**
@@ -14,6 +15,10 @@ import { ALT_SCALE, NEON, RAMP, VALUES } from "./manifest";
  *
  * Flat values, hard edges: a lit band is a strip of an accent, never a glow.
  * Steam is the one soft thing in the frame, because weather is not a plane.
+ *
+ * The reflections are streaks, not tiles: long down the slot, thin across it,
+ * and thinner than the pane that throws them. The whole set is two batches and
+ * one instanced pass.
  */
 
 const U = ALT_SCALE;
@@ -22,41 +27,78 @@ const m = (metres: number) => metres * U;
 /** The landing's two blocks: fronts at z -3.16, right block from x 1, left to x -1. */
 const FRONT = -3.2;
 
-const flat = (hex: string) => new MeshBasicMaterial({ color: new Color(hex), toneMapped: false, fog: true });
-
-/** A run of light-thinned plates on the road, the way a wet surface holds light. */
+/**
+ * A run of light-thinned streaks on the road, the way a wet surface holds light:
+ * a line broken into dashes, never a tile. The width is a fraction of the pane
+ * that throws it and it narrows with distance, so a reflection is always thinner
+ * than the light above it, and the run stops short of the camera's feet where a
+ * single streak would be a wedge across the bottom of the frame.
+ */
 function pool(x: number, z: number, w: number, d: number, colour: string, count: number) {
   const tone = new Color(colour);
   const base = new Color(RAMP.K0.base);
   const out = [];
+  const run = Math.min(d, 2.1);
   for (let i = 0; i < count; i += 1) {
     const t = i / count;
     out.push({
       x: x + Math.sin(i * 2.3 + x) * w * 0.18,
-      z: z + t * d,
-      w: w * (1 - 0.5 * t),
-      d: Math.max(0.22, (d / count) * 0.68),
-      colour: new Color().lerpColors(tone, base, 0.46 + 0.5 * t)
+      z: z + 0.35 + t * run,
+      w: w * (0.55 - 0.28 * t),
+      d: Math.max(0.12, (run / count) * 0.62),
+      colour: new Color().lerpColors(tone, base, 0.4 + 0.56 * t)
     });
   }
   return out;
 }
 
 export function StreetLife() {
-  const box = useMemo(() => new BoxGeometry(1, 1, 1), []);
-  const plate = useMemo(() => new PlaneGeometry(1, 1), []);
-  const steel = useMemo(() => flat(RAMP.K1.light), []);
-  const sodium = useMemo(() => flat(NEON.sodium), []);
-  const cyan = useMemo(() => flat(NEON.cyan), []);
-  const paper = useMemo(() => flat(NEON.paper), []);
-  const recess = useMemo(() => flat(VALUES.K1), []);
+  const shop = useMemo<Box[]>(() => {
+    const out: Box[] = [];
+    // Right block: a shopfront in three panes, a fascia line, an awning. The
+    // block's front face is at z -3.2 and the camera only sees x 1 to 2.4 of
+    // it, so the band is authored inside that window.
+    out.push({ x: 1.75, y: 0.47, z: FRONT + 0.01, w: 1.5, h: 0.36, d: 0.02, color: VALUES.K1 });
+    out.push({ x: 1.28, y: 0.46, z: FRONT + 0.03, w: 0.4, h: 0.24, d: 0.02, color: NEON.sodium });
+    out.push({ x: 1.75, y: 0.46, z: FRONT + 0.03, w: 0.4, h: 0.24, d: 0.02, color: NEON.paper });
+    out.push({ x: 2.22, y: 0.46, z: FRONT + 0.03, w: 0.4, h: 0.24, d: 0.02, color: NEON.sodium });
+    out.push({ x: 1.75, y: 0.66, z: FRONT + 0.03, w: 1.5, h: 0.035, d: 0.02, color: NEON.paper });
+    out.push({ x: 1.75, y: 0.74, z: FRONT + 0.16, w: 1.6, h: 0.035, d: 0.34, color: RAMP.K1.light });
+
+    // Left block: the same band, cooler, so the slot is lit on both sides.
+    out.push({ x: -1.6, y: 0.46, z: FRONT + 0.01, w: 0.8, h: 0.34, d: 0.02, color: VALUES.K1 });
+    out.push({ x: -1.6, y: 0.46, z: FRONT + 0.03, w: 0.66, h: 0.2, d: 0.02, color: NEON.cyan });
+    out.push({ x: -1.6, y: 0.64, z: FRONT + 0.03, w: 0.8, h: 0.035, d: 0.02, color: NEON.sodium });
+
+    // Cables across the slot, where the sky is.
+    [-1.9, -2.35, -2.8].forEach((y, i) => {
+      out.push({ x: i * 0.15 - 0.15, y, z: FRONT + 1.0 + i * 0.6, w: m(9), h: 0.03, d: 0.03, color: RAMP.K1.light });
+    });
+    return out;
+  }, []);
+
+  const vent = useMemo<Box[]>(
+    () =>
+      [0, 1, 2, 3].map((i) => ({
+        x: 2.05 + i * 0.04,
+        y: m(0.25 + i * 0.34),
+        z: FRONT + m(0.5) + i * 0.05,
+        w: m(0.32 + i * 0.16),
+        h: m(0.4 + i * 0.28),
+        d: 0.02,
+        ry: i * 0.45,
+        color: NEON.sodium,
+        alpha: 0.06 - i * 0.012
+      })),
+    []
+  );
 
   const reflections = useMemo(
     () => [
       ...pool(1.7, -3.0, 0.2, 2.7, NEON.sodium, 8),
       ...pool(2.1, -2.95, 0.13, 2.5, NEON.sodium, 7),
       ...pool(2.8, -2.9, 0.1, 2.3, NEON.cyan, 6),
-      ...pool(-1.4, -2.95, 0.18, 2.5, NEON.cyan, 6),
+      ...pool(-1.4, -2.95, 0.18, 2.5, NEON.cyan, 6)
     ],
     []
   );
@@ -78,58 +120,13 @@ export function StreetLife() {
 
   return (
     <group>
-      {/* Right block: a shopfront in three panes, a fascia line, an awning.
-          The block's front face is at z -3.2 and the camera only sees x 1 to
-          2.4 of it, so the band is authored inside that window instead of
-          centred on a wall that runs off frame. */}
-      <mesh geometry={plate} material={recess} position={[1.75, 0.47, FRONT + 0.01]} scale={[1.5, 0.36, 1]} />
-      {[1.28, 1.75, 2.22].map((x, i) => (
-        <mesh
-          key={i}
-          geometry={plate}
-          material={i === 1 ? paper : sodium}
-          position={[x, 0.46, FRONT + 0.03]}
-          scale={[0.4, 0.24, 1]}
-        />
-      ))}
-      <mesh geometry={plate} material={paper} position={[1.75, 0.66, FRONT + 0.03]} scale={[1.5, 0.035, 1]} />
-      <mesh geometry={box} material={steel} position={[1.75, 0.74, FRONT + 0.16]} scale={[1.6, 0.035, 0.34]} />
-
-      {/* Left block: the same band, cooler, so the slot is lit on both sides. */}
-      <mesh geometry={plate} material={recess} position={[-1.6, 0.46, FRONT + 0.01]} scale={[0.8, 0.34, 1]} />
-      <mesh geometry={plate} material={cyan} position={[-1.6, 0.46, FRONT + 0.03]} scale={[0.66, 0.2, 1]} />
-      <mesh geometry={plate} material={sodium} position={[-1.6, 0.64, FRONT + 0.03]} scale={[0.8, 0.035, 1]} />
-
-      {/* Cables across the slot, where the sky is. */}
-      {[-1.9, -2.35, -2.8].map((y, i) => (
-        <mesh
-          key={i}
-          geometry={box}
-          material={steel}
-          position={[i * 0.15 - 0.15, y, FRONT + 1.0 + i * 0.6]}
-          scale={[m(9), 0.03, 0.03]}
-        />
-      ))}
-
-      {/* The reflections the shopfronts throw down the slot. */}
+      <Batched items={shop} />
       <instancedMesh
         ref={placeWet}
-        args={[box, new MeshBasicMaterial({ toneMapped: false }), Math.max(1, reflections.length)]}
+        args={[new BoxGeometry(1, 1, 1), new MeshBasicMaterial({ toneMapped: false }), Math.max(1, reflections.length)]}
         frustumCulled={false}
       />
-
-      {/* Vent steam, restoring into the sodium: the frame's one soft element. */}
-      {[0, 1, 2, 3].map((i) => (
-        <mesh
-          key={i}
-          geometry={plate}
-          position={[2.05 + i * 0.04, m(0.25 + i * 0.34), FRONT + m(0.5) + i * 0.05]}
-          rotation={[0, i * 0.45, 0]}
-          scale={[m(0.32 + i * 0.16), m(0.4 + i * 0.28), 1]}
-        >
-          <meshBasicMaterial color={NEON.sodium} transparent opacity={0.06 - i * 0.012} depthWrite={false} toneMapped={false} />
-        </mesh>
-      ))}
+      <Batched items={vent} transparent />
     </group>
   );
 }

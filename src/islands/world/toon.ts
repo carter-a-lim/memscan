@@ -17,7 +17,7 @@ import {
   Vector3,
   WebGLRenderer
 } from "three";
-import { ALT_SCALE, NEON, RAMP, VALUES } from "./manifest";
+import { ALT_SCALE, NEON, RAMP, SKY, VALUES } from "./manifest";
 
 /** Metres to world units, the one yardstick the whole city is measured in. */
 const BAY_UNITS = 4.2 * ALT_SCALE;
@@ -42,6 +42,18 @@ export const LIGHT_WORLD = LIGHT.clone();
 const C = (hex: string) => new Color(hex);
 
 /** Raw sRGB components, so a ShaderMaterial writes the exact ladder hex. */
+export const toRaw = (hex: string) => {
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  return new Vector3(r, g, b);
+};
+
+/** One haze for the masses, shared by reference and driven with the scene's own
+ *  fog: the city cannot fade to a different tone than the ground it stands on,
+ *  or the far edge of the plan draws a line across the frame. */
+export const FOG_COLOR = { value: toRaw(SKY.fog) };
+
 const raw = (hex: string) => {
   const r = parseInt(hex.slice(1, 3), 16) / 255;
   const g = parseInt(hex.slice(3, 5), 16) / 255;
@@ -60,14 +72,22 @@ const SRGB_GLSL = /* glsl */ `
 
 const MASS_VERTEX = /* glsl */ `
   uniform vec3 uLightWorld;
+  // (is a massing volume, its top in local units, its building's lit figure).
+  // A geometry without the attribute reads zero, so nothing that is not a
+  // volume grows a cap line.
+  attribute vec3 aCap;
   varying vec3 vN;
   varying vec3 vL;
   varying float vWorldY;
+  varying float vTopGap;
+  varying float vSite;
   varying vec3 vWorldPos;
   varying vec3 vWorldN;
   varying float vFogDepth;
   void main() {
     vN = normalize(normalMatrix * normal);
+    vTopGap = aCap.x > 0.5 ? aCap.y - position.y : -1e6;
+    vSite = aCap.z;
     vL = normalize((viewMatrix * vec4(uLightWorld, 0.0)).xyz);
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldY = wp.y;
@@ -115,6 +135,8 @@ const MASS_FRAGMENT = /* glsl */ `
   varying vec3 vN;
   varying vec3 vL;
   varying float vWorldY;
+  varying float vTopGap;
+  varying float vSite;
   varying vec3 vWorldPos;
   varying vec3 vWorldN;
   varying float vFogDepth;
@@ -147,11 +169,18 @@ const MASS_FRAGMENT = /* glsl */ `
     // base step, and the light step belongs to the flank the city's own glow
     // rakes across. That is what stops the massing reading as pale daylight
     // slabs from above.
+    // Roofs are the frame from orbit: seen from 626 units up at 22 degrees, most
+    // of the city is its own roof plane. A night roof is still the darkest large
+    // thing in the city, but it is not black — it holds the bounce of the lit
+    // street below it, in proportion to how lit its building is.
+    float roofBounce = n.y > 0.45 ? 0.5 + 0.5 * vSite : 0.0;
+
     float band;
     if (n.y > 0.45) band = 0.0;
     else if (abs(n.z) > 0.55) band = 1.0;
     else band = d >= 0.04 ? 2.0 : 0.0;
     vec3 col = band == 2.0 ? uLight : (band == 1.0 ? uBase : uShade);
+    if (roofBounce > 0.0) col = mix(col, uBase, 0.35 * roofBounce);
 
     // Screen-space Ben-Day: cell fixed in 1440-reference pixels so distance
     // cannot change the period. At night a face is nearly black, so a screen
@@ -178,6 +207,12 @@ const MASS_FRAGMENT = /* glsl */ `
     // with the wall instead of swimming with the camera. A bay has to be three
     // reference pixels before the lattice draws at all: below that it is noise,
     // not detail, and a wall of noise at 1440 is worse than a bare wall.
+    // The lit fraction belongs to the building, not to the cell: a tower is
+    // more or less lit as a whole. Two hashes of the same site read every wall,
+    // so a lit block and a dark block stand next to each other instead of every
+    // face speckling at one density.
+    float occ = 0.2 + 0.72 * vSite;
+
     if (uFacadeOn > 0.5 && abs(vWorldN.y) < 0.5) {
       float bayPxX = 1.0 / max(facFw.x * uPxScale, 1e-6);
       float bayPxY = 1.0 / max(facFw.y * uPxScale, 1e-6);
@@ -195,15 +230,15 @@ const MASS_FRAGMENT = /* glsl */ `
           : 1.0;
         float inY = step(uPane.y, f.y) * step(f.y, 1.0 - uPane.z);
         float win = inX * inY;
-        // Night: an opening is black until something in the room is on. A
-        // third of them are, mostly warm sodium with a few paper-white, which
-        // makes the window grid the frame's light source instead of its
-        // texture.
+        // Night: an opening is black until something in the room is on. How
+        // many are on is the building's own figure — a dark block has a few
+        // lamps, a busy one has most of them — so a wall reads as inhabited at
+        // a density rather than as confetti at a constant one.
         vec3 glass = r < 0.60 ? uOff : uAO;
         if (columns) {
-          if (r > 0.90) glass = uLitPaper;
-          else if (r > 0.62) glass = uLitWarm;
-        } else if (hash21(vec2(id.y, 7.0)) < 0.6) {
+          if (r > 1.0 - occ * 0.08) glass = uLitPaper;
+          else if (r > 1.0 - occ * 0.42) glass = uLitWarm;
+        } else if (hash21(vec2(id.y, 7.0)) < 0.25 + occ * 0.6) {
           glass = uOff;
         }
         col = mix(col, glass, win);
@@ -225,20 +260,38 @@ const MASS_FRAGMENT = /* glsl */ `
         // fit in three pixels.
         vec2 agg = clamp(vec2(3.0) / max(vec2(bayPxX, bayPxY), vec2(0.08)), vec2(1.0), vec2(4.0, 3.0));
         vec2 coarseId = floor(facCell / agg);
-        // The lit FRACTION belongs to the building, not the cell: a tower is
-        // more or less lit as a whole, so the field has bright and dark blocks
-        // instead of every face speckled at the same density.
-        float site = hash21(floor(vWorldPos.xz / 26.0) + 3.7);
         float cell = hash21(coarseId);
-        float lit = cell * 0.55 + site * 0.45;
-        if (lit > 0.80) col = uLitWarm;
-        else if (lit > 0.775 && cell > 0.5) col = uLitCool;
-        else if (lit > 0.34) col = uAO;
+        // A thousand lit cells averaged over a wall is a dim sodium mass, not
+        // black with dots on it. The face carries that average; the cells only
+        // decide which few of them are the bright ones. That is what makes a
+        // tower read as a lit mass at 380 m and from orbit.
+        vec3 body = mix(uAO, uLitWarm, 0.07 + 0.3 * occ);
+        col = mix(col, body, 0.48 + 0.36 * occ);
+        if (cell < occ * 0.40) col = uLitWarm;
+        else if (cell < occ * 0.40 + 0.015) col = uLitPaper;
+        else if (cell < occ * 0.40 + 0.09) col = uAO;
+      } else {
+        // Past the lattice entirely: the building is a lit mass and nothing
+        // more. Its own site hash decides how lit, so the far skyline keeps
+        // bright and dark blocks rather than one uniform field.
+        vec3 body = mix(uAO, uLitWarm, 0.06 + 0.26 * occ);
+        col = mix(col, body, 0.6 + 0.3 * occ);
       }
       // Plinth and parapet belong to the mass, not to the lattice, so they
       // stand outside the bay gate: a wall without them is a slab.
       if (vWorldPos.y < uPlinth) col = band == 2.0 ? uShade : uAO;
       if (band > 0.5 && vWorldPos.y > uObjMinY + uObjHeight - uParapet) col = uLight;
+    }
+
+    // The roof edge of every massing volume, as a line: the light step, held to
+    // two pixels under the top edge at any altitude or distance. At night a
+    // small block has no ink of its own — ink is dark on dark, and everything
+    // below it is dark — so the line that carries the shape is the one the
+    // city's glow rakes along the roof edge. Only massing volumes carry the
+    // attribute; ledges, plant and crowns are left alone.
+    if (abs(vWorldN.y) < 0.5) {
+      float capPx = vTopGap / max(fwidth(vWorldY), 1e-6) / max(uPxScale, 1e-3);
+      if (capPx > -0.8 && capPx < 2.2) col = band == 2.0 ? uLight : mix(uShade, uLight, 0.85);
     }
 
     // Flat AO at the object's contact plane: a hard screen-space band at the
@@ -380,7 +433,7 @@ export function massMaterial(family: MassFamily | "L3" | "L4" | TriBand, opts: M
       uAoPx: { value: opts.aoPx ?? 5 },
       uObjMinY: { value: -1e9 },
       uObjHeight: { value: 1 },
-      uFogColor: { value: raw(RAMP.S1.base) },
+      uFogColor: FOG_COLOR,
       uFogNear: { value: 400 },
       uFogFar: { value: 1700 },
       uFogOn: { value: 0 },
@@ -388,7 +441,10 @@ export function massMaterial(family: MassFamily | "L3" | "L4" | TriBand, opts: M
       uBay: { value: new Vector2(BAY_UNITS, FLOOR_UNITS) },
       uPane: { value: new Vector3(0.28, 0.22, 0.26) },
       uPlinth: { value: 3.9 * ALT_SCALE },
-      uParapet: { value: 0.55 },
+      // Retired: every massing volume now carries its own roof-edge line
+      // (`aCap`), so a chunk-wide parapet band is a stale artefact of the
+      // merge. Kept at zero so the uniform and the shader line stay in step.
+      uParapet: { value: 0 },
       uLitWarm: { value: raw(NEON.sodium) },
       uLitPaper: { value: raw(NEON.paper) },
       uLitCool: { value: raw(NEON.cyan) }

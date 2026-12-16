@@ -1,4 +1,4 @@
-import { BLOCK_MAX_H } from "./manifest";
+import { BLOCK_MAX_H, NEON, VALUES } from "./manifest";
 import type { Volume } from "./Blocks";
 
 /**
@@ -38,6 +38,12 @@ export interface Piece {
   wedge?: boolean;
   /** A cantilever - a crane jib has nothing under it on purpose. */
   hang?: boolean;
+  /** A massing volume: the roof edge of one gets its own light line. */
+  cap?: boolean;
+  /** The building this belongs to, 0..1: how lit its walls are. */
+  site?: number;
+  /** An emissive piece's own colour; the mass geometry ignores it. */
+  color?: string;
 }
 
 export type Tier = "wall" | "filler" | "mid" | "tower" | "hero";
@@ -51,6 +57,8 @@ export interface Building {
   pieces: Piece[];
   /** Emissive marker lights (aerials, crane tips): one instanced draw call. */
   lights: Piece[];
+  /** Emissive signage — screens, ladders, crown bands, beams — fogged. */
+  signs: Piece[];
   /** Emissive shopfront band and its glow: one instanced draw call. */
   shop: Piece[];
   /** Roof carriers, so rooftop clutter agrees with the mass it sits on. */
@@ -79,6 +87,8 @@ const mix = (rnd: () => number, a: number, b: number) => a + rnd() * (b - a);
 interface Ctx {
   pieces: Piece[];
   lights: Piece[];
+  /** Emissive signage: fogged, so a board at range sits in the haze like a wall. */
+  signs: Piece[];
   shop: Piece[];
   volumes: Volume[];
   tone: Tone;
@@ -100,7 +110,7 @@ const volume = (
   top: boolean,
   ry?: number
 ) => {
-  ctx.pieces.push({ x, y: y0 + h / 2, z, w, h, d, ry });
+  ctx.pieces.push({ x, y: y0 + h / 2, z, w, h, d, ry, cap: true });
   ctx.volumes.push({ x, y: y0 + h / 2, z, w, d, h, tone: ctx.tone, top });
   return y0 + h;
 };
@@ -325,82 +335,401 @@ const streetWall = (ctx: Ctx, rnd: () => number, bx: number, bz: number, facing:
   return y;
 };
 
-interface Hero {
-  x: number;
-  z: number;
-  h: number;
-  tone: Tone;
-  kind: "split" | "stepped" | "core" | "rotated" | "slope" | "braced";
-}
+export type Archetype = "spire" | "mega" | "gap" | "cantilever" | "truss" | "needle";
 
-/** Five heroes, placed to break the horizon rather than to fill a grid slot. */
-const HEROES: Hero[] = [
-  // Five landmarks at the grammar's heights - 240, 300, 380, 420 and 600 m,
-  // converted through the same yardstick the descent uses. The tallest rises
-  // out of the 380 m frame; at orbit every crown is inside the frame.
-  { x: 84, z: -194, h: 75, tone: "L3", kind: "split" },
-  { x: -140, z: -306, h: 94, tone: "L4", kind: "stepped" },
-  { x: -96, z: -520, h: 119, tone: "L3", kind: "core" },
-  { x: -84, z: -760, h: 132, tone: "L4", kind: "rotated" },
-  { x: 178, z: -980, h: 188, tone: "L3", kind: "slope" }
-];
+/**
+ * The tower language — grammar §9.
+ *
+ * The massing pass made downtown *blocks*: cuboid stacks at mid height with a
+ * window lattice, which is an office park at 380 m and from orbit. Night City's
+ * skyline is sculpted vertical masses read by silhouette first and glow second,
+ * so every mid and hero tower here is one of six archetypes, and its signage is
+ * part of its architecture rather than a board hung on it:
+ *
+ *   spire      a slender shaft with full-height fins, tapering to antennas
+ *   mega       a colossal slab of stacked hab modules with a mural screen
+ *   gap        a structural void two thirds up: the sky shows through
+ *   cantilever twin shafts of unequal height, one leaning, joined at the top
+ *   truss      an exposed steel frame of posts, gantries and braces
+ *   needle     a tapered mast with ring platforms, dishes and a red tip
+ *
+ * Colour is the other half of the read: every mid and hero tower carries a
+ * full-facade screen, a ladder of stacked signs, a lit crown band or a projector
+ * beam, in magenta, cyan or acid against the indigo mass.
+ */
 
-const heroCell = (cx: number, cz: number) => {
-  const bx = (cx - 4.5) * SPACING;
-  const bz = 30 - cz * SPACING;
-  for (const h of HEROES) if (Math.abs(h.x - bx) < SPACING * 0.5 && Math.abs(h.z - bz) < SPACING * 0.5) return h;
-  return undefined;
-};
+const SIGN_INKS = [NEON.magenta, NEON.cyan, NEON.acid] as const;
 
-const buildHero = (ctx: Ctx, rnd: () => number, hero: Hero) => {
-  // A placeholder: the massing and nothing else. The landmark models replace
-  // these in one integration change, so detail baked here is detail thrown
-  // away. Two to four plain volumes at the spec's footprint and height.
-  const { x: bx, z: bz, h } = hero;
-  const w = 42;
-  const d = 38;
-  switch (hero.kind) {
-    case "split": {
-      const y0 = volume(ctx, bx, 0, bz, w + 4, h * 0.16, d + 2, false);
-      volume(ctx, bx - 11, y0, bz, 16, h - y0, 19, false);
-      volume(ctx, bx + 11, y0, bz, 16, (h - y0) * 0.78, 19, true);
-      break;
-    }
-    case "stepped": {
-      let y = 0;
-      let w2 = w + 8;
-      let d2 = d + 6;
-      const shares = [0.3, 0.26, 0.24, 0.2];
-      for (let i = 0; i < shares.length; i += 1) {
-        y = volume(ctx, bx, y, bz, w2, h * shares[i], d2, i === shares.length - 1);
-        w2 *= 0.74;
-        d2 *= 0.76;
-      }
-      break;
-    }
-    case "core": {
-      const y = volume(ctx, bx, 0, bz, w, h * 0.12, d, false);
-      volume(ctx, bx, y, bz, w - 8, h - y, d - 8, true);
-      break;
-    }
-    case "rotated": {
-      const y0 = volume(ctx, bx, 0, bz, w + 8, h * 0.1, d + 4, false);
-      const midH = (h - y0) * 0.62;
-      ctx.pieces.push({ x: bx, y: y0 + midH / 2, z: bz, w: 33, h: midH, d: 29, ry: 0.2 });
-      ctx.volumes.push({ x: bx, y: y0 + midH / 2, z: bz, w: 33, d: 29, h: midH, tone: ctx.tone, top: false });
-      const topH = h - y0 - midH;
-      ctx.pieces.push({ x: bx, y: y0 + midH + topH / 2, z: bz, w: 23, h: topH, d: 21, ry: -0.16 });
-      ctx.volumes.push({ x: bx, y: y0 + midH + topH / 2, z: bz, w: 23, d: 21, h: topH, tone: ctx.tone, top: true });
-      break;
-    }
-    default: {
-      const y = volume(ctx, bx, 0, bz, w, h * 0.22, d, false);
-      volume(ctx, bx, y, bz, w - 10, h - y, d - 10, true);
-      break;
-    }
+const signInk = (rnd: () => number) => SIGN_INKS[Math.floor(rnd() * SIGN_INKS.length) % SIGN_INKS.length];
+
+/** A full-façade screen: bays wide, storeys tall, mounted proud of the widest face. */
+const screen = (ctx: Ctx, top: Volume, rnd: () => number, scale = 1) => {
+  const ink = signInk(rnd);
+  const w = Math.min(top.w * 0.66, 14) * scale;
+  const hh = Math.min(top.h * 0.44, 11) * scale;
+  if (w < 2.5 || hh < 2.5) return;
+  const z = top.z + top.d / 2 + 0.35;
+  // the board's frame, one step darker, so it reads as a screen and not a glow
+  ctx.pieces.push({ x: top.x, y: top.y, z: z - 0.25, w: w + 1.4, h: hh + 1.4, d: 0.35 });
+  ctx.signs.push({ x: top.x, y: top.y, z: z + 0.2, w, h: hh, d: 0.3, color: ink });
+  // Bands inside it, in the board's ink and black: a screen has content, and a
+  // raster of lit and dead rows is what a mural reads as at any distance.
+  const rows = Math.max(3, Math.round(hh / 2.2));
+  for (let i = 0; i < rows; i += 1) {
+    const on = rnd() < 0.62;
+    ctx.signs.push({
+      x: top.x,
+      y: top.y - hh / 2 + (hh / rows) * (i + 0.5),
+      z: z + 0.5,
+      w: w * (on ? 0.94 : 0.6 + rnd() * 0.3),
+      h: (hh / rows) * (on ? 0.72 : 0.4),
+      d: 0.2,
+      color: on ? (rnd() < 0.22 ? NEON.paper : ink) : VALUES.K0
+    });
   }
 };
 
+/** A ladder of five to ten stacked signs climbing a corner. */
+const ladder = (ctx: Ctx, top: Volume, rnd: () => number) => {
+  const n = 5 + Math.floor(rnd() * 6);
+  const span = top.h * 0.86;
+  const step = span / n;
+  if (step < 1.4) return;
+  const side = rnd() < 0.5 ? 1 : -1;
+  const x = top.x + side * (top.w / 2 + 0.4);
+  const z = top.z + top.d / 2 - 1.6;
+  for (let i = 0; i < n; i += 1) {
+    ctx.signs.push({
+      x,
+      y: top.y - span / 2 + i * step + step / 2,
+      z,
+      w: 0.5,
+      h: step * 0.62,
+      d: 2.0,
+      color: SIGN_INKS[i % SIGN_INKS.length]
+    });
+  }
+};
+
+/** A lit crown band around the top of the volume. */
+const crownBand = (ctx: Ctx, top: Volume, rnd: () => number) => {
+  const ink = rnd() < 0.55 ? NEON.magenta : NEON.sodium;
+  const y = top.y + top.h / 2 + 0.2;
+  ctx.signs.push({ x: top.x, y, z: top.z + top.d / 2 - 0.2, w: top.w, h: 0.38, d: 0.3, color: ink });
+  ctx.signs.push({ x: top.x, y, z: top.z - top.d / 2 + 0.2, w: top.w, h: 0.38, d: 0.3, color: ink });
+  ctx.signs.push({ x: top.x + top.w / 2 - 0.2, y, z: top.z, w: 0.3, h: 0.38, d: top.d, color: ink });
+  ctx.signs.push({ x: top.x - top.w / 2 + 0.2, y, z: top.z, w: 0.3, h: 0.38, d: top.d, color: ink });
+};
+
+/** A projector beam raking up off the roof. */
+const beam = (ctx: Ctx, top: Volume, rnd: () => number) => {
+  const len = 24 + rnd() * 30;
+  ctx.signs.push({
+    x: top.x + (rnd() - 0.5) * top.w * 0.5,
+    y: top.y + top.h / 2 + len * 0.32,
+    z: top.z + (rnd() - 0.5) * top.d * 0.4,
+    w: 0.4,
+    h: 0.4,
+    d: len,
+    rx: -0.45,
+    color: rnd() < 0.5 ? NEON.cyan : NEON.magenta
+  });
+};
+
+const signage = (ctx: Ctx, rnd: () => number, top: Volume | undefined, big: boolean) => {
+  if (!top) return;
+  if (big) {
+    // A tower carries a screen, and usually one more of the four languages.
+    screen(ctx, top, rnd, 1.4);
+    if (rnd() < 0.8) ladder(ctx, top, rnd);
+    crownBand(ctx, top, rnd);
+    if (rnd() < 0.45) beam(ctx, top, rnd);
+    return;
+  }
+  // A mid block gets one small piece, not a billboard: at 380 m a screen on
+  // every roof is a field of coloured rectangles, not a city.
+  if (rnd() < 0.45) ladder(ctx, top, rnd);
+  else if (rnd() < 0.4) crownBand(ctx, top, rnd);
+};
+
+const roofVolume = (ctx: Ctx) => ctx.volumes.find((v) => v.top);
+
+/** Corporate spire: a blade of full-height fins, tapering to an antenna crown. */
+const spire = (ctx: Ctx, rnd: () => number, bx: number, bz: number, h: number, w: number, d: number) => {
+  let y = volume(ctx, bx, 0, bz, w * 1.18, h * 0.06, d * 1.18, false);
+  const shaft = h * 0.87;
+  const shares = [0.5, 0.3, 0.2];
+  let ww = w;
+  let dd = d;
+  for (let i = 0; i < shares.length; i += 1) {
+    const hh = shaft * shares[i];
+    if (hh < 3) break;
+    const y0 = y;
+    const x = bx + i * 0.4;
+    y = volume(ctx, x, y0, bz, ww, hh, dd, i === shares.length - 1);
+    const finsW = Math.max(3, Math.round(ww / 6));
+    for (let k = 0; k < finsW; k += 1) {
+      const fz = bz - dd / 2 + (dd / (finsW + 1)) * (k + 1);
+      for (const side of [-1, 1]) box(ctx, x + side * (ww / 2 + 0.3), y0 + hh / 2, fz, 0.7, hh, 0.7);
+    }
+    const finsD = Math.max(3, Math.round(dd / 6));
+    for (let k = 0; k < finsD; k += 1) {
+      const fx = x - ww / 2 + (ww / (finsD + 1)) * (k + 1);
+      for (const side of [-1, 1]) box(ctx, fx, y0 + hh / 2, bz + side * (dd / 2 + 0.3), 0.7, hh, 0.7);
+    }
+    if (i < shares.length - 1) {
+      ww *= 0.8;
+      dd *= 0.82;
+      cornice(ctx, x, y, bz, ww, dd, 0.5);
+    }
+  }
+  // the crown: a ring platform, three antennas, one marker each
+  const roof = y;
+  box(ctx, bx, roof + 0.5, bz, ww * 1.35, 0.9, dd * 1.35);
+  ctx.lights.push({ x: bx, y: roof + 1.0, z: bz + dd * 0.68, w: ww * 1.35, h: 0.24, d: 0.3, color: NEON.sodium });
+  ctx.lights.push({ x: bx, y: roof + 1.0, z: bz - dd * 0.68, w: ww * 1.35, h: 0.24, d: 0.3, color: NEON.sodium });
+  for (let i = 0; i < 3; i += 1) {
+    const ax = bx + (i - 1) * ww * 0.28;
+    const ah = 7 + rnd() * 15;
+    box(ctx, ax, roof + ah / 2, bz, 0.5, ah, 0.5);
+    ctx.lights.push({ x: ax, y: roof + ah + 0.4, z: bz, w: 1.1, h: 1.1, d: 1.1, color: NEON.magenta });
+  }
+};
+
+/** Megabuilding: a colossal slab of hab modules, with a mural screen and a lit plinth. */
+const mega = (ctx: Ctx, rnd: () => number, bx: number, bz: number, h: number, w: number, d: number) => {
+  const baseH = h * 0.09;
+  let y = volume(ctx, bx, 0, bz, w, baseH, d, false);
+  // lit plinth: the street-level band every megabuilding has
+  for (const side of [-1, 1]) {
+    ctx.lights.push({ x: bx, y: baseH * 0.45, z: bz + side * (d / 2 + 0.15), w: w * 0.92, h: 0.5, d: 0.3, color: NEON.sodium });
+    ctx.lights.push({ x: bx + side * (w / 2 + 0.15), y: baseH * 0.45, z: bz, w: 0.3, h: 0.5, d: d * 0.9, color: NEON.sodium });
+  }
+  const bodyH = h * 0.9 - y;
+  y = volume(ctx, bx, y, bz, w * 0.94, bodyH, d * 0.94, true);
+  // stacked hab modules: a proud band every twelve units
+  for (let yy = y - bodyH + 12; yy < y - 6; yy += 12) box(ctx, bx, yy, bz, w * 0.99, 1.1, d * 0.99);
+  // a recessed courtyard, framed proud on the front face
+  box(ctx, bx, y - bodyH * 0.42, bz + d * 0.47, w * 0.34, bodyH * 0.26, 1.6);
+  box(ctx, bx, y - bodyH * 0.42, bz + d * 0.49, w * 0.22, bodyH * 0.18, 1.2);
+  signage(ctx, rnd, roofVolume(ctx), true);
+};
+
+/** Gap tower: a structural void two thirds up, with the sky showing through it. */
+const gapTower = (ctx: Ctx, rnd: () => number, bx: number, bz: number, h: number, w: number, d: number) => {
+  let y = volume(ctx, bx, 0, bz, w, h * 0.09, d, false);
+  const lowTop = h * 0.64;
+  y = volume(ctx, bx, y, bz, w * 0.94, lowTop - y, d * 0.94, false);
+  const legH = h * 0.87 - lowTop;
+  for (const side of [-1, 1]) volume(ctx, bx + side * w * 0.31, lowTop, bz, w * 0.26, legH, d * 0.86, false);
+  // the sky lobby that caps the legs; the void between them is the read
+  y = volume(ctx, bx, lowTop + legH, bz, w * 0.96, h - lowTop - legH, d * 0.92, true);
+  // frame the void: a lit band under it and over it
+  for (const yy of [lowTop + 0.3, lowTop + legH - 0.3]) {
+    ctx.lights.push({ x: bx, y: yy, z: bz + d * 0.44, w: w * 0.9, h: 0.4, d: 0.3, color: NEON.cyan });
+    ctx.lights.push({ x: bx, y: yy, z: bz - d * 0.44, w: w * 0.9, h: 0.4, d: 0.3, color: NEON.cyan });
+  }
+  signage(ctx, rnd, roofVolume(ctx), true);
+};
+
+/** Cantilever twin: two shafts of unequal height, one leaning, joined at the top. */
+const cantilever = (ctx: Ctx, rnd: () => number, bx: number, bz: number, h: number, w: number, d: number) => {
+  const baseH = h * 0.09;
+  volume(ctx, bx, 0, bz, w * 1.1, baseH, d * 1.05, false);
+  const aH = h * 0.84;
+  volume(ctx, bx - w * 0.21, baseH, bz, w * 0.36, aH - baseH, d * 0.72, false);
+  // the leaning shaft: four steps of drift, so the lean reads at distance
+  const bH = h * 0.7;
+  const steps = 4;
+  const seg = (bH - baseH) / steps;
+  for (let i = 0; i < steps; i += 1) {
+    volume(ctx, bx + w * 0.24 + i * 0.85, baseH + i * seg, bz, w * 0.3, seg, d * 0.62, false);
+  }
+  // the cantilevered block that closes the pair
+  const cH = h * 0.06;
+  volume(ctx, bx + w * 0.05, aH - cH * 0.5, bz, w * 0.92, cH, d * 0.66, true);
+  cornice(ctx, bx + w * 0.05, aH + cH * 0.5, bz, w * 0.92, d * 0.66, 0.5);
+  signage(ctx, rnd, roofVolume(ctx), true);
+};
+
+/** Truss tower: an exposed steel frame — posts, gantries, outriggers, braces. */
+const truss = (ctx: Ctx, rnd: () => number, bx: number, bz: number, h: number, w: number, d: number) => {
+  let y = volume(ctx, bx, 0, bz, w * 0.72, h * 0.08, d * 0.72, false);
+  const bodyTop = h * 0.88;
+  y = volume(ctx, bx, y, bz, w * 0.6, bodyTop - y, d * 0.6, true);
+  const bodyH = y;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) box(ctx, bx + sx * w * 0.34, bodyH / 2, bz + sz * d * 0.34, 0.9, bodyH, 0.9);
+  }
+  const levels = Math.max(4, Math.round(bodyH / 20));
+  const gap = bodyH / levels;
+  for (let i = 1; i <= levels; i += 1) {
+    const yy = gap * i;
+    box(ctx, bx, yy, bz, w * 0.78, 0.7, d * 0.78);
+    box(ctx, bx, yy, bz + d * 0.42, w * 0.86, 0.5, 2.4, { hang: true });
+    box(ctx, bx + w * 0.42, yy, bz, 2.4, 0.5, d * 0.8, { hang: true });
+    // The braces only start above the first gantry: a 1.5-floor diagonal
+    // rotated off the vertical reaches below its own level, and at ground level
+    // that is a brace under the street.
+    if (yy - gap > 0.5) {
+      for (const side of [-1, 1]) {
+        ctx.pieces.push({
+          x: bx + side * w * 0.19,
+          y: yy - gap / 2,
+          z: bz + d * 0.26,
+          w: 0.5,
+          h: gap * 1.3,
+          d: 0.5,
+          rx: side * 0.5,
+          hang: true
+        });
+      }
+    }
+  }
+  signage(ctx, rnd, roofVolume(ctx), true);
+};
+
+/** Needle: a tapered mast with ring platforms, dishes and a red tip. */
+const needle = (ctx: Ctx, rnd: () => number, bx: number, bz: number, h: number, w: number, d: number) => {
+  let y = volume(ctx, bx, 0, bz, w * 0.86, h * 0.07, d * 0.86, false);
+  const body = h * 0.9 - y;
+  const shares = [0.46, 0.27, 0.17, 0.1];
+  let ww = w * 0.66;
+  let dd = d * 0.66;
+  for (let i = 0; i < shares.length; i += 1) {
+    const hh = body * shares[i];
+    const y0 = y;
+    y = volume(ctx, bx, y0, bz, ww, hh, dd, i === shares.length - 1);
+    // ring platform at every joint
+    box(ctx, bx, y0 + 0.3, bz, ww * 1.7, 0.7, dd * 1.7);
+    ctx.lights.push({ x: bx, y: y0 + 0.6, z: bz + dd * 0.85, w: ww * 1.7, h: 0.2, d: 0.3, color: NEON.sodium });
+    ww *= 0.74;
+    dd *= 0.74;
+  }
+  // dishes and the red tip
+  const roof = y;
+  box(ctx, bx, roof + 2.4, bz, 0.5, 4.6, 0.5);
+  for (let i = 0; i < 3; i += 1) {
+    const s = 2.2 + rnd() * 1.6;
+    ctx.pieces.push({
+      x: bx + (i - 1) * 1.6,
+      y: roof + 2.2 + i * 0.9,
+      z: bz,
+      w: s,
+      h: 0.24,
+      d: s,
+      rx: -0.6,
+      ry: rnd() * 0.6
+    });
+  }
+  box(ctx, bx, roof + 9, bz, 0.4, 9, 0.4);
+  ctx.lights.push({ x: bx, y: roof + 13.8, z: bz, w: 1.3, h: 1.3, d: 1.3, color: NEON.magenta });
+  signage(ctx, rnd, roofVolume(ctx), true);
+};
+
+const buildArchetype = (
+  ctx: Ctx,
+  rnd: () => number,
+  kind: Archetype,
+  bx: number,
+  bz: number,
+  h: number,
+  w: number,
+  d: number
+) => {
+  switch (kind) {
+    case "spire":
+      spire(ctx, rnd, bx, bz, h, w, d);
+      break;
+    case "mega":
+      mega(ctx, rnd, bx, bz, h, w, d);
+      break;
+    case "gap":
+      gapTower(ctx, rnd, bx, bz, h, w, d);
+      break;
+    case "cantilever":
+      cantilever(ctx, rnd, bx, bz, h, w, d);
+      break;
+    case "truss":
+      truss(ctx, rnd, bx, bz, h, w, d);
+      break;
+    default:
+      needle(ctx, rnd, bx, bz, h, w, d);
+      break;
+  }
+};
+
+/**
+ * The sodium line on a roof edge. Not a sign and not a crown: a lit parapet,
+ * which is what a night skyline is mostly made of at range — colour that
+ * belongs to the building rather than to a board hung on it.
+ */
+const roofLine = (ctx: Ctx, top: Volume) => {
+  const roof = top.y + top.h / 2;
+  ctx.lights.push({ x: top.x, y: roof + 0.24, z: top.z - top.d / 2 + 0.2, w: top.w * 0.92, h: 0.24, d: 0.26, color: NEON.sodium });
+  ctx.lights.push({ x: top.x + top.w / 2 - 0.2, y: roof + 0.24, z: top.z, w: 0.26, h: 0.24, d: top.d * 0.86, color: NEON.sodium });
+};
+
+/**
+ * The five model slots, in site units, with the plaza each one keeps clear —
+ * the same positions and clear radii as `heroes.json`, so a procedural tower
+ * cannot grow through a Blender one.
+ */
+const SLOTS: Array<{ x: number; z: number; clear: number }> = [
+  { x: 10, z: -660, clear: 118 },
+  { x: -310, z: -700, clear: 74 },
+  { x: 340, z: -690, clear: 86 },
+  { x: -540, z: -770, clear: 62 },
+  { x: 540, z: -780, clear: 54 }
+];
+
+/**
+ * Procedural towers in the same vocabulary, on the descent's own flanks: 210 to
+ * 490 m through ALT_SCALE, four of them inside 350 units of the camera path so
+ * the descent passes close enough to look up. The models stand behind these.
+ */
+interface Landmark {
+  x: number;
+  z: number;
+  h: number;
+  w: number;
+  d: number;
+  kind: Archetype;
+  tone: Tone;
+}
+
+const TOWERS: Landmark[] = [
+  // On the canyon's own shoulders: at 47 m the camera passes under these and
+  // looks up a flank, and at 380 m they are the two masses either side of the
+  // frame. Everything else is depth behind them.
+  { x: -70, z: -102, h: 66, w: 38, d: 32, kind: "mega", tone: "L3" },
+  { x: 78, z: -136, h: 92, w: 30, d: 28, kind: "spire", tone: "L4" },
+  { x: -108, z: -214, h: 128, w: 30, d: 26, kind: "truss", tone: "L4" },
+  { x: 132, z: -286, h: 78, w: 34, d: 28, kind: "gap", tone: "L3" },
+  { x: -96, z: -392, h: 152, w: 24, d: 22, kind: "needle", tone: "L4" },
+  { x: 96, z: -470, h: 96, w: 36, d: 28, kind: "cantilever", tone: "L3" },
+  { x: 250, z: -560, h: 118, w: 26, d: 22, kind: "spire", tone: "L3" },
+  { x: -232, z: -540, h: 104, w: 32, d: 26, kind: "mega", tone: "L4" }
+];
+
+const towerCell = (cx: number, cz: number) => {
+  const bx = (cx - 4.5) * SPACING;
+  const bz = 30 - cz * SPACING;
+  for (const t of TOWERS) if (Math.abs(t.x - bx) < SPACING * 0.5 && Math.abs(t.z - bz) < SPACING * 0.5) return t;
+  return undefined;
+};
+
+/** True when a footprint would stand in a model's plaza. */
+const inSlot = (bx: number, bz: number) =>
+  SLOTS.some((s) => (s.x - bx) * (s.x - bx) + (s.z - bz) * (s.z - bz) < s.clear * s.clear);
+
+/**
+ * True when a footprint would crowd a named tower. The archetypes carry
+ * outriggers, gantries and cantilevers that stand well proud of their own
+ * footprint, so their setback is wider than a block's.
+ */
+const nearTower = (bx: number, bz: number) =>
+  TOWERS.some((t) => Math.abs(t.x - bx) < t.w * 0.5 + 26 && Math.abs(t.z - bz) < t.d * 0.5 + 26);
 
 /**
  * Distance-to-downtown gain. A city read from orbit is a mound with peaks, not
@@ -429,7 +758,7 @@ export function makeCity(detail = true): Building[] {
   for (let cz = 0; cz < ROWS; cz += 1) {
     for (let cx = 0; cx < COLS; cx += 1) {
       const rnd = seed(1013 + cx * 7919 + cz * 104729);
-      const hero = heroCell(cx, cz);
+      const tower = towerCell(cx, cz);
       // The plan is not a lattice: a slow skew across the grid, so the streets
       // bend and the blocks crowd where the city is old instead of ruling a
       // perfect 56-unit grid across the frame.
@@ -438,21 +767,29 @@ export function makeCity(detail = true): Building[] {
       // behind them, or the 47 m frame lands inside a wall.
       const skew = Math.min(1, Math.max(0, (Math.abs(cx - 4.5) - 1) / 2));
       const skewX = (Math.sin(cz * 0.35 + cx * 0.11) * 9 + Math.sin(cz * 0.09) * 14) * skew;
-      const bx = hero ? hero.x : (cx - 4.5) * SPACING + mix(rnd, -4, 4) * (skew > 0 ? 1 : 0.4) + skewX;
-      const bz = hero ? hero.z : 30 - cz * SPACING + mix(rnd, -3, 3);
-      // Nothing crosses the street the descent lands in: any footprint that
-      // would reach inside 2.2 units of the line is pushed back out.
-      // A hero stands in a setback: the blocks around it stop short, the way a
-      // real megabuilding's plaza clears its neighbours.
-      if (!hero && HEROES.some((hh) => Math.abs(hh.x - bx) < 52 && Math.abs(hh.z - bz) < 46)) continue;
-      const tone: Tone = hero ? hero.tone : rnd() < 0.42 ? "L3" : "L4";
-      const ctx: Ctx = { pieces: [], lights: [], shop: [], volumes: [], tone, detail };
+      const bx = tower ? tower.x : (cx - 4.5) * SPACING + mix(rnd, -4, 4) * (skew > 0 ? 1 : 0.4) + skewX;
+      const bz = tower ? tower.z : 30 - cz * SPACING + mix(rnd, -3, 3);
+      // A model's plaza is kept clear the way a megabuilding's setback clears
+      // its neighbours, and a named tower is placed rather than rolled.
+      if (!tower && (inSlot(bx, bz) || nearTower(bx, bz))) continue;
+      const tone: Tone = tower ? tower.tone : rnd() < 0.42 ? "L3" : "L4";
+      const ctx: Ctx = { pieces: [], lights: [], signs: [], shop: [], volumes: [], tone, detail };
       let h: number;
       let tier: Tier;
 
-      if (hero) {
-        buildHero(ctx, rnd, hero);
-        h = hero.h;
+      if (tower) {
+        // One of the eight named towers: its archetype, its height, its site.
+        buildArchetype(
+          ctx,
+          rnd,
+          tower.kind,
+          bx,
+          bz,
+          tower.h,
+          tower.w * mix(rnd, 0.96, 1.04),
+          tower.d * mix(rnd, 0.96, 1.04)
+        );
+        h = tower.h;
         tier = "hero";
       } else if (cx === 4 || cx === 5) {
         if (cz <= 3) {
@@ -468,37 +805,45 @@ export function makeCity(detail = true): Building[] {
       } else {
         const r = rnd();
         const behind = cz < NEAR_ROWS;
-        let total: number;
-        let parts: number;
-        if (r < (behind ? 0.3 : 0.2)) {
-          total = mix(rnd, 40, 62);
-          parts = 3;
+        const kinds: Archetype[] = ["spire", "mega", "gap", "cantilever", "truss", "needle"];
+        if (r < (behind ? 0.24 : 0.16)) {
+          // Downtown is the archetypes: 165-330 m before the downtown gain, so
+          // the cluster has a dominant type rather than one height band.
+          const total = mix(rnd, 52, 104) * Math.min(1.3, gain(bx, bz));
+          const w = mix(rnd, 30, 46);
+          const d = mix(rnd, 28, 42);
+          buildArchetype(ctx, rnd, kinds[Math.floor(rnd() * kinds.length) % kinds.length], bx, bz, total, w, d);
+          h = total;
           tier = "tower";
-        } else if (r < (behind ? 0.78 : 0.62)) {
-          total = mix(rnd, 26, 44);
-          parts = 2 + Math.floor(rnd() * 2);
-          tier = "mid";
         } else {
-          total = mix(rnd, 14, 26);
-          parts = 1 + Math.floor(rnd() * 2);
-          tier = "filler";
-        }
-        const w = mix(rnd, 30, 52);
-        const d = mix(rnd, 30, 54);
-        h = stack(ctx, rnd, bx, bz, total * gain(bx, bz), parts, [w, d]);
-        cornice(ctx, bx, h, bz, w * 0.62, d * 0.62);
-        if (ctx.detail && rnd() < 0.22) {
-          // Service kit: a duct run and its gantry on a fifth of the masses.
-          box(ctx, bx + w * 0.3, h * 0.55, bz + d * 0.3, 1.4, h * 0.9, 1.4);
-          box(ctx, bx + w * 0.3, h * 0.55, bz + d * 0.3, 2.4, 0.4, 2.4);
-        }
-        if (total > 12 && rnd() < 0.82) {
-          const options = CROWNS.filter((c) => c !== lastCrown);
-          const kind = options[Math.floor(rnd() * options.length) % options.length];
-          crown(ctx, kind, bx, h, bz, w * 0.6, d * 0.6, rnd);
-          lastCrown = kind;
-        } else if (rnd() < 0.5) {
-          lastCrown = "mast";
+          let total: number;
+          let parts: number;
+          if (r < (behind ? 0.8 : 0.64)) {
+            total = mix(rnd, 26, 44);
+            parts = 2 + Math.floor(rnd() * 2);
+            tier = "mid";
+          } else {
+            total = mix(rnd, 14, 26);
+            parts = 1 + Math.floor(rnd() * 2);
+            tier = "filler";
+          }
+          const w = mix(rnd, 30, 52);
+          const d = mix(rnd, 30, 54);
+          h = stack(ctx, rnd, bx, bz, total * gain(bx, bz), parts, [w, d]);
+          cornice(ctx, bx, h, bz, w * 0.62, d * 0.62);
+          if (ctx.detail && rnd() < 0.22) {
+            // Service kit: a duct run and its gantry on a fifth of the masses.
+            box(ctx, bx + w * 0.3, h * 0.55, bz + d * 0.3, 1.4, h * 0.9, 1.4);
+            box(ctx, bx + w * 0.3, h * 0.55, bz + d * 0.3, 2.4, 0.4, 2.4);
+          }
+          if (total > 12 && rnd() < 0.82) {
+            const options = CROWNS.filter((c) => c !== lastCrown);
+            const kind = options[Math.floor(rnd() * options.length) % options.length];
+            crown(ctx, kind, bx, h, bz, w * 0.6, d * 0.6, rnd);
+            lastCrown = kind;
+          } else if (rnd() < 0.5) {
+            lastCrown = "mast";
+          }
         }
       }
 
@@ -507,9 +852,37 @@ export function makeCity(detail = true): Building[] {
         const roof = top.y + top.h / 2;
         parapet(ctx, top.x, roof, top.z, top.w, top.d);
         roofKit(ctx, rnd, top.x, roof, top.z, top.w, top.d);
+        // Half the masses carry their own lit parapet. At 380 m and at orbit
+        // this is the sodium in the frame that is not a board: the city reads
+        // as lit from within, block by block, instead of as dots in the dark.
+        // Every roof edge, not half of them: from orbit the plan is read as a
+        // net of lit parapets, and a gap in it reads as a hole in the city.
+        if (ctx.detail && h > 14) roofLine(ctx, top);
+        // Every mid tower carries one piece of signage as well: a sign ladder
+        // on a corner or a banded crown, in one of the three sign inks.
+        if (ctx.detail && tier === "mid") signage(ctx, rnd, top, false);
       }
 
-      out.push({ x: bx, z: bz, tone, tier, pieces: ctx.pieces, lights: ctx.lights, shop: ctx.shop, volumes: ctx.volumes, h });
+      // One figure per building: how lit its walls are. The shader reads it per
+      // vertex, so a tower's windows agree with each other at any range and the
+      // far city keeps bright and dark blocks instead of one flat density.
+      const site = rnd();
+      for (const piece of ctx.pieces) piece.site = site;
+      for (const light of ctx.lights) light.site = site;
+      for (const sign of ctx.signs) sign.site = site;
+
+      out.push({
+        x: bx,
+        z: bz,
+        tone,
+        tier,
+        pieces: ctx.pieces,
+        lights: ctx.lights,
+        signs: ctx.signs,
+        shop: ctx.shop,
+        volumes: ctx.volumes,
+        h
+      });
     }
   }
   return out;
@@ -529,13 +902,35 @@ export function roofVolumes(buildings: Building[]): Volume[] {
  * normals, and the ink pass reads the same buffers, so a new primitive has to
  * carry a correct outward normal or its outline draws inside out.
  */
-export function mergePieces(pieces: Piece[]): { position: Float32Array; normal: Float32Array } {
-  const pos: number[] = [];
-  const nrm: number[] = [];
+export function mergePieces(pieces: Piece[]): {
+  position: Float32Array;
+  normal: Float32Array;
+  /** Per vertex: (is a massing volume, its top in local units, its building). */
+  cap: Float32Array;
+} {
+  // Counted first, then written into typed arrays by index. The city is five
+  // thousand boxes and this runs on the main thread while the page is still
+  // painting: an array spread per face costs a millisecond a thousand times.
+  const STRIDE = 36;
+  let verts = 0;
+  for (const p of pieces) verts += p.wedge ? 30 : STRIDE;
 
-  const emit = (v: number[][], n: number[]) => {
-    pos.push(...v[0], ...v[1], ...v[2], ...v[0], ...v[2], ...v[3]);
-    for (let i = 0; i < 6; i += 1) nrm.push(...n);
+  const pos = new Float32Array(verts * 3);
+  const nrm = new Float32Array(verts * 3);
+  const cap = new Float32Array(verts * 3);
+  let v = 0;
+
+  const tri = (
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number
+  ) => {
+    pos[v * 3] = ax; pos[v * 3 + 1] = ay; pos[v * 3 + 2] = az;
+    v += 1;
+    pos[v * 3] = bx; pos[v * 3 + 1] = by; pos[v * 3 + 2] = bz;
+    v += 1;
+    pos[v * 3] = cx; pos[v * 3 + 1] = cy; pos[v * 3 + 2] = cz;
+    v += 1;
   };
 
   for (const p of pieces) {
@@ -545,106 +940,90 @@ export function mergePieces(pieces: Piece[]): { position: Float32Array; normal: 
     const sy = Math.sin(ry);
     const cx = Math.cos(rx);
     const sx = Math.sin(rx);
-    const rot = (vx: number, vy: number, vz: number): number[] => {
-      const x1 = vx * cx - vy * sx;
-      const y1 = vx * sx + vy * cx;
-      return [p.x + x1 * cy - vz * sy, p.y + y1, p.z + x1 * sy + vz * cy];
-    };
-    const rotn = (vx: number, vy: number, vz: number): number[] => {
-      const x1 = vx * cx - vy * sx;
-      const y1 = vx * sx + vy * cx;
-      return [x1 * cy - vz * sy, y1, x1 * sy + vz * cy];
-    };
-
     const hw = p.w / 2;
     const hh = p.h / 2;
     const hd = p.d / 2;
+    const start = v;
 
     if (p.wedge) {
-      const A = rot(-hw, -hh, -hd);
-      const B = rot(-hw, -hh, hd);
-      const C = rot(-hw, hh, 0);
-      const D = rot(hw, -hh, -hd);
-      const E = rot(hw, -hh, hd);
-      const F = rot(hw, hh, 0);
-      pos.push(...A, ...D, ...E, ...A, ...E, ...B);
-      for (let i = 0; i < 6; i += 1) nrm.push(...rotn(0, -1, 0));
-      pos.push(...E, ...F, ...C, ...E, ...C, ...B);
-      for (let i = 0; i < 6; i += 1) nrm.push(...rotn(0, 0.7, 0.7));
-      pos.push(...D, ...A, ...C, ...D, ...C, ...F);
-      for (let i = 0; i < 6; i += 1) nrm.push(...rotn(0, 0.7, -0.7));
-      pos.push(...A, ...B, ...C, ...A, ...C, ...C);
-      for (let i = 0; i < 6; i += 1) nrm.push(...rotn(-1, 0, 0));
-      pos.push(...D, ...E, ...F, ...D, ...F, ...F);
-      for (let i = 0; i < 6; i += 1) nrm.push(...rotn(1, 0, 0));
-      continue;
+      // A ridge along local x: base at y - h/2, apex at y + h/2.
+      const pts: number[][] = [
+        [-hw, -hh, -hd], [-hw, -hh, hd], [-hw, hh, 0],
+        [hw, -hh, -hd], [hw, -hh, hd], [hw, hh, 0]
+      ];
+      const rot: number[][] = pts.map((q) => {
+        const x1 = q[0] * cx - q[1] * sx;
+        const y1 = q[0] * sx + q[1] * cx;
+        return [p.x + x1 * cy - q[2] * sy, p.y + y1, p.z + x1 * sy + q[2] * cy];
+      });
+      const face = (ids: number[], n: number[]) => {
+        const fstart = v;
+        for (const id of ids) {
+          const q = rot[id];
+          pos[v * 3] = q[0];
+          pos[v * 3 + 1] = q[1];
+          pos[v * 3 + 2] = q[2];
+          v += 1;
+        }
+        const nx1 = n[0] * cx - n[1] * sx;
+        const ny1 = n[0] * sx + n[1] * cx;
+        const wx = nx1 * cy - n[2] * sy;
+        const wy = ny1;
+        const wz = nx1 * sy + n[2] * cy;
+        for (let i = fstart; i < v; i += 1) {
+          nrm[i * 3] = wx;
+          nrm[i * 3 + 1] = wy;
+          nrm[i * 3 + 2] = wz;
+        }
+      };
+      face([0, 3, 4, 0, 4, 1], [0, -1, 0]);
+      face([4, 5, 2, 4, 2, 1], [0, 0.7, 0.7]);
+      face([3, 0, 2, 3, 2, 5], [0, 0.7, -0.7]);
+      face([0, 1, 2, 0, 2, 2], [-1, 0, 0]);
+      face([3, 4, 5, 3, 5, 5], [1, 0, 0]);
+    } else {
+      // Six quads, each two triangles, in the box's own frame.
+      const corners = [
+        [hw, -hh, -hd], [hw, -hh, hd], [hw, hh, hd], [hw, hh, -hd],
+        [-hw, -hh, -hd], [-hw, -hh, hd], [-hw, hh, hd], [-hw, hh, -hd]
+      ];
+      const order = [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 4, 5, 1, 4, 1, 0, 6, 5, 1, 6, 1, 2, 3, 2, 1, 3, 1, 0, 4, 7, 3, 4, 3, 0];
+      const norms = [
+        [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0],
+        [-1, 0, 0], [-1, 0, 0], [-1, 0, 0], [-1, 0, 0], [-1, 0, 0], [-1, 0, 0],
+        [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0],
+        [0, -1, 0], [0, -1, 0], [0, -1, 0], [0, -1, 0], [0, -1, 0], [0, -1, 0],
+        [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1],
+        [0, 0, -1], [0, 0, -1], [0, 0, -1], [0, 0, -1], [0, 0, -1], [0, 0, -1]
+      ];
+      for (let i = 0; i < STRIDE; i += 1) {
+        const c = corners[order[i]];
+        const x1 = c[0] * cx - c[1] * sx;
+        const y1 = c[0] * sx + c[1] * cx;
+        pos[(start + i) * 3] = p.x + x1 * cy - c[2] * sy;
+        pos[(start + i) * 3 + 1] = p.y + y1;
+        pos[(start + i) * 3 + 2] = p.z + x1 * sy + c[2] * cy;
+        const n = norms[i];
+        const nx1 = n[0] * cx - n[1] * sx;
+        const ny1 = n[0] * sx + n[1] * cx;
+        nrm[(start + i) * 3] = nx1 * cy - n[2] * sy;
+        nrm[(start + i) * 3 + 1] = ny1;
+        nrm[(start + i) * 3 + 2] = nx1 * sy + n[2] * cy;
+      }
+      v += STRIDE;
     }
 
-    const faces: Array<[number[][], number[]]> = [
-      [
-        [
-          [hw, -hh, hd],
-          [hw, -hh, -hd],
-          [hw, hh, -hd],
-          [hw, hh, hd]
-        ],
-        [1, 0, 0]
-      ],
-      [
-        [
-          [-hw, -hh, -hd],
-          [-hw, -hh, hd],
-          [-hw, hh, hd],
-          [-hw, hh, -hd]
-        ],
-        [-1, 0, 0]
-      ],
-      [
-        [
-          [-hw, hh, hd],
-          [hw, hh, hd],
-          [hw, hh, -hd],
-          [-hw, hh, -hd]
-        ],
-        [0, 1, 0]
-      ],
-      [
-        [
-          [-hw, -hh, -hd],
-          [hw, -hh, -hd],
-          [hw, -hh, hd],
-          [-hw, -hh, hd]
-        ],
-        [0, -1, 0]
-      ],
-      [
-        [
-          [-hw, -hh, hd],
-          [hw, -hh, hd],
-          [hw, hh, hd],
-          [-hw, hh, hd]
-        ],
-        [0, 0, 1]
-      ],
-      [
-        [
-          [hw, -hh, -hd],
-          [-hw, -hh, -hd],
-          [-hw, hh, -hd],
-          [hw, hh, -hd]
-        ],
-        [0, 0, -1]
-      ]
-    ];
-    for (const [quad, n] of faces) {
-      emit(
-        quad.map((v) => rot(v[0], v[1], v[2])),
-        rotn(n[0], n[1], n[2])
-      );
+    const isVolume = p.cap ? 1 : 0;
+    const top = p.y + p.h / 2;
+    const site = p.site ?? 0;
+    for (let i = start; i < v; i += 1) {
+      cap[i * 3] = isVolume;
+      cap[i * 3 + 1] = top;
+      cap[i * 3 + 2] = site;
     }
   }
 
-  return { position: new Float32Array(pos), normal: new Float32Array(nrm) };
+  return { position: pos, normal: nrm, cap };
 }
 
 export { BLOCK_MAX_H };

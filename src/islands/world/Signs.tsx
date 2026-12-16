@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { CanvasTexture, Group, Mesh, MeshBasicMaterial, SRGBColorSpace, Vector3 } from "three";
-import { massMaterial } from "./toon";
-import { NEON, VALUES } from "./manifest";
+import { Batched, type Box } from "./batch";
+import { NEON, RAMP, VALUES } from "./manifest";
 import { world } from "./state";
 
 /**
@@ -16,6 +16,9 @@ import { world } from "./state";
  * A blade runs out from the wall so its face looks down the street, which is
  * the only orientation the camera can read at 47 m. Letters stack vertically,
  * one lamp per letter column, black ground: no glow, no gradient.
+ *
+ * The arms and the sodium lines are batched into two geometries: eight boards
+ * used to cost thirty-two draw calls for hardware that never moves.
  */
 
 export interface Board {
@@ -71,10 +74,43 @@ function boardTexture(name: string, ink: string): CanvasTexture {
 export function Signs() {
   const group = useRef<Group | null>(null);
   const camera = useThree((state) => state.camera);
-  const frame = useMemo(() => massMaterial("violet", { facade: false }), []);
   const textures = useMemo(() => BOARDS.map((b) => boardTexture(b.name, b.ink)), []);
   const anchorRef = useRef<Mesh | null>(null);
   const projected = useMemo(() => new Vector3(), []);
+
+  const hardware = useMemo<Box[]>(
+    () =>
+      BOARDS.flatMap((board) => {
+        const cx = board.x - board.side * board.w * 0.5;
+        const arm = RAMP.L4.shade;
+        return [
+          { x: cx + board.side * 3.6, y: board.y + board.h / 2 + 0.4, z: board.z, w: 7.4, h: 0.16, d: 0.16, color: arm },
+          { x: cx + board.side * 3.6, y: board.y - board.h / 2 - 0.4, z: board.z, w: 7.4, h: 0.16, d: 0.16, color: arm }
+        ] as Box[];
+      }),
+    []
+  );
+
+  const lines = useMemo<Box[]>(
+    () =>
+      BOARDS.map((board) => {
+        const cx = board.x - board.side * board.w * 0.5;
+        return {
+          x: cx,
+          y: board.y - board.h / 2 - 0.3,
+          z: board.z,
+          w: board.w * 0.8,
+          h: 0.06,
+          d: 0.3,
+          color: board.ink
+        };
+      }),
+    []
+  );
+
+  // Arms and sodium lines in one geometry: both are hardware that never moves,
+  // and the colour rides in the vertex stream.
+  const parts = useMemo<Box[]>(() => [...hardware, ...lines], [hardware, lines]);
 
   useEffect(() => {
     return () => {
@@ -111,32 +147,16 @@ export function Signs() {
 
   return (
     <group ref={group}>
+      <Batched items={parts} />
       {BOARDS.map((board, i) => (
-        <group key={board.name} position={[board.x - board.side * board.w * 0.5, board.y, board.z]}>
-          {/* The arms that hold the board off the wall run back into it: the
-              wall's inner face varies by a few metres down the canyon, so the
-              arm is long enough to seat in all of them. */}
-          <mesh material={frame} position={[board.side * 3.6, board.h / 2 + 0.4, 0]}>
-            <boxGeometry args={[7.4, 0.16, 0.16]} />
-          </mesh>
-          <mesh material={frame} position={[board.side * 3.6, -board.h / 2 - 0.4, 0]}>
-            <boxGeometry args={[7.4, 0.16, 0.16]} />
-          </mesh>
-          {/* the board itself, lit on both faces so it reads from either side */}
-          <mesh
-            ref={i === 0 ? anchorRef : undefined}
-            position={[0, 0, 0]}
-            rotation={[0, 0, 0]}
-          >
-            <boxGeometry args={[board.w, board.h, 0.22]} />
-            <meshBasicMaterial map={textures[i]} toneMapped={false} />
-          </mesh>
-          {/* a sodium line under the board, so it hangs in the dark */}
-          <mesh position={[0, -board.h / 2 - 0.3, 0]}>
-            <boxGeometry args={[board.w * 0.8, 0.06, 0.3]} />
-            <meshBasicMaterial color={board.ink} toneMapped={false} />
-          </mesh>
-        </group>
+        <mesh
+          key={board.name}
+          ref={i === 0 ? anchorRef : undefined}
+          position={[board.x - board.side * board.w * 0.5, board.y, board.z]}
+        >
+          <boxGeometry args={[board.w, board.h, 0.22]} />
+          <meshBasicMaterial map={textures[i]} toneMapped={false} />
+        </mesh>
       ))}
     </group>
   );

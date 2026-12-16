@@ -2,8 +2,8 @@ import { hasWebGL, stackFallback } from "../lib/mode";
 
 /**
  * The canvas is deferred: nothing three.js shaped is fetched until the page is
- * idle, or the visitor scrolls / touches / presses a key first. The panels are
- * the LCP, the city is the enhancement.
+ * idle, or the visitor scrolls / touches / presses a key first. The panels and
+ * the poster are the page; the city is the enhancement.
  */
 const root = document.documentElement;
 
@@ -17,15 +17,15 @@ if (root.dataset.mode === "descent") {
   };
 
   // The panels and the poster are the first paint. The canvas mounts once the
-  // load event has fired and a frame has been handed to the compositor, so it
-  // can never be the largest contentful paint.
+  // largest element on the page has painted and a frame has gone to the
+  // compositor, so building the city can never be the thing that delays the
+  // largest contentful paint — and it cannot be the paint itself either.
   const afterLoad = () => {
-    if (typeof window.requestIdleCallback === "function") {
-      window.requestIdleCallback(() => requestAnimationFrame(start), { timeout: 3200 });
-    } else {
-      window.setTimeout(() => requestAnimationFrame(start), 900);
-    }
+    // Two frames after load: the panels and the poster have painted, and the
+    // city's build starts on a frame the browser has already shown.
+    requestAnimationFrame(() => requestAnimationFrame(start));
   };
+
   if (document.readyState === "complete") afterLoad();
   else window.addEventListener("load", afterLoad, { once: true });
 

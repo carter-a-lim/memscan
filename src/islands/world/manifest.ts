@@ -61,6 +61,34 @@ export const NEON = {
   paper: "#FFF4DC"
 } as const;
 
+/** Mix two ladder hexes in sRGB. The result stays on the ladder's hue path,
+ *  which is the rule for a derived step — it is not a new colour. */
+export function mixHex(a: string, b: string, t: number): string {
+  const ch = (hex: string, i: number) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  const out = [0, 1, 2].map((i) => Math.round(ch(a, i) + (ch(b, i) - ch(a, i)) * t));
+  return "#" + out.map((v) => v.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * The sky, as a light-pollution dome.
+ *
+ * A city this size throws its own light up: the smog over it is brightest where
+ * it is thickest, on the horizon, and the sky above it is nearly void. The
+ * rungs are the ladder's three sky steps plus sodium pulled into the lowest
+ * ones; `fog` is the horizon rung, because the far ground has to dissolve into
+ * the tone the dome sits on or their meeting draws a line across the frame.
+ */
+export const SKY = {
+  /** Sodium held in the smog, lowest degree and a half of the dome. */
+  glow: mixHex(RAMP.S2.base, NEON.sodium, 0.17),
+  /** The smog sitting on the horizon, and the colour every distance fogs to. */
+  fog: mixHex(RAMP.S2.base, NEON.sodium, 0.05),
+  smog: RAMP.S2.base,
+  mid: RAMP.S1.base,
+  zenith: RAMP.S0.base
+} as const;
+
+
 export interface Part {
   /** Plate id in public/art, without the extension. */
   plate: string;
@@ -216,17 +244,32 @@ export const RAIN_ALT = { full: 55, none: 620 };
 /**
  * Pitch, one curve. The camera looks down at the city from altitude and levels
  * out as it lands, so 2000 m and 2 m are different places by construction
- * rather than by detail: 40 deg at orbit, 20 at 380 m, 5 at 47 m, level at the
+ * rather than by detail: 22 deg at orbit, 26 at 380 m, 5 at 47 m, level at the
  * street. Interpolated on log altitude, the same axis the layers use.
+ *
+ * Orbit dropped from 40 deg: at fov 50 the frame's top edge is pitch - 25, so
+ * 40 left nothing but ground in the frame and the city read as a plan of a
+ * circuit. Below 25 the horizon is inside the frame — at 22 the top edge is
+ * 3 deg of sky and the ground recedes to it — which is what makes the grid read
+ * in perspective. 380 m keeps its 26: it is close enough that the horizon is
+ * the frame's top edge and the canyon needs the steeper look-down.
  */
 const PITCH_KEYS: ReadonlyArray<readonly [number, number]> = [
-  [2000, 40],
+  [2000, 18],
   [380, 26],
   [47, 5],
   [2, 0]
 ];
 
+/** `?pitch=26` retunes the orbit pitch for a capture without a rebuild. */
+const ORBIT_PITCH = (() => {
+  if (typeof window === "undefined") return null;
+  const n = Number(new URLSearchParams(window.location.search).get("pitch"));
+  return Number.isFinite(n) && n > 0 ? n : null;
+})();
+
 export function pitchAt(alt: number): number {
+  if (ORBIT_PITCH !== null && alt >= 1200) return (ORBIT_PITCH * Math.PI) / 180;
   const a = Math.max(2, Math.min(2000, alt));
   for (let i = 1; i < PITCH_KEYS.length; i += 1) {
     const [hiAlt, hiDeg] = PITCH_KEYS[i - 1];

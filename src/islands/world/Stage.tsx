@@ -1,12 +1,14 @@
-import { Component, useLayoutEffect, useMemo, useRef, type ErrorInfo, type ReactNode } from "react";
+import { Component, Suspense, useLayoutEffect, useMemo, useRef, type ErrorInfo, type ReactNode } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Fog, Group } from "three";
+import { Color, Fog, Group } from "three";
 import { stackFallback } from "../../lib/mode";
 import { isMobile } from "./descent";
 import { ORBIT_ALT } from "./descent";
 import { Layers } from "./Layers";
 import { City } from "./City";
+import { HeroModels } from "./HeroModels";
 import { makeCity } from "./massing";
+import { FarCity } from "./FarCity";
 import { Overpass } from "./Overpass";
 import { Traffic } from "./Traffic";
 import { Signs } from "./Signs";
@@ -16,7 +18,8 @@ import { StreetLife } from "./StreetLife";
 import { SkyDome } from "./SkyDome";
 import { Post } from "./Post";
 import { Landing } from "./Landing";
-import { RAMP } from "./manifest";
+import { SKY } from "./manifest";
+import { FOG_COLOR, toRaw } from "./toon";
 import { hullWidth } from "./Heroes";
 import { Rain } from "./Rain";
 import { Descent } from "../city/Descent";
@@ -63,17 +66,29 @@ function OrthoLens() {
  */
 function FogDrive() {
   const scene = useThree((state) => state.scene);
+  const near = useMemo(() => new Color(SKY.fog), []);
+  const glow = useMemo(() => new Color(SKY.glow), []);
+  const lit = useMemo(() => new Color(), []);
   useFrame(() => {
     const fog = scene.fog as Fog | null;
     if (!fog) return;
     const alt = Math.max(2, world.alt || 2);
     const t = Math.min(1, Math.max(0, Math.log(alt / 380) / Math.log(2000 / 380)));
+    // Up at orbit the haze is not thinner, it is *lit*: the city's light pools
+    // in it and that pool is the horizon glow. Down at 380 m the same haze reads
+    // as smog and stays dark, so the masses keep their value.
+    lit.copy(near).lerp(glow, t * 0.9);
+    fog.color.copy(lit);
+    FOG_COLOR.value.copy(toRaw("#" + lit.getHexString()));
     // The haze is city glow, not daylight: it stays close at the altitude the
     // city is read from, and lifts off further down so a canyon recedes into
     // silhouettes instead of ending in a flat wall of colour.
     const low = 1 - Math.min(1, Math.max(0, Math.log(alt / 30) / Math.log(300 / 30)));
-    fog.near = 420 + 120 * t;
-    fog.far = (1150 + 550 * t) + 900 * low;
+    // At orbit the frame holds eight kilometres of ground and a horizon, so the
+    // haze has to reach as far as the eye does: the far city dissolves into the
+    // dome instead of ending in a plate. At 380 m the range is the canyon's.
+    fog.near = 420 + 280 * t;
+    fog.far = (1150 + 5850 * t) + 900 * low;
   });
   return null;
 }
@@ -94,6 +109,13 @@ function World() {
       >
         <Layers aspect={aspect} host={layerHost} />
         <City buildings={city} />
+        {/* The five Blender landmarks, on their slots. Their own crowns, their
+            own banded walls; the procedural city keeps their plazas clear.
+            Suspended on their own: 700 KB of models may not hold the city's
+            first paint hostage, so the skyline arrives without them. */}
+        <Suspense fallback={null}>
+          <HeroModels />
+        </Suspense>
         <Overpass />
         <Traffic />
         <Signs />
@@ -101,6 +123,7 @@ function World() {
       </group>
       <FogDrive />
       <Ground />
+      <FarCity />
       <Street />
       <StreetLife />
       <Landing />
@@ -129,7 +152,7 @@ export default function WorldStage() {
           // dissolve into the night the way it dissolves into haze by day, and
           // that band is what closes the gap between the city's far edge and
           // the top of a downward-pitched frame, where nothing in view is sky.
-          scene.fog = new Fog(RAMP.S1.light, 320, 1200);
+          scene.fog = new Fog(SKY.fog, 320, 1200);
           if (gl.extensions.has("KHR_parallel_shader_compile")) {
             void gl.compileAsync(scene, camera).catch(() => undefined);
           }

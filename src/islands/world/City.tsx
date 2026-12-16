@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import {
   BoxGeometry,
@@ -33,25 +33,44 @@ import { world } from "./state";
  * left intact: the swap is a mount in `Stage`, so it reverts by file.
  */
 
-const CELL = 224;
-const STEP = 4;
+// The chunk is the draw call. 224 units put 53 chunks over the plan — three
+// columns by eight rows, split by tone, plus the five hero sites — and two of
+// those are drawn per frame because the ink pass renders the masses again into
+// its own target. 400 units halves that: 30 chunks, 60 calls for the whole city,
+// which is what the gate can pay for.
+const CELL = 400;
 
 const emitGeometry = (pieces: Piece[]) => {
-  const { position, normal } = mergePieces(pieces);
+  const { position, normal, cap } = mergePieces(pieces);
   const g = new BufferGeometry();
   g.setAttribute("position", new BufferAttribute(position, 3));
   g.setAttribute("normal", new BufferAttribute(normal, 3));
+  g.setAttribute("aCap", new BufferAttribute(cap, 3));
   g.computeBoundingSphere();
   return g;
 };
 
-function Instanced({ pieces, color }: { pieces: Piece[]; color: string }) {
+function Instanced({
+  pieces,
+  color,
+  fog = true
+}: {
+  pieces: Piece[];
+  color: string;
+  /** A crown marker light is read through the haze, not dissolved into it. */
+  fog?: boolean;
+}) {
   const geometry = useMemo(() => new BoxGeometry(1, 1, 1), []);
-  const material = useMemo(() => new MeshBasicMaterial({ color: new Color(color), toneMapped: false }), [color]);
+  const material = useMemo(
+    () => new MeshBasicMaterial({ color: new Color(color), toneMapped: false, fog }),
+    [color, fog]
+  );
+  const tint = useMemo(() => new Color(), []);
   const place = (node: InstancedMesh | null) => {
     if (!node) return;
     const dummy = new Object3D();
     pieces.forEach((p, i) => {
+      if (p.color) node.setColorAt(i, tint.set(p.color));
       dummy.position.set(p.x, p.y, p.z);
       dummy.rotation.set(p.rx ?? 0, p.ry ?? 0, 0);
       dummy.scale.set(p.w, p.h, p.d);
@@ -59,6 +78,7 @@ function Instanced({ pieces, color }: { pieces: Piece[]; color: string }) {
       node.setMatrixAt(i, dummy.matrix);
     });
     node.instanceMatrix.needsUpdate = true;
+    if (node.instanceColor) node.instanceColor.needsUpdate = true;
     node.computeBoundingSphere();
   };
   return <instancedMesh ref={place} args={[geometry, material, Math.max(1, pieces.length)]} frustumCulled={false} />;
@@ -69,7 +89,7 @@ interface Chunk {
   z: number;
   h: number;
   tone: "L3" | "L4";
-  geometry: BufferGeometry;
+  pieces: Piece[];
   buildings: number;
   hero: boolean;
 }
@@ -99,7 +119,7 @@ export function City({ buildings }: { buildings: Building[] }) {
           z: mine.reduce((s, b) => s + b.z, 0) / mine.length,
           h: Math.max(...mine.map((b) => b.h)),
           tone,
-          geometry: emitGeometry(pieces),
+          pieces,
           buildings: mine.length,
           hero: mine.every((b) => b.tier === "hero")
         });
@@ -113,17 +133,42 @@ export function City({ buildings }: { buildings: Building[] }) {
   // onBeforeRender - so a shared instance keeps the last draw's height and
   // paints every mass with the wrong band. Two shared instances across 321
   // buildings is what put a pale, windowless cap on every roof.
+  // Every chunk gets its own material, hero or not. The hero *placeholders* are
+  // plain procedural volumes, so they take the lattice like any other mass:
+  // without it they were flat unarticulated slabs at 380 m — the two pale slabs
+  // in the right foreground. The landmark models bring their own windows and
+  // mount with `facade: false` (see HeroModels), which is why that stays a
+  // decision inside their file and not one made here.
   const materials = useMemo(
-    () =>
-      chunks.map((c) =>
-        c.hero
-          ? massMaterial(c.tone === "L3" ? "rust" : "violet", { facade: false })
-          : massMaterial(c.tone === "L3" ? "rust" : "violet")
-      ),
+    () => chunks.map((c) => massMaterial(c.tone === "L3" ? "rust" : "violet")),
     [chunks]
   );
   const shop = useMemo(() => buildings.flatMap((b) => b.shop), [buildings]);
   const lights = useMemo(() => buildings.flatMap((b) => b.lights), [buildings]);
+  const signs = useMemo(() => buildings.flatMap((b) => b.signs ?? []), [buildings]);
+
+  // Merging five thousand boxes is main-thread work, and doing all of it in one
+  // synchronous pass put a 450 ms task in the middle of the page's first paint —
+  // which the frame pays for as LCP. So the chunks are baked a few at a time,
+  // inside a frame budget, and they appear as they finish. Nothing on screen
+  // changes: a chunk that is not baked yet is a chunk that was not there.
+  const [built, setBuilt] = useState(0);
+  const geometries = useMemo<(BufferGeometry | null)[]>(() => chunks.map(() => null), [chunks]);
+  useEffect(() => {
+    let frame = 0;
+    let index = 0;
+    const step = () => {
+      const started = performance.now();
+      while (index < chunks.length && performance.now() - started < 5) {
+        geometries[index] = emitGeometry(chunks[index].pieces);
+        index += 1;
+      }
+      setBuilt(index);
+      if (index < chunks.length) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [chunks, geometries]);
 
   // The review script reads the generated city from here: a screenshot can see
   // a floating crown, this can name it.
@@ -196,13 +241,21 @@ export function City({ buildings }: { buildings: Building[] }) {
   return (
     <>
       <group ref={group}>
-        {chunks.map((c, i) => (
-          <mesh key={i} geometry={c.geometry} material={materials[i]} />
-        ))}
+        {chunks.map((c, i) =>
+          i < built ? <mesh key={i} geometry={geometries[i] ?? undefined} material={materials[i]} /> : null
+        )}
       </group>
       <group ref={emissive}>
         <Instanced pieces={shop} color={NEON.sodium} />
-        <Instanced pieces={lights} color={NEON.magenta} />
+        {/* Marker lights and crown strips, one call, each with its own colour:
+            magenta aerials, sodium crown lines. Unfogged, because a light on a
+            mast is the one thing in the frame that is still visible through
+            the haze — that is what makes the heroes read from orbit. */}
+        <Instanced pieces={lights} color={NEON.magenta} fog={false} />
+        {/* Signage is fogged: a board on a wall four hundred units out sits in
+            the same haze as the wall, and reads as architecture instead of as
+            a coloured rectangle floating in the dark. */}
+        <Instanced pieces={signs} color={NEON.magenta} />
       </group>
     </>
   );

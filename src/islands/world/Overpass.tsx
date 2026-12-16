@@ -1,6 +1,8 @@
 import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
-import { BoxGeometry, Group, MeshBasicMaterial, Color } from "three";
+import { BufferAttribute, BufferGeometry, Group } from "three";
+import { Batched, type Box } from "./batch";
+import { mergePieces } from "./massing";
 import { massMaterial } from "./toon";
 import { NEON, RAMP } from "./manifest";
 import { world } from "./state";
@@ -16,6 +18,9 @@ import { world } from "./state";
  *
  * The structure is a mass, so it inks and fogs with the buildings; the light on
  * it is the sodium strip along the parapet, which is a line and nothing more.
+ *
+ * Both decks and every pier are one merged mass and one flat batch — twenty-four
+ * meshes became two, and the deck that carries traffic is still the same deck.
  */
 
 const DECKS = [
@@ -26,15 +31,6 @@ const DECKS = [
 export function Overpass() {
   const group = useRef<Group | null>(null);
   const wall = useMemo(() => massMaterial("violet", { facade: false }), []);
-  const pier = useMemo(() => massMaterial("violet", { facade: false }), []);
-  const stripe = useMemo(
-    () => new MeshBasicMaterial({ color: new Color(NEON.sodium), toneMapped: false }),
-    []
-  );
-  const dark = useMemo(
-    () => new MeshBasicMaterial({ color: new Color(RAMP.K0.base), toneMapped: false }),
-    []
-  );
 
   const piers = useMemo(() => {
     const out: { x: number; z: number; y: number; h: number }[] = [];
@@ -46,43 +42,42 @@ export function Overpass() {
     return out;
   }, []);
 
+  const structure = useMemo(() => {
+    const pieces = [
+      ...DECKS.flatMap((deck) => [
+        { x: 0, y: deck.y, z: deck.z, w: deck.span, h: 1.5, d: deck.w },
+        { x: 0, y: deck.y + 1.1, z: deck.z + deck.w / 2 - 0.35, w: deck.span, h: 1.0, d: 0.7 },
+        { x: 0, y: deck.y + 1.1, z: deck.z - deck.w / 2 + 0.35, w: deck.span, h: 1.0, d: 0.7 }
+      ]),
+      ...piers.map((p) => ({ x: p.x, y: p.h / 2, z: p.z, w: 3.2, h: p.h, d: 3.2 }))
+    ];
+    const { position, normal } = mergePieces(pieces);
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(position, 3));
+    g.setAttribute("normal", new BufferAttribute(normal, 3));
+    g.computeBoundingSphere();
+    return g;
+  }, [piers]);
+
+  const light = useMemo<Box[]>(
+    () =>
+      DECKS.flatMap((deck) => [
+        // underside shadow: the road is dark, the traffic sits on it
+        { x: 0, y: deck.y + 0.78, z: deck.z, w: deck.span - 0.6, h: 0.12, d: deck.w - 2, color: RAMP.K0.base },
+        { x: 0, y: deck.y + 1.62, z: deck.z + deck.w / 2 - 0.35, w: deck.span, h: 0.07, d: 0.76, color: NEON.sodium },
+        { x: 0, y: deck.y + 1.62, z: deck.z - deck.w / 2 + 0.35, w: deck.span, h: 0.07, d: 0.76, color: NEON.sodium }
+      ]),
+    []
+  );
+
   useFrame(() => {
     if (group.current) group.current.position.y = -world.alt;
   });
 
   return (
     <group ref={group}>
-      {DECKS.map((deck, i) => (
-        <group key={i} position={[0, deck.y, deck.z]} rotation={[0, deck.rot, 0]}>
-          {/* deck */}
-          <mesh material={wall}>
-            <boxGeometry args={[deck.span, 1.5, deck.w]} />
-          </mesh>
-          {/* underside shadow: the road is dark, the traffic sits on it */}
-          <mesh material={dark} position={[0, 0.78, 0]}>
-            <boxGeometry args={[deck.span - 0.6, 0.12, deck.w - 2]} />
-          </mesh>
-          {/* parapets */}
-          <mesh material={wall} position={[0, 1.1, deck.w / 2 - 0.35]}>
-            <boxGeometry args={[deck.span, 1.0, 0.7]} />
-          </mesh>
-          <mesh material={wall} position={[0, 1.1, -deck.w / 2 + 0.35]}>
-            <boxGeometry args={[deck.span, 1.0, 0.7]} />
-          </mesh>
-          {/* the sodium line that makes the deck an emitter */}
-          <mesh material={stripe} position={[0, 1.62, deck.w / 2 - 0.35]}>
-            <boxGeometry args={[deck.span, 0.07, 0.76]} />
-          </mesh>
-          <mesh material={stripe} position={[0, 1.62, -deck.w / 2 + 0.35]}>
-            <boxGeometry args={[deck.span, 0.07, 0.76]} />
-          </mesh>
-        </group>
-      ))}
-      {piers.map((p, i) => (
-        <mesh key={`pier-${i}`} material={pier} position={[p.x, p.h / 2, p.z]}>
-          <boxGeometry args={[3.2, p.h, 3.2]} />
-        </mesh>
-      ))}
+      <mesh geometry={structure} material={wall} />
+      <Batched items={light} />
     </group>
   );
 }
