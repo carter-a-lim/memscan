@@ -15,6 +15,11 @@
  *   holder   present, empty of anything but its four bars, and the width the
  *            build claims, so a subtitle written later has somewhere to go
  *   scale    1 unit is 1 metre, front face toward +Z (the GLB's Y-up frame)
+ *   alphabet the glyph set can set A-Z, 0-9, space, period and hyphen, every
+ *            one of them with real ink in it — and it refuses the name, or a
+ *            subtitle, if any character in the string is missing. The subtitle
+ *            is Carter's text and arrives after this ships; that failure has to
+ *            happen here and not in his hands.
  *   pixels   the cap height, projected at the two distances the camera actually
  *            holds on the roof, lands in a legible band at 149 m and still
  *            resolves at 400 m. This is the check that matters: it ties the
@@ -33,7 +38,9 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 
 const root = process.cwd();
 const FILE = path.join(root, "public", "models", "sign-carter-lim.glb");
+const MANIFEST = path.join(root, "scripts", "blender", "sign", "alphabet.json");
 
+const NAME_TEXT = "CARTER LIM";
 const CAP_HEIGHT = 6.0;
 const NAME_WIDTH = 43.08;
 const HOLDER_W = 26.71;
@@ -76,6 +83,43 @@ const gltf = await new Promise((resolve, reject) =>
 
 const problems = [];
 const fail = (msg) => problems.push(msg);
+
+// -- the alphabet -----------------------------------------------------------
+// A sign is a name today and any string tomorrow. The subtitle is Carter's text,
+// written after this asset ships, so the alphabet has to be complete before it
+// is asked and the failure has to be here rather than in his hands: a glyph the
+// set does not carry is a `KeyError` in a Blender build he will never run.
+
+const ALPHABET = JSON.parse(readFileSync(MANIFEST, "utf8"));
+const REQUIRED = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .-";
+// A probe in the shape of a subtitle: letters, digits, both marks and the space,
+// so a string that sets is a string that sets everything the set claims.
+const PROBE = "CARTER LIM - VOCAVIEW 47 M. CALL 019.";
+
+const canSet = (char) => {
+  const glyph = ALPHABET.glyphs[char];
+  if (!glyph) return false;
+  if (char === " ") return true;
+  return glyph.polylines > 0 && glyph.points >= 2 && glyph.width > 0.06;
+};
+
+const describe = (char) =>
+  char !== char.toUpperCase()
+    ? `${JSON.stringify(char)} — a lowercase letter, and the set is uppercase display only; upper the string before it reaches the sign`
+    : JSON.stringify(char);
+
+const unsettable = (text) => [...new Set([...text])].filter((c) => !canSet(c)).map(describe);
+
+for (const char of unsettable(REQUIRED)) fail(`the alphabet cannot set ${char}`);
+for (const char of unsettable(NAME_TEXT)) fail(`the name cannot be set: ${char}`);
+for (const char of unsettable(PROBE)) fail(`a subtitle cannot be set: ${char}`);
+
+const glyphCount = Object.keys(ALPHABET.glyphs).length;
+if (glyphCount < REQUIRED.length) {
+  fail(`the alphabet carries ${glyphCount} characters, a full set is at least ${REQUIRED.length}`);
+}
+const stray = Object.keys(ALPHABET.glyphs).filter((c) => !REQUIRED.includes(c) && c !== " ");
+if (stray.length) console.log(`  note: alphabet carries extras beyond REQUIRED: ${JSON.stringify(stray.join(""))}`);
 
 // -- geometry, grouped by slot ---------------------------------------------
 
@@ -184,7 +228,8 @@ console.log(
     `${verts} verts`,
     `caps ${cap.toFixed(2)} m`,
     `block ${nameWidth.toFixed(2)} m`,
-    `slots ${names.join(",")}`
+    `slots ${names.join(",")}`,
+    `alphabet ${glyphCount}/${REQUIRED.length}`
   ].join("  ·  ")
 );
 console.log(

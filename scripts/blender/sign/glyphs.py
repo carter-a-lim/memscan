@@ -115,13 +115,145 @@ GLYPHS: dict[str, list[list[tuple[float, float]]]] = {
     "1": [
         [(0.18, 0.82), (0.38, 1.0), (0.38, 0.0)],
     ],
+    # The bowl hands over to a diagonal that reaches the baseline at the right,
+    # then the foot runs back left. Dropping straight down instead reads as a C
+    # with a rule under it, which is what the first full-set sheet showed.
     "2": [
-        _arc(0.36, 0.70, 0.27, 0.30, -18, 198) + [(0.09, 0.0), (0.66, 0.0)],
+        _arc(0.36, 0.70, 0.27, 0.30, -18, 198) + [(0.64, 0.0), (0.09, 0.0)],
+    ],
+    # The rest of the set, drawn to the same rules: a run turns a corner by being
+    # one polyline, and where two runs meet, the one that ends starts *on* the
+    # other's centre line so its cap disappears inside that stroke instead of
+    # crossing it. Two bars sharing a plane is the defect that draws a seam.
+    "B": [
+        [(0.09, 0.0), (0.09, 1.0)],
+        [(0.09, 1.0), (0.44, 1.0), (0.58, 0.90), (0.58, 0.55)],
+        [(0.09, 0.55), (0.60, 0.55), (0.64, 0.44), (0.64, 0.18), (0.48, 0.0), (0.09, 0.0)],
+    ],
+    "D": [
+        [(0.09, 0.0), (0.09, 1.0), (0.40, 1.0), (0.62, 0.80), (0.62, 0.20), (0.40, 0.0), (0.09, 0.0)],
+    ],
+    # F is a stem, a top arm and a middle arm. It was the E's definition with the
+    # middle arm moved, which drew an E — the sheet caught it at 93 px, no check
+    # would have.
+    "F": [
+        [(0.66, 1.0), (0.09, 1.0), (0.09, 0.0)],
+        [(0.09, 0.52), (0.58, 0.52)],
+    ],
+    "G": [
+        _arc(0.36, 0.5, 0.30, 0.5, 45, 330) + [(0.64, 0.50), (0.44, 0.50)],
+    ],
+    "H": [
+        [(0.09, 0.0), (0.09, 1.0)],
+        [(0.63, 0.0), (0.63, 1.0)],
+        [(0.09, 0.50), (0.63, 0.50)],
+    ],
+    "J": [
+        [(0.55, 1.0), (0.55, 0.26), (0.47, 0.07), (0.32, 0.0), (0.16, 0.06)],
+    ],
+    "K": [
+        [(0.09, 0.0), (0.09, 1.0)],
+        [(0.62, 1.0), (0.12, 0.44)],
+        [(0.26, 0.58), (0.64, 0.0)],
+    ],
+    "P": [
+        [(0.09, 0.0), (0.09, 1.0), (0.46, 1.0), (0.63, 0.87), (0.63, 0.60), (0.46, 0.47), (0.09, 0.47)],
+    ],
+    "Q": [
+        _arc(0.36, 0.5, 0.33, 0.5, 0, 360),
+        [(0.56, 0.30), (0.70, 0.0)],
+    ],
+    "V": [
+        [(0.02, 1.0), (0.36, 0.0), (0.70, 1.0)],
+    ],
+    "W": [
+        [(0.02, 1.0), (0.20, 0.0), (0.36, 0.60), (0.52, 0.0), (0.70, 1.0)],
+    ],
+    # X crosses itself, which no hidden cap can solve: the two diagonals would
+    # share a plane over the whole middle of the letter. So the second diagonal
+    # is drawn as two stubs that stop on the first one's centre line, one at a
+    # fifth above the crossing and one below, and the crossing stays one bar deep.
+    "X": [
+        [(0.05, 1.0), (0.67, 0.0)],
+        [(0.67, 1.0), (0.310, 0.58)],
+        [(0.391, 0.45), (0.05, 0.0)],
+    ],
+    "Y": [
+        [(0.05, 1.0), (0.36, 0.52), (0.67, 1.0)],
+        [(0.36, 0.52), (0.36, 0.0)],
+    ],
+    "Z": [
+        [(0.09, 1.0), (0.66, 1.0), (0.09, 0.0), (0.66, 0.0)],
+    ],
+    "3": [
+        [
+            (0.14, 0.90), (0.30, 1.00), (0.48, 0.98), (0.60, 0.85),
+            (0.58, 0.68), (0.42, 0.55), (0.58, 0.42), (0.62, 0.24),
+            (0.52, 0.06), (0.32, 0.00), (0.12, 0.10),
+        ],
+    ],
+    "4": [
+        [(0.50, 1.0), (0.50, 0.0)],
+        [(0.50, 0.86), (0.06, 0.28), (0.68, 0.28)],
+    ],
+    "5": [
+        [
+            (0.62, 1.00), (0.16, 1.00), (0.16, 0.58), (0.40, 0.58),
+            (0.58, 0.46), (0.62, 0.26), (0.50, 0.06), (0.30, 0.00), (0.12, 0.10),
+        ],
+    ],
+    "6": [
+        [(0.56, 1.0), (0.38, 0.70), (0.24, 0.48), (0.20, 0.30)],
+        _arc(0.40, 0.26, 0.24, 0.26, 0, 360),
+    ],
+    "7": [
+        [(0.10, 1.0), (0.66, 1.0), (0.28, 0.0)],
+    ],
+    "8": [
+        _arc(0.36, 0.76, 0.20, 0.24, 0, 360),
+        _arc(0.36, 0.26, 0.24, 0.26, 0, 360),
+    ],
+    "9": [
+        _arc(0.36, 0.74, 0.24, 0.24, 0, 360),
+        [(0.60, 0.74), (0.56, 0.52), (0.44, 0.30), (0.34, 0.10), (0.30, 0.0)],
     ],
 }
 
+# The letters and digits every sign in the city has to be able to set. This is the
+# contract: `build_sign.py` refuses to build without it and `check-sign.mjs`
+# refuses to accept the GLB without it, so a subtitle Carter writes next month
+# cannot land on an alphabet that quietly stops at LIM.
+REQUIRED = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .-"
+
 # What the board actually says. One string, so changing the name is one edit.
 NAME = "CARTER LIM"
+
+
+def missing(text: str) -> list[str]:
+    """The characters in `text` this set cannot draw, in the order they appear."""
+    seen = []
+    for char in text:
+        if char not in GLYPHS and char not in seen:
+            seen.append(char)
+    return seen
+
+
+def coverage() -> dict:
+    """What the set can set, per character, in cap units — the manifest the
+    build writes and the check reads, so neither has to parse the other's
+    language."""
+    out = {}
+    for char, glyph in GLYPHS.items():
+        if not glyph:
+            out[char] = {"polylines": 0, "points": 0, "width": 0.0}
+            continue
+        lo, hi = _ink(char)
+        out[char] = {
+            "polylines": len(glyph),
+            "points": sum(len(p) for p in glyph),
+            "width": round(hi - lo, 4),
+        }
+    return out
 
 
 def _ink(char: str) -> tuple[float, float]:

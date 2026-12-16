@@ -37,6 +37,7 @@ board to 13.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import shutil
@@ -53,6 +54,9 @@ import glyphs  # noqa: E402
 import kit  # noqa: E402
 
 OUT = os.path.join(ROOT, "public", "models", "sign-carter-lim.glb")
+# The manifest the check reads: what this set can set, per character. Written
+# every build so it cannot describe an alphabet this file no longer carries.
+MANIFEST = os.path.join(HERE, "sign", "alphabet.json")
 
 CAP = glyphs.CAP            # 6.0 m cap height
 STROKE = glyphs.STROKE      # 0.16 of cap; the delivered bar is 0.83 m
@@ -165,6 +169,39 @@ def polyline(s: kit.Solid, points, width, front, back, closed=False, mat="LIT") 
         j = (i + 1) % n
         a, b = m[i], m[j]
         prism(s, ((a[0], a[1]), (a[2], a[3]), (b[2], b[3]), (b[0], b[1])), front, back, mat)
+
+
+def emit_glyph(s: kit.Solid, char, at_x, at_z, scale, bar, front, back, mat="LIT") -> None:
+    """One character at a place, for the alphabet sheet. Same polyline rules as
+    the name, so the sheet is a picture of what a subtitle would actually be."""
+    for path in glyphs.GLYPHS[char]:
+        pts = [(at_x + x * scale, at_z + z * scale) for x, z in path]
+        if len(pts) < 2:
+            continue
+        closed = len(pts) > 3 and math.dist(pts[0], pts[-1]) < 1e-6
+        if closed:
+            pts = pts[:-1]
+        polyline(s, pts, bar, front, back, closed, mat)
+
+
+def emit_alphabet(s: kit.Solid, columns: int = 8, pitch=(1.15, 1.55)) -> tuple[float, float]:
+    """The whole set on a grid, centred on x 0, for the proof sheet."""
+    text = glyphs.REQUIRED
+    rows = [text[i:i + columns] for i in range(0, len(text), columns)]
+    width = columns * pitch[0] * CAP
+    height = len(rows) * pitch[1] * CAP
+    bar = STROKE * CAP
+    for r, row in enumerate(rows):
+        for c, char in enumerate(row):
+            if char == " ":
+                continue
+            emit_glyph(
+                s, char,
+                -width / 2 + (c + 0.5) * pitch[0] * CAP - 0.36 * CAP,
+                height / 2 - (r + 1) * pitch[1] * CAP + 0.28 * CAP,
+                CAP, bar, -DEPTH, 0.0,
+            )
+    return width, height
 
 
 def emit_name(s: kit.Solid, scale: float = 1.0) -> float:
@@ -325,8 +362,30 @@ def compress() -> None:
             print("  compress:", line.strip())
 
 
+def write_manifest() -> None:
+    """The alphabet, as data, for the check that refuses to accept a sign whose
+    subtitle could not be set."""
+    missing = glyphs.missing(glyphs.REQUIRED)
+    if missing:
+        raise SystemExit(
+            f"✗ the alphabet cannot set {''.join(missing)!r} — REQUIRED is "
+            f"{glyphs.REQUIRED!r} and GLYPHS has {len(glyphs.GLYPHS)} characters"
+        )
+    payload = {
+        "generated_by": "scripts/blender/build_sign.py",
+        "required": glyphs.REQUIRED,
+        "count": len(glyphs.GLYPHS),
+        "glyphs": glyphs.coverage(),
+    }
+    with open(MANIFEST, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=1, sort_keys=True)
+        handle.write(chr(10))
+    print(f"alphabet: {len(glyphs.GLYPHS)} characters, all of {len(glyphs.REQUIRED)} required")
+
+
 def main() -> None:
     reset()
+    write_manifest()
     s = kit.Solid()
     name_width, bar = build_name(s)
     holder_w, holder_bottom = build_holder(s, name_width)

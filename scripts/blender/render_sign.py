@@ -9,6 +9,9 @@ Two different questions, two different frames:
   letters   straight on at 34 m, fov 50 vertical. Not the site's camera — this is
             the sheet that answers "does each glyph read as its letter", which is
             the one thing a triangle count cannot tell you.
+  alphabet  all 39 characters on a grid. The subtitle is Carter's text and will
+            be written after this ships, so the sheet is the proof that the set
+            is a set and not just the eight letters of his name.
   roof      the site's own arithmetic: 149 m, fov 50 vertical, 1440x900. What the
             sign is worth in the shot it was sized for.
   altitude  400 m at the same fov. What survives from the mid descent.
@@ -38,7 +41,7 @@ import kit  # noqa: E402
 
 OUT_DIR = os.path.join(ROOT, "renders", "MEMS-19")
 
-DISTANCES = {"letters": 34.0, "roof": 149.0, "altitude": 400.0}
+DISTANCES = {"letters": 34.0, "roof": 149.0, "altitude": 400.0, "alphabet": 62.0}
 
 
 def options() -> dict:
@@ -53,8 +56,12 @@ def options() -> dict:
 
 def mesh() -> None:
     s = kit.Solid()
-    name_width, _bar = sign.build_name(s)
-    sign.build_holder(s, name_width)
+    view = options()["view"]
+    if view == "alphabet":
+        sign.emit_alphabet(s)
+    else:
+        name_width, _bar = sign.build_name(s)
+        sign.build_holder(s, name_width)
     m = bpy.data.meshes.new("sign")
     m.from_pydata([tuple(v) for v in s.verts], [], s.faces)
     for slot in kit.SLOTS:
@@ -85,7 +92,7 @@ def camera(view: str) -> None:
     cam_data.sensor_height = 24
     cam = bpy.data.objects.new("cam", cam_data)
     bpy.context.scene.collection.objects.link(cam)
-    target = Vector((0.0, 0.0, 2.2))
+    target = Vector((0.0, 0.0, -1.5 if view == "alphabet" else 2.2))
     cam.location = (0.0, -distance, target.z)
     cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
     bpy.context.scene.camera = cam
