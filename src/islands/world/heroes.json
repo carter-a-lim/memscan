@@ -19,7 +19,7 @@
   {
     "slug": "hero-vocaview",
     "name": "VOCAVIEW",
-    "heightM": 420,
+    "heightM": 300,
     "file": "/models/hero-vocaview.glb",
     "position": [
       -310,
