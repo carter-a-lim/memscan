@@ -24,6 +24,8 @@ const BASE = argOf("base", "http://127.0.0.1:5199");
 const ONLY = argOf("only", "");
 const SHEET = argOf("sheet", "landmarks");
 const SHEET_ONLY = args.includes("--sheet-only");
+/** Extra query params for every shot, e.g. --extra facade=0 */
+const EXTRA = argOf("extra", "");
 const W = 1440;
 const H = 900;
 
@@ -72,7 +74,7 @@ page.on("console", (m) => {
 
 const manifest = [];
 for (const shot of shots) {
-  const url = `${BASE}/preview/index.html?${shot.query}`;
+  const url = `${BASE}/preview/index.html?${shot.query}${EXTRA ? `&${EXTRA}` : ""}`;
   await page.goto(url, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => window.__ready === true || window.__error, null, { timeout: 180000 });
   const err = await page.evaluate(() => window.__error ?? null);

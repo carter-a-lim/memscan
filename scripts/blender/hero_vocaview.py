@@ -65,9 +65,9 @@ def build(spec: dict):
             z = z0 + (z1 - z0) * (k + 0.5) / n
             s.band("-y", -w - 1.0, w + 1.0, -d, d, z, 1.0, 1.0, dark)
             s.band("+x", -w, w, -d - 1.0, d + 1.0, z, 1.0, 1.0, dark)
-        s.piers("-y", -w + 2.0, w - 2.0, -d, d, z0 + 2, z1 - 2, max(3, int(round(w / (kit.BAY * 4)))), 1.0, 0.9, mat)
+        s.piers("-y", -w + 2.0, w - 2.0, -d, d, z0 + 2, z1 - 2, max(3, int(round(w / (kit.BAY * 6)))), 1.0, 0.9, mat)
         s.ring(-w, w, -d, d, z1 - 1.8, 1.8, 1.6, dark)
-        kit.cladding(s, -w, w, -d, d, z0 + 3, z1 - 3, mat)
+        kit.cladding(s, -w, w, -d, d, z0 + 3, z1 - 3, dark, floors=3, lit_every=5, faces=("-y", "+x"))
 
     # -- the bracing: three bays of X, proud of the front face ---------------
     brace_z0, brace_z1 = ph + 6.0, lower_top - 6.0

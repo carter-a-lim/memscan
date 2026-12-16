@@ -59,9 +59,9 @@ def build(spec: dict):
             for sy in (-1, 1):
                 s.box((cx + sx * (w - 1.0), sy * (d - 1.0), (z0 + z1) / 2), (2.2, 2.2, z1 - z0), mat)
         s.ring(cx - w, cx + w, -d, d, z1 - 1.8, 1.8, 1.5, dark)
-        kit.cladding(s, cx - w, cx + w, -d, d, z0 + 3, z1 - 3, mat)
+        kit.cladding(s, cx - w, cx + w, -d, d, z0 + 3, z1 - 3, dark, floors=3, lit_every=4, faces=("-y",))
         s.piers("-y", cx - w + 1.5, cx + w - 1.5, -d, d, z0 + 2, z1 - 2,
-                max(3, int(round(w / 7.0))), 0.9, 0.8, mat)
+                max(3, int(round(w / 10.0))), 0.9, 0.9, mat)
 
     # -- the lit core in the gap, and the skybridges ------------------------
     core_x, core_w = 0.0, 9.0

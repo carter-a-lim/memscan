@@ -59,8 +59,8 @@ def build(spec: dict):
         mat = fam if i % 2 == 0 else dark
         s.box((0, 0, (z + z1) / 2), (w * 2, d * 2, z1 - z), mat)
         s.ring(-w, w, -d, d, z1 - 1.8, 1.8, 1.4, dark)
-        kit.cladding(s, -w, w, -d, d, z + 2, z1 - 2, mat, every=15.6, lit_every=2)
-        s.piers("-y", -w + 2, w - 2, -d, d, z + 1, z1 - 1, max(3, int(round(w / 8.0))), 0.9, 0.8, mat)
+        kit.cladding(s, -w, w, -d, d, z + 2, z1 - 2, mat, floors=3, lit_every=3, faces=("-y", "+x"))
+        s.piers("-y", -w + 2, w - 2, -d, d, z + 1, z1 - 1, max(3, int(round(w / 14.0))), 0.9, 0.9, mat)
         # A terrace rail on every setback, and a gantry on the second.
         s.ring(-w, w, -d, d, z1, 0.9, 0.7, dark)
         if i == 1:

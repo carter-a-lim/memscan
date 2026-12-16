@@ -70,7 +70,7 @@ def build(spec: dict):
                 s.box_rot((sx * (w - 1.2), sy * (d - 1.2), z + hh / 2), (2.4, 2.4, hh - 4.8), turn, fam)
         # Banded curtain wall on the face nearest the camera, unrotated so the
         # bands stay horizontal (a band is a floor; a floor is level).
-        kit.cladding(s, -w * 0.82, w * 0.82, -d * 0.92, d * 0.55, z + 4, z + hh - 4, fam)
+        kit.cladding(s, -w * 0.82, w * 0.82, -d * 0.92, d * 0.55, z + 4, z + hh - 4, fam, floors=3, lit_every=4, faces=("-y", "+x"))
         # Vertical mullion piers on the turned face, and the plate's own
         # service risers: at 380 m the turn is a silhouette, the piers are the
         # texture that says the plate is a building.

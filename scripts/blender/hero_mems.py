@@ -74,19 +74,13 @@ def build(spec: dict):
             for sy in (-1, 1):
                 s.box((sx * (w / 2 - 0.6), sy * (d / 2 - 0.6), (z0 + z1) / 2),
                       (3.0, 3.0, z1 - z0), dark)
-        # Megabands every eight floors on the two faces the 380 m camera sees.
-        n = max(2, int(round((z1 - z0) / (kit.FLOOR * 8))))
-        for k in range(n):
-            z = z0 + (z1 - z0) * (k + 0.5) / n
-            s.band("-y", -w / 2 - 1.0, w / 2 + 1.0, -d / 2, d / 2, z, 1.1, 0.9, dark)
-            s.band("+x", -w / 2, w / 2, -d / 2 - 1.0, d / 2 + 1.0, z, 1.1, 0.9, dark)
         # Piers on the front, every bay-and-a-half.
         s.piers("-y", -w / 2 + 3.0, w / 2 - 3.0, -d / 2, d / 2, z0 + 2, z1 - 2,
-                max(2, int(round(w / (kit.BAY * 6)))), 1.2, 0.8, family)
+                max(2, int(round(w / (kit.BAY * 8)))), 1.3, 0.9, dark)
         # Cornice at the top of the volume.
         s.ring(-w / 2, w / 2, -d / 2, d / 2, z1 - 2.2, 2.2, 1.4, dark)
         # The model's own banded curtain wall, on the two faces the camera sees.
-        kit.cladding(s, -w / 2, w / 2, -d / 2, d / 2, z0 + 3, z1 - 3, family, every=31.2)
+        kit.cladding(s, -w / 2, w / 2, -d / 2, d / 2, z0 + 3, z1 - 3, dark, floors=3, lit_every=5, faces=("-y",))
         # A gantry on the front terrace edge, and the wall's service kit.
         if i < 2:
             s.gantry("-y", -w * 0.34, w * 0.34, -d / 2, z1 - 8.0, 2.0)

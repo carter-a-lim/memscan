@@ -221,8 +221,12 @@ function dressMaterials(root: THREE.Object3D) {
     // across many objects and the last draw wins for all of them, which paints
     // a whole tower as one parapet cap. The filler city keeps the shared pair
     // on purpose, because that is what the site itself does.
-    if (name.startsWith("L3")) mesh.material = dbgOn ? latticeProbe(MASS.L3) : massMaterial("rust");
-    else if (name.startsWith("L4")) mesh.material = dbgOn ? latticeProbe(MASS.L4) : massMaterial("violet");
+    // Hero slots mount with the procedural lattice OFF (the integration
+    // contract): the model carries its own wall. ?facade=1 shows the lattice
+    // version, which is how a filler mass is dressed.
+    const noLattice = params.get("facade") !== "1";
+    if (name.startsWith("L3")) mesh.material = dbgOn ? latticeProbe(MASS.L3) : massMaterial("rust", { facade: !noLattice });
+    else if (name.startsWith("L4")) mesh.material = dbgOn ? latticeProbe(MASS.L4) : massMaterial("violet", { facade: !noLattice });
     else if (name.startsWith("LIT")) mesh.material = LIT;
     else if (name.startsWith("RED")) mesh.material = RED;
     else mesh.material = massMaterial("violet");

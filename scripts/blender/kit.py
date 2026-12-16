@@ -299,23 +299,28 @@ def service_kit(s: Solid, rng, x0, x1, y0, y1, z0, z1, sides=("-y",), duct=True)
             s.box((dx, yf + out * 0.75, z1 - 3.0), (3.0, 2.1, 1.2), "L3")
 
 
-def cladding(s: Solid, x0, x1, y0, y1, z0, z1, mat="L3", every=15.6, lit_every=3, both=False) -> None:
-    """A banded curtain wall in geometry: a recessed dark band every four
-    floors, and every third one of those carries a lit sign band.
+def cladding(s: Solid, x0, x1, y0, y1, z0, z1, mat="L3", floors=2, lit_every=4, faces=("-y", "+x")) -> None:
+    """The curtain wall, in geometry: a floor band every `floors` storeys on the
+    faces the camera sees, with a lit sign band every `lit_every` of them.
 
-    The site's shader draws its own window lattice, and at hero scale that
-    lattice is a coin toss (measured in preview/main.ts). A hero that depends
-    on it alone is a blank slab the day it lands; these bands are the model's
-    own read, and they survive either way.
+    This is the model's own read. The site's procedural lattice is off on hero
+    slots (integration contract: facade: false), so a hero has to carry its own
+    wall: a band every two storeys is 7.6 m, which is 8-16 px at the distances
+    the descent actually sees a hero from, and 60 px where the street station
+    stands next to one.
     """
+    every = max(FLOOR * floors, 6.0)
     n = max(1, int(round((z1 - z0) / every)))
     for i in range(n):
         z = z0 + (z1 - z0) * (i + 0.5) / n
-        s.band("-y", x0 + 0.4, x1 - 0.4, y0, y1, z - 0.7, 1.4, 0.45, mat)
+        if "-y" in faces:
+            s.band("-y", x0 + 0.3, x1 - 0.3, y0, y1, z - 0.55, 1.1, 0.7, mat)
+        if "+x" in faces:
+            s.band("+x", x0, x1, y0 + 0.3, y1 - 0.3, z - 0.55, 1.1, 0.7, mat)
+        if "-x" in faces:
+            s.band("-x", x0, x1, y0 + 0.3, y1 - 0.3, z - 0.55, 1.1, 0.7, mat)
         if i % lit_every == 0:
-            s.box(((x0 + x1) / 2, y0 - 0.5, z), ((x1 - x0) * 0.66, 0.4, 0.85), "LIT")
-        if both or i % 2 == 0:
-            s.band("+x", x0, x1, y0 + 0.4, y1 - 0.4, z - 0.7, 1.4, 0.45, mat)
+            s.box(((x0 + x1) / 2, y0 - 0.9, z), ((x1 - x0) * 0.62, 0.45, 0.85), "LIT")
 
 
 def sign_frame(s: Solid, side, x, y, w, h, z=0.0, mat="L3", light=False) -> None:
