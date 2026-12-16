@@ -1,75 +1,373 @@
 import {
   BackSide,
+  Box3,
+  BufferGeometry,
+  Camera,
   Color,
   DataTexture,
   FloatType,
+  Material,
   MeshToonMaterial,
   NearestFilter,
+  Object3D,
   RGBAFormat,
+  Scene,
   ShaderMaterial,
-  Vector3
+  Vector3,
+  WebGLRenderer
 } from "three";
-import { NEON, VALUES } from "./manifest";
+import { NEON, RAMP, VALUES } from "./manifest";
 
-const c = (hex: string) => new Color(hex);
+export type TriBand = [string, string, string];
+export type MassFamily = "rust" | "violet";
 
 /**
- * The banded material: no lights, no textures, three flat values selected by a
- * quantised N.L and one hard rim on the side the light is. Every pixel it emits
- * is one of the eight palette values or one of the four neon lines, which is
- * what keeps a frame inside the spec's value-count gate.
- *
- * L is the spec's light in view space: 20 deg right of centre, 35 deg up.
+ * The one light for the whole descent, fixed in world space: upper-left,
+ * 35 degrees above the horizon, 20 degrees left of centre. The shader
+ * transforms it into view space each vertex, so every mass agrees whichever
+ * way the camera is pitched.
  */
-export function bandedMaterial(bands: [string, string, string], rim: string | null): ShaderMaterial {
-  const [dark, mid, light] = bands.map(c);
-  return new ShaderMaterial({
+const LIGHT = new Vector3(
+  -Math.sin((20 * Math.PI) / 180) * Math.cos((35 * Math.PI) / 180),
+  Math.sin((35 * Math.PI) / 180),
+  Math.cos((20 * Math.PI) / 180) * Math.cos((35 * Math.PI) / 180)
+).normalize();
+export const LIGHT_WORLD = LIGHT.clone();
+
+const C = (hex: string) => new Color(hex);
+
+/** Raw sRGB components, so a ShaderMaterial writes the exact ladder hex. */
+const raw = (hex: string) => {
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  return new Vector3(r, g, b);
+};
+
+const SRGB_GLSL = /* glsl */ `
+  float srgbToLinear1(float c) {
+    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+  }
+  vec3 srgbToLinear(vec3 c) {
+    return vec3(srgbToLinear1(c.r), srgbToLinear1(c.g), srgbToLinear1(c.b));
+  }
+`;
+
+const MASS_VERTEX = /* glsl */ `
+  uniform vec3 uLightWorld;
+  varying vec3 vN;
+  varying vec3 vL;
+  varying float vWorldY;
+  varying float vFogDepth;
+  void main() {
+    vN = normalize(normalMatrix * normal);
+    vL = normalize((viewMatrix * vec4(uLightWorld, 0.0)).xyz);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldY = wp.y;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vFogDepth = -mv.z;
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const MASS_FRAGMENT = /* glsl */ `
+  uniform vec3 uShade;
+  uniform vec3 uBase;
+  uniform vec3 uLight;
+  uniform vec3 uAO;
+  uniform vec3 uInk;
+  uniform vec3 uRim;
+  uniform float uRimOn;
+  uniform float uScreenOn;
+  uniform float uToneBase;
+  uniform float uToneShadow;
+  uniform float uCellRef;
+  uniform float uPxScale;
+  uniform float uToLinear;
+  uniform float uAoOn;
+  uniform float uAoPx;
+  uniform float uObjMinY;
+  uniform float uObjHeight;
+  uniform vec3 uFogColor;
+  uniform float uFogNear;
+  uniform float uFogFar;
+  uniform float uFogOn;
+  varying vec3 vN;
+  varying vec3 vL;
+  varying float vWorldY;
+  varying float vFogDepth;
+  ${SRGB_GLSL}
+  void main() {
+    vec3 n = normalize(vN);
+    vec3 L = normalize(vL);
+    float d = dot(n, L);
+
+    // Hard terminator: three flat steps of the RAMP triple, never smoothed.
+    // Art direction beats physics here. The roof is the light step, the
+    // camera-facing facade is the base step, and the sides split on the fixed
+    // upper-left key (left side base, right side shade). A corner mass seen
+    // from its left therefore reads light roof / base facade / shade flank,
+    // three RAMP faces with no gradient between them.
+    float band;
+    if (n.y > 0.45) band = 2.0;
+    else if (abs(n.z) > 0.55) band = 1.0;
+    else band = d >= 0.04 ? 1.0 : 0.0;
+    vec3 col = band == 2.0 ? uLight : (band == 1.0 ? uBase : uShade);
+
+    // Screen-space Ben-Day: cell fixed in 1440-reference pixels so distance
+    // cannot change the period. Shadow heavy, base light, lit face clean.
+    float dotMask = 0.0;
+    if (uScreenOn > 0.5 && band < 1.5) {
+      float tone = band == 1.0 ? uToneBase : uToneShadow;
+      float cell = uCellRef * uPxScale;
+      vec2 p = gl_FragCoord.xy / cell;
+      vec2 q = vec2(p.x + p.y, p.y - p.x) * 0.70710678118;
+      vec2 f = fract(q) - 0.5;
+      float dist = length(f);
+      float r = 0.68 * sqrt(max(0.0, 1.0 - tone));
+      float aa = 0.3 / cell;
+      dotMask = 1.0 - smoothstep(r - aa, r + aa, dist);
+    }
+    col = mix(col, uInk, dotMask);
+
+    // Flat AO at the object's contact plane: a hard screen-space band at the
+    // bottom of the mass, independent of world units or distance.
+    if (uAoOn > 0.5) {
+      float aoBand = max(
+        min(fwidth(vWorldY) * uAoPx * uPxScale, uObjHeight * 0.16),
+        1e-5
+      );
+      float aoMask = step(vWorldY - uObjMinY, aoBand);
+      if (aoMask > 0.5) col = uAO;
+    }
+
+    // Optional single accent rim on the light side (off by default on masses).
+    if (uRimOn > 0.5) {
+      float edge = 1.0 - abs(n.z);
+      float side = smoothstep(-0.02, 0.28, n.x);
+      col = mix(col, uRim, smoothstep(0.60, 0.86, edge) * side * uRimOn);
+    }
+
+    if (uFogOn > 0.5) {
+      float fogF = smoothstep(uFogNear, uFogFar, vFogDepth);
+      col = mix(col, uFogColor, fogF);
+    }
+
+    if (uToLinear > 0.5) col = srgbToLinear(col);
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+const _box = new Box3();
+
+export interface MassOptions {
+  /** Ben-Day screen on mass faces; off only for deliberately flat props. */
+  screen?: boolean;
+  toneBase?: number;
+  toneShadow?: number;
+  /** Flat contact AO band, in 1440-reference pixels at the object's bottom. */
+  ao?: boolean;
+  aoPx?: number;
+  rim?: string | null;
+  cell?: number;
+}
+
+/** Resolve a family name or RAMP triple to its authoritative ladder steps. */
+function resolveFamily(family: string | TriBand): { key: MassFamily | "custom"; steps: { light: string; base: string; shade: string; ao: string } } | null {
+  if (Array.isArray(family)) {
+    const match = matchRampTriple(family);
+    if (match) return { key: match, steps: RAMP[match === "rust" ? "L3" : "L4"] };
+    return { key: "custom", steps: { light: family[2], base: family[1], shade: family[0], ao: family[0] } };
+  }
+  const key = String(family).toLowerCase();
+  if (key === "rust" || key === "l3") return { key: "rust", steps: RAMP.L3 };
+  if (key === "violet" || key === "l4") return { key: "violet", steps: RAMP.L4 };
+  if (key === "k0" || key === "k1") return { key: key === "k0" ? "rust" : "violet", steps: RAMP[key === "k0" ? "K0" : "K1"] };
+  return null;
+}
+
+function matchRampTriple(bands: TriBand): MassFamily | null {
+  if (!Array.isArray(bands) || bands.length !== 3) return null;
+  const norm = (s: string) => String(s).toUpperCase();
+  const b = bands.map(norm);
+  for (const fam of ["rust", "violet"] as const) {
+    const t = RAMP[fam === "rust" ? "L3" : "L4"];
+    const shade = norm(t.shade);
+    const base = norm(t.base);
+    const light = norm(t.light);
+    if (
+      (b[0] === shade && b[1] === base && b[2] === light) ||
+      (b[0] === light && b[1] === base && b[2] === shade)
+    ) {
+      return fam;
+    }
+  }
+  return null;
+}
+
+function bindMassUniforms(
+  material: ShaderMaterial,
+  opts: MassOptions & { ao?: boolean }
+) {
+  material.userData.registerMass = true;
+  material.onBeforeRender = (
+    renderer: WebGLRenderer,
+    _scene: Scene,
+    _camera: Camera,
+    geometry: BufferGeometry,
+    object: Object3D
+  ) => {
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    if (!geometry.boundingBox) return;
+    _box.copy(geometry.boundingBox).applyMatrix4(object.matrixWorld);
+    material.uniforms.uObjMinY.value = _box.min.y;
+    material.uniforms.uObjHeight.value = Math.max(_box.max.y - _box.min.y, 1e-6);
+    material.uniforms.uToLinear.value = renderer.getRenderTarget() ? 1 : 0;
+    const fog = _scene.fog as { near?: number; far?: number } | null;
+    if (fog && typeof fog.near === "number" && typeof fog.far === "number") {
+      material.uniforms.uFogOn.value = 1;
+      material.uniforms.uFogNear.value = fog.near;
+      material.uniforms.uFogFar.value = fog.far;
+    } else {
+      material.uniforms.uFogOn.value = 0;
+    }
+    const h = renderer.domElement.height || 900;
+    material.uniforms.uPxScale.value = h / 900;
+    void opts;
+  };
+}
+
+/**
+ * The city mass material: RAMP toon triple with a hard terminator, flat
+ * contact AO, and a screen-space Ben-Day screen on shadow and base faces
+ * only. No lights, no textures: every pixel is a ladder hex or ink.
+ */
+export function massMaterial(family: MassFamily | "L3" | "L4" | TriBand, opts: MassOptions = {}): ShaderMaterial {
+  const resolved = resolveFamily(family) ?? { key: "rust" as const, steps: RAMP.L3 };
+  const steps = resolved.steps;
+  const material = new ShaderMaterial({
     uniforms: {
-      uDark: { value: new Vector3(dark.r, dark.g, dark.b) },
-      uMid: { value: new Vector3(mid.r, mid.g, mid.b) },
-      uLight: { value: new Vector3(light.r, light.g, light.b) },
-      uRim: { value: rim ? new Vector3(c(rim).r, c(rim).g, c(rim).b) : new Vector3() },
-      uRimOn: { value: rim ? 1 : 0 }
+      uLightWorld: { value: LIGHT.clone() },
+      uShade: { value: raw(steps.shade) },
+      uBase: { value: raw(steps.base) },
+      uLight: { value: raw(steps.light) },
+      uAO: { value: raw(steps.ao) },
+      uInk: { value: raw(RAMP.INK.base) },
+      uRim: { value: opts.rim ? raw(opts.rim) : new Vector3() },
+      uRimOn: { value: opts.rim ? 1 : 0 },
+      uScreenOn: { value: opts.screen === false ? 0 : 1 },
+      uToneBase: { value: opts.toneBase ?? 0.9 },
+      uToneShadow: { value: opts.toneShadow ?? 0.76 },
+      uCellRef: { value: opts.cell ?? 2.9 },
+      uPxScale: { value: 1 },
+      uToLinear: { value: 0 },
+      uAoOn: { value: opts.ao === false ? 0 : 1 },
+      uAoPx: { value: opts.aoPx ?? 5 },
+      uObjMinY: { value: -1e9 },
+      uObjHeight: { value: 1 },
+      uFogColor: { value: raw(RAMP.S1.base) },
+      uFogNear: { value: 400 },
+      uFogFar: { value: 1700 },
+      uFogOn: { value: 0 }
     },
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      void main() {
-        vN = normalMatrix * normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uDark, uMid, uLight, uRim;
-      uniform float uRimOn;
-      varying vec3 vN;
-      void main() {
-        vec3 n = normalize(vN);
-        vec3 L = normalize(vec3(0.30, 0.55, 0.78));
-        float d = dot(n, L);
-        vec3 col = d > 0.46 ? uLight : (d > 0.04 ? uMid : uDark);
-        // One rim, on the light side, where the surface turns away from the
-        // lens. 1-2 px, never two rims.
-        float edge = 1.0 - abs(n.z);
-        float side = smoothstep(-0.02, 0.28, n.x);
-        col = mix(col, uRim, smoothstep(0.60, 0.86, edge) * side * uRimOn);
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
+    vertexShader: MASS_VERTEX,
+    fragmentShader: MASS_FRAGMENT,
+    toneMapped: false,
+    transparent: false,
+    depthWrite: true
+  });
+  bindMassUniforms(material, opts);
+  return material;
+}
+
+/** True for a material that should receive mass ink and be counted as mass. */
+export function isMassMaterial(material: Material | Material[] | null | undefined): boolean {
+  if (!material) return false;
+  const list = Array.isArray(material) ? material : [material];
+  return list.some((m) => Boolean(m && (m as Material & { userData?: { registerMass?: boolean } }).userData?.registerMass));
+}
+
+const LEGACY_VERTEX = /* glsl */ `
+  uniform vec3 uLightWorld;
+  varying vec3 vN;
+  varying vec3 vL;
+  void main() {
+    vN = normalize(normalMatrix * normal);
+    vL = normalize((viewMatrix * vec4(uLightWorld, 0.0)).xyz);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const LEGACY_FRAGMENT = /* glsl */ `
+  uniform vec3 uDark;
+  uniform vec3 uMid;
+  uniform vec3 uLight;
+  uniform vec3 uRim;
+  uniform float uRimOn;
+  uniform float uToLinear;
+  varying vec3 vN;
+  varying vec3 vL;
+  ${SRGB_GLSL}
+  void main() {
+    vec3 n = normalize(vN);
+    vec3 L = normalize(vL);
+    float d = dot(n, L);
+    vec3 col = d > 0.46 ? uLight : (d > 0.04 ? uMid : uDark);
+    float edge = 1.0 - abs(n.z);
+    float side = smoothstep(-0.02, 0.28, n.x);
+    col = mix(col, uRim, smoothstep(0.60, 0.86, edge) * side * uRimOn);
+    if (uFogOn > 0.5) {
+      float fogF = smoothstep(uFogNear, uFogFar, vFogDepth);
+      col = mix(col, uFogColor, fogF);
+    }
+
+    if (uToLinear > 0.5) col = srgbToLinear(col);
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+/**
+ * The banded material. Given a RAMP mass triple it returns the full register
+ * mass material; the hero prop palette keeps the flat three-step band shader
+ * with an optional single rim (never screened: it is windows, frames, signs).
+ */
+export function bandedMaterial(bands: TriBand, rim: string | null): ShaderMaterial {
+  const family = matchRampTriple(bands);
+  if (family) return massMaterial(family, { rim });
+  const [dark, mid, light] = bands.map(raw);
+  const material = new ShaderMaterial({
+    uniforms: {
+      uLightWorld: { value: LIGHT.clone() },
+      uDark: { value: dark },
+      uMid: { value: mid },
+      uLight: { value: light },
+      uRim: { value: rim ? raw(rim) : new Vector3() },
+      uRimOn: { value: rim ? 1 : 0 },
+      uToLinear: { value: 0 }
+    },
+    vertexShader: LEGACY_VERTEX,
+    fragmentShader: LEGACY_FRAGMENT,
     toneMapped: false,
     transparent: true,
     depthWrite: true
   });
+  material.onBeforeRender = (renderer: WebGLRenderer) => {
+    material.uniforms.uToLinear.value = renderer.getRenderTarget() ? 1 : 0;
+  };
+  return material;
 }
 
 /**
  * The alternative: MeshToonMaterial with a three-texel gradient map holding the
- * same palette values in linear space. One directional light, no ambient — a
- * backlit painting means the near faces are silhouettes anyway.
+ * same palette values in linear space. RAMP mass triples resolve to the
+ * register shader instead; hero bands keep the gradient-map path.
  */
-export function toonMaterial(bands: [string, string, string]): MeshToonMaterial {
+export function toonMaterial(bands: TriBand): Material {
+  const family = matchRampTriple(bands);
+  if (family) return massMaterial(family);
   const texels = new Float32Array(3 * 4);
   bands.forEach((hex, i) => {
-    const col = c(hex);
+    const col = C(hex);
     texels[i * 4 + 0] = col.r;
     texels[i * 4 + 1] = col.g;
     texels[i * 4 + 2] = col.b;
@@ -96,8 +394,8 @@ export function toonMaterial(bands: [string, string, string]): MeshToonMaterial 
  * no outline at all. Radially dilated back faces give one clean silhouette.
  */
 export function hullMaterial(thickness: { value: number }): ShaderMaterial {
-  return new ShaderMaterial({
-    uniforms: { uThickness: thickness },
+  const material = new ShaderMaterial({
+    uniforms: { uThickness: thickness, uToLinear: { value: 0 } },
     vertexShader: /* glsl */ `
       uniform float uThickness;
       void main() {
@@ -110,21 +408,31 @@ export function hullMaterial(thickness: { value: number }): ShaderMaterial {
       }
     `,
     fragmentShader: /* glsl */ `
-      void main() { gl_FragColor = vec4(0.0196, 0.0078, 0.0392, 1.0); }
+      uniform float uToLinear;
+      ${SRGB_GLSL}
+      void main() {
+        vec3 c = vec3(0.0196, 0.0078, 0.0392);
+        if (uToLinear > 0.5) c = srgbToLinear(c);
+        gl_FragColor = vec4(c, 1.0);
+      }
     `,
     side: BackSide,
     toneMapped: false,
     depthWrite: true
   });
+  material.onBeforeRender = (renderer: WebGLRenderer) => {
+    material.uniforms.uToLinear.value = renderer.getRenderTarget() ? 1 : 0;
+  };
+  return material;
 }
 
 /** Palette shorthand for the hero set: dark face, lit face, fill. */
 export const HERO_BANDS = {
-  window: [VALUES.K0, VALUES.K1, VALUES.L3] as [string, string, string],
-  frame: [VALUES.K0, VALUES.K0, VALUES.K1] as [string, string, string],
-  sill: [VALUES.K0, VALUES.K1, VALUES.L3] as [string, string, string],
-  door: [VALUES.K0, VALUES.K0, VALUES.K1] as [string, string, string],
-  sign: [VALUES.K0, VALUES.K0, VALUES.K0] as [string, string, string]
+  window: [VALUES.K0, VALUES.K1, VALUES.L3] as TriBand,
+  frame: [VALUES.K0, VALUES.K0, VALUES.K1] as TriBand,
+  sill: [VALUES.K0, VALUES.K1, VALUES.L3] as TriBand,
+  door: [VALUES.K0, VALUES.K0, VALUES.K1] as TriBand,
+  sign: [VALUES.K0, VALUES.K0, VALUES.K0] as TriBand
 };
 
 export const RIM = {
@@ -132,5 +440,11 @@ export const RIM = {
   frame: NEON.cyan,
   sill: NEON.sodium,
   door: NEON.cyan,
-  sign: null
+  sign: null as string | null
 };
+
+/** The mass ladder, exported so callers can build RAMP-ruled materials by name. */
+export const MASS_RAMP = {
+  rust: RAMP.L3,
+  violet: RAMP.L4
+} as const;
