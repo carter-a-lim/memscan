@@ -1,0 +1,36 @@
+/*
+ * The story: a storefront's copy, one picture, one fact.
+ *
+ * The measure is the contract's 46ch and the rhythm is one gap, so the three
+ * paragraphs keep their 0.9em whether they are Carter's sentences or the
+ * TODO(carter) notes standing in for them, and the photograph takes its place
+ * in the same rhythm between the first and the second. No boxes: the picture
+ * frame is the shell's, the rule above the fact is the shell's.
+ */
+
+.story {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9em;
+  max-width: 46ch;
+  animation: story-in 200ms var(--pnl-ease) both;
+}
+
+.story-p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+@keyframes story-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

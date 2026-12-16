@@ -1,0 +1,86 @@
+/*
+ * The bio: three lines off the wrist, in the air.
+ *
+ * The panel's fixed furniture — head, body padding, border — already spends about
+ * 86 px of the surface before a single line is drawn, so this file is a height
+ * budget, not a layout: three rows, 2 px of breathing room each, hairlines doing
+ * the separating, and a 2 × 12 cyan mark in the gutter. A written row is one
+ * 15 px / 1.4 line box; the whole thing stays clear of 170 px at 1440 × 900.
+ *
+ * No new colour: the mark is the panel's cyan and the rules are the panel's hair.
+ * No entrance on the container — the shell owns the panel's own motion — only one
+ * 200 ms fade per row, gone entirely under reduced motion.
+ */
+
+.bio {
+  --bio-mark: 2px;
+  --bio-mark-h: 12px;
+  --bio-gutter: 12px;
+  --bio-pad: 2px;
+
+  margin: 0;
+  padding: 0;
+  max-width: 46ch;
+  list-style: none;
+}
+
+.bio-row {
+  position: relative;
+  padding: var(--bio-pad) 0 var(--bio-pad) var(--bio-gutter);
+  /* One line box for every row, written or owed, so the surface does not change
+     height the day Carter fills a line in. */
+  line-height: 1.4;
+  animation: bio-in 200ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+.bio-row + .bio-row {
+  border-top: 1px solid var(--pnl-hair);
+}
+
+.bio-row:nth-child(2) {
+  animation-delay: 40ms;
+}
+
+.bio-row:nth-child(3) {
+  animation-delay: 80ms;
+}
+
+/* The mark is the row's, not the line's: the same block whether the line is
+   written or owed, so the three rows read as one instrument. It is a
+   pseudo-element so an unwritten row's markup is the placeholder alone. */
+.bio-row::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: var(--bio-mark);
+  height: var(--bio-mark-h);
+  margin-top: calc(var(--bio-mark-h) / -2);
+  background: var(--pnl-cyan);
+}
+
+.bio-text {
+  margin: 0;
+  max-width: 46ch;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--pnl-paper);
+  overflow-wrap: anywhere;
+}
+
+@keyframes bio-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bio-row {
+    animation: none;
+  }
+}

@@ -80,8 +80,8 @@ const LINKS: PanelLink[] = [
 /** What the site itself is built with; the versions are the declared ranges. */
 const WHAT: Record<string, string> = {
   astro: "the site",
-  react: "one reading surface",
-  "react-dom": "one reading surface",
+  react: "the surface, as components",
+  "react-dom": "mounting it in the page",
   "@react-three/fiber": "the city, as react",
   three: "the city, as geometry",
   postprocessing: "ink and halftone",

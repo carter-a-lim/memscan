@@ -53,11 +53,15 @@ export function Out({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-/** A frame held for an image, with the note saying what belongs in it. */
-export function Shot({ note, wide = false }: { note: string; wide?: boolean }) {
+/**
+ * A frame for an image: held empty, with the note saying what belongs in it,
+ * until Carter's own photograph exists. The moment it does, the same frame
+ * carries it and the note goes away — the layout never learns a second shape.
+ */
+export function Shot({ note, src = null, wide = false }: { note: string; src?: string | null; wide?: boolean }) {
   return (
     <figure className={wide ? "pnl-shot pnl-shot--wide" : "pnl-shot"}>
-      <Todo note={note} />
+      {src ? <img className="pnl-shot-img" src={src} alt={note} loading="lazy" decoding="async" /> : <Todo note={note} />}
     </figure>
   );
 }

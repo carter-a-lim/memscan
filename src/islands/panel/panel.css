@@ -255,6 +255,13 @@
   aspect-ratio: 16 / 9;
 }
 
+.pnl-shot-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 /* ------------------------------------------------------------------ tabs */
 
 .pnl-tabs {
@@ -306,7 +313,7 @@
   right: auto;
   bottom: 24px;
   left: 24px;
-  width: min(340px, calc(100vw - 48px));
+  width: min(380px, calc(100vw - 48px));
   border: 1px solid var(--pnl-hair);
   clip-path: polygon(0 0, calc(100% - var(--pnl-cut)) 0, 100% var(--pnl-cut), 100% 100%, 0 100%);
 }
@@ -380,8 +387,12 @@
 /* ------------------------------------------------------- reduced motion */
 
 @media (prefers-reduced-motion: reduce) {
+  /* `base.css` sets a universal 1 ms duration with `!important` for reduced
+     motion, so the surface's own opt-out has to carry the same weight or the
+     panel keeps a 1 ms fade, which the spec calls no fade at all. */
   .pnl {
-    animation: none;
+    animation: none !important;
+    transition: none !important;
   }
 
   .pnl *,
