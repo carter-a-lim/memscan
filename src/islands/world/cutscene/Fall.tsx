@@ -26,7 +26,6 @@ const block = mass("L4", { facade: false });
 const ledge = mass("L3");
 const cellMat = mass("L3", { screen: false });
 const litA = emitter(NEON.sodium);
-const litB = emitter(RAMP.S2.light);
 const litC = emitter(NEON.cyan);
 
 const z0 = DECK.z1 - 4;
@@ -39,6 +38,11 @@ const y1 = -6;
  * the dark field is a mass, so the ink pass scores it, and one cell in nine is
  * an emitter, because everything bright on this site emits. The shader's own
  * lattice draws ten-metre floors, which at this distance reads as three slabs.
+ *
+ * Two in nine, not five: with most of the cells lit the face read as confetti at
+ * 30 m and the figure stopped reading against it. The wall's light is carried by
+ * the belts below instead, which is the rhythm the lock had, and only ladder
+ * accents emit — the plum field was drawn as light and read as neither.
  */
 const CELLS = (() => {
   const cols = Math.floor((z1 - z0) / WALL.cell.w);
@@ -57,15 +61,13 @@ const CELLS = (() => {
 })();
 
 const darkCells = CELLS.filter((c) => !c.lit);
-const litA_cells = CELLS.filter((c) => c.lit === 1 || c.lit === 5);
-const litB_cells = CELLS.filter((c) => c.lit === 3 || c.lit === 7);
+const litA_cells = CELLS.filter((c) => c.lit === 1);
 const litC_cells = CELLS.filter((c) => c.lit === 4);
 
 function Cells() {
   const geo = useMemo(() => new BoxGeometry(0.12, WALL.cell.h * 0.62, WALL.cell.w * 0.74), []);
   const dark = useRef<InstancedMesh | null>(null);
   const litA_r = useRef<InstancedMesh | null>(null);
-  const litB_r = useRef<InstancedMesh | null>(null);
   const litC_r = useRef<InstancedMesh | null>(null);
   useLayoutEffect(() => {
     const dummy = new Object3D();
@@ -80,7 +82,6 @@ function Cells() {
     };
     place(dark.current, darkCells);
     place(litA_r.current, litA_cells);
-    place(litB_r.current, litB_cells);
     place(litC_r.current, litC_cells);
     void new Matrix4();
   }, [geo]);
@@ -88,13 +89,16 @@ function Cells() {
     <>
       <instancedMesh ref={dark} args={[geo, cellMat, darkCells.length]} frustumCulled={false} />
       <instancedMesh ref={litA_r} args={[geo, litA, litA_cells.length]} frustumCulled={false} />
-      <instancedMesh ref={litB_r} args={[geo, litB, litB_cells.length]} frustumCulled={false} />
       <instancedMesh ref={litC_r} args={[geo, litC, litC_cells.length]} frustumCulled={false} />
     </>
   );
 }
 
-/** Ledges every four cells: one batched call of flat values. */
+/**
+ * Ledges every four cells, and they are the wall's light: in the lock a lit belt
+ * passed diagonally every storey-belt, and that streak is what reads as speed.
+ * A flat dark belt left the face as an unlit slab with confetti windows on it.
+ */
 const LEDGES = (() => {
   const out: Box[] = [];
   for (let y = y0 + WALL.cell.h * 4; y < y1; y += WALL.cell.h * 4) {
@@ -105,7 +109,7 @@ const LEDGES = (() => {
       w: 1.0,
       h: 0.34,
       d: z1 - z0,
-      color: RAMP.L3.light
+      color: NEON.sodium
     });
   }
   // The avenue's kerb lines, so the crash has a street under it and not just a
