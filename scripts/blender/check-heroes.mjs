@@ -14,8 +14,10 @@ const root = process.cwd();
 const slotsFile = path.join(root, "src/islands/world/heroes.json");
 const slots = JSON.parse(readFileSync(slotsFile, "utf8"));
 const SLOTS = ["L3", "L4", "LIT", "RED"];
-const BUDGET_GLB = 200 * 1024;
-const BUDGET_TOTAL = 700 * 1024;
+// Wave 1 cap, raised by the Captain 2026-12-16: 220 KiB per hero and
+// five heroes per set; the dist ceiling is paid at integration.
+const BUDGET_GLB = 220 * 1024;
+const BUDGET_TOTAL = 5 * BUDGET_GLB;
 
 function glbJson(file) {
   const buf = readFileSync(file);
