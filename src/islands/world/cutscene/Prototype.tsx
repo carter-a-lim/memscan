@@ -40,6 +40,7 @@ import { Fall } from "./Fall";
 import { NameSign } from "./NameSign";
 import { Roof } from "./Roof";
 import { RoofDetail } from "./RoofDetail";
+import { Bare } from "./Bare";
 import { SideStreet } from "./SideStreet";
 import { ORIGIN_Z, SET_SCALE, STREET } from "./frame";
 import { live } from "./live";
@@ -94,14 +95,25 @@ function FogAerial() {
 
 /** The set: authored in cutscene metres, scaled once, standing at the deck. */
 function Set() {
+  // `?bare=1` swaps the authored set for boxes: the film's staging with nothing
+  // dressed on it, for judging the camera while the motion is still moving. The
+  // camera, the body and the clock are identical in both — this is a scene swap,
+  // not a second opinion about motion.
+  const bare = typeof window !== "undefined" && new URLSearchParams(window.location.search).has("bare");
   return (
     <group position={[0, STREET * SET_SCALE, ORIGIN_Z]} scale={SET_SCALE} name="cutscene-set">
-      <Roof />
-      <RoofDetail />
-      <NameSign />
-      <Fall />
-      <Crash />
-      <SideStreet />
+      {bare ? (
+        <Bare />
+      ) : (
+        <>
+          <Roof />
+          <RoofDetail />
+          <NameSign />
+          <Fall />
+          <Crash />
+          <SideStreet />
+        </>
+      )}
       <Host />
     </group>
   );

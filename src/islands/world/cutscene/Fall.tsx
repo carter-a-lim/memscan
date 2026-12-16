@@ -72,8 +72,15 @@ const z1 = 158;
 const SHAFT = { x0: -15, x1: 3 };
 const tone = (x: number, c: number, r: number): "dark" | "a" | "c" => {
   if (x > SHAFT.x0 && x < SHAFT.x1) {
-    const k = (c * 5 + r * 7) % 9;
-    return k < 4 ? (k % 2 === 0 ? "a" : "c") : "dark";
+    // Rhythmic, not scattered: a two-storey lit band every six floors, every
+    // other bay lit inside it. That is one cell in six, and it reads as a lit
+    // stack rather than as noise — the scattered version at four in nine was the
+    // confetti. It is a silhouette device standing in for a built facade, and a
+    // temporary one: MEMS-24 owns what this face should look like.
+    const band = r % 6 < 2;
+    const bay = c % 2 === 0;
+    if (!band || !bay) return "dark";
+    return r % 12 === 0 ? "a" : "c";
   }
   const lit = (c * 7 + r * 13) % 9;
   return lit === 1 ? "a" : lit === 4 ? "c" : "dark";

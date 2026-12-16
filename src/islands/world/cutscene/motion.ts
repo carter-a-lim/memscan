@@ -44,7 +44,6 @@ export const CUT_FRAMES: number[] = [1393, 1669];
 /** One frame, one map: `frame.ts` owns the geometry and the transform. */
 import { ALLEY, DECK, EYE, ORIGIN_Z, PARAPET, SET_SCALE, SIGN, STREET, worldFrame } from "./frame";
 import { guard } from "./pan";
-import { edgePath, EDGE, type EdgeOpts } from "./handoff";
 export { ALLEY, DECK, EYE, ORIGIN_Z, PARAPET, SET_SCALE, SIGN, STREET, worldFrame };
 
 /* ------------------------------------------------------------- the timeline */
@@ -371,7 +370,7 @@ export function fallBody(u: number): V3 {
  * second inside the tower. He goes over because he jumps over.
  */
 export function filmBody(t: number): V3 {
-  if (t < BAND.fall) {
+  if (t < BAND.watch) {
     const p = clamp(t - RUN.tEnd, 0, BAND.watch - RUN.tEnd);
     const off = ACROSS(clamp((p - 1.15) / 0.35));
     return [RUN.x, 0.3 * off, RUN.z0 + RUN.dist + 2.1 * off];
@@ -379,16 +378,59 @@ export function filmBody(t: number): V3 {
   return fallBody(fallU(t));
 }
 
-/** The hand-off's options: this film's release, its body, and this film's rig. */
-const EDGE_OPTS: Partial<EdgeOpts> = {
-  runEnd: RUN.tEnd,
-  jump: RUN.jump - 0.12 + 0.12,
-  stepOff: BAND.watch - (RUN.jump + 0.12) + 0.12,
-  span: SPAN.fall,
-  crashAt: BAND.crash,
-  ride,
-  body: filmBody
+/**
+ * The hand-off, as one continuous move: his eye, then the rig, 2.4 s of it.
+ *
+ * Two things make it a move rather than a cut. The blend starts and ends at rest,
+ * so position and velocity are continuous at both ends — at 9.700 the camera is
+ * exactly his eye in a head that has just stopped, and at 12.10 it is exactly the
+ * rig, moving at exactly the rig's own speed. And the view is interpolated as a
+ * *direction* (a slerp), never as a look-at point: the two points are 140 degrees
+ * apart and a point blend passes through his body on the way, which flips the
+ * view in a single frame. That was worth measuring — it read as a 26 deg jump at
+ * frame 680 in the first version of this move.
+ */
+const RELEASE = BAND.watch;
+const PULL = 2.4;
+
+const norm = (v: V3): V3 => {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
 };
+
+/** Directions, interpolated on the sphere. Stable where a point blend is not. */
+function slerp3(a: V3, b: V3, s: number): V3 {
+  const d = Math.min(1, Math.max(-1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]));
+  const th = Math.acos(d);
+  if (th < 1e-4) return a;
+  const sa = Math.sin((1 - s) * th) / Math.sin(th);
+  const sb = Math.sin(s * th) / Math.sin(th);
+  return [a[0] * sa + b[0] * sb, a[1] * sa + b[1] * sb, a[2] * sa + b[2] * sb];
+}
+
+function handShot(time: number, cut: boolean, drift: { roll: number }): Shot {
+  const body = filmBody(time);
+  const eye = gazeAt(body, clamp((time - RUN.tEnd - 1.15) / 0.35));
+  if (time < RELEASE) {
+    return { pos: addDrift(eye.pos, time), look: eye.look, fov: 50, roll: drift.roll * 0.6, pose: "hide", body, cut };
+  }
+  const rig = ride(body);
+  const u = clamp((time - RELEASE) / PULL);
+  const s = u * u * (3 - 2 * u);
+  const pos = mix3(eye.pos, rig.pos, s);
+  const dir = slerp3(norm(sub(eye.look, eye.pos)), norm(sub(rig.look, rig.pos)), s);
+  return {
+    pos: addDrift(pos, time),
+    look: add(pos, mul(dir, 10)),
+    fov: 50,
+    roll: drift.roll * (0.6 + 0.4 * s),
+    // He is not drawn while the lens is inside him; the star clip is pinned to
+    // absolute time, so it is at the right second when the picture first shows him.
+    pose: u > 0.22 ? "fall" : "hide",
+    body,
+    cut
+  };
+}
 
 /** 0..1 through the held fall, from the film clock. */
 export const fallU = (t: number) => clamp((t - BAND.watch) / SPAN.fall);
@@ -445,9 +487,13 @@ export function shotAt(t: number): Shot {
     const seen = 0;
     const bodyZ = RUN.z0 + bod.s;
     const chest: V3 = [RUN.x, 1.1, bodyZ];
+    // The lens is his eyes, so the look is where he is going: straight down the
+    // deck, with the glance on it. The old convergence on his chest is gone — he
+    // is not in the picture, and those two terms were what turned the camera 25
+    // degrees at the band boundary, which is a cut without a cut.
     const aheadLook: V3 = [
-      eye[0] + Math.sin(yaw) * ahead - 5 * arrive * (1 - turned),
-      EYE - 0.26 + ahead * Math.tan(rad(pitchOff)) - 2.4 * arrive * (1 - turned),
+      eye[0] + Math.sin(yaw) * ahead,
+      EYE - 0.26 + ahead * Math.tan(rad(pitchOff)),
       RUN.z0 + s + Math.cos(yaw) * ahead
     ];
     return {
@@ -465,7 +511,7 @@ export function shotAt(t: number): Shot {
   // then it leaves his head as one continuous move (`handoff.ts`). The body is
   // this file's and is handed in, so the camera cannot disagree with what it is
   // riding.
-  if (time < BAND.fall) return edgePath(time, EDGE_OPTS);
+  if (time < BAND.fall) return handShot(time, cut, drift);
   // 5 — the crash: its own key table, on cosine interpolation, with the creep of
   // a held shot and the lens taking the floor.
   if (time < BAND.crash) {
