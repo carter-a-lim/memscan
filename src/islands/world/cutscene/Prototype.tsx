@@ -107,6 +107,10 @@ function Set() {
 }
 
 function World() {
+  // The rain field is sized in screen heights, so it takes the frame's own aspect.
+  // 1440×900 is 1.6 and this was a constant, which meant the capture size was right
+  // by luck and every other width drew a field for a frame it was not in.
+  const aspect = useThree((state) => state.size.width / state.size.height);
   return (
     <>
       <FogAerial />
@@ -114,7 +118,7 @@ function World() {
       <Overpass />
       <Traffic />
       <Signs />
-      <Rain aspect={1.6} />
+      <Rain aspect={aspect} />
       {<Deferred>{<HeroModels />}</Deferred>}
       <Ground />
       <FarCity />
