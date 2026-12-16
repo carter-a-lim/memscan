@@ -168,7 +168,15 @@ html[data-mode="descent"] .poster figcaption {
 html[data-mode="stacked"] .poster {
   position: static;
   display: block;
-  padding: clamp(24px, 5vw, 56px) var(--gut) 0;
+  /* The descent's poster is a fixed window behind the canvas; the stacked
+     document's is a figure in the flow. Without this the figure keeps the
+     100vh window and leaves a screen of dead space under the still. */
+  height: auto;
+  /* The still is the one thing allowed to be wider than the measure: a hero
+     image above a column is a hierarchy, not a misalignment. */
+  width: min(100% - 2 * var(--gut), 62rem);
+  margin-inline: auto;
+  padding: clamp(24px, 5vw, 56px) 0 0;
 }
 
 .poster img {
@@ -274,7 +282,7 @@ html[data-mode="descent"] .spine {
 html[data-mode="stacked"] .masthead,
 html[data-mode="stacked"] .spine,
 html[data-mode="stacked"] .site-foot {
-  width: min(100% - 2 * var(--gut), calc(33rem + 4.5rem + 2rem));
+  width: min(100% - 2 * var(--gut), calc(33rem + 2rem + 1.5rem));
   margin-inline: auto;
 }
 
@@ -293,8 +301,8 @@ html[data-mode="stacked"] .site-foot {
 
 html[data-mode="stacked"] .station {
   display: grid;
-  grid-template-columns: 4.5rem minmax(0, 33rem);
-  gap: 2rem;
+  grid-template-columns: 2rem minmax(0, 33rem);
+  gap: 1.5rem;
   align-items: start;
   padding: clamp(44px, 7vw, 88px) 0;
 }

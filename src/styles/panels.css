@@ -98,6 +98,7 @@ html[data-mode="stacked"] .station-no {
   position: static;
   transform: none;
   writing-mode: vertical-rl;
+  justify-self: end;
   padding-top: 6px;
   font-size: 11px;
   font-weight: 700;
@@ -299,6 +300,7 @@ html[data-mode="stacked"] .station-no {
 
   html[data-mode="stacked"] .station-no {
     writing-mode: horizontal-tb;
+    justify-self: start;
     padding-top: 0;
     letter-spacing: 0.3em;
   }
