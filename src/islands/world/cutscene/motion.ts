@@ -389,8 +389,8 @@ function ride(body: V3): { pos: V3; look: V3 } {
      * the wall's normal, at his own height and the camera's own x, which leaves
      * him off centre by `SIDE` — and that off-centre profile is the shot.
      */
-    pos: [body[0] + SIDE, body[1] + RIDE_DY, DECK.z1 + RIDE_Z],
-    look: [body[0] + SIDE, body[1] + RIDE_DY - 0.05, DECK.z1]
+    pos: [body[0] + SIDE, body[1] + RIDE_DY, body[2] + RIG_Z_REL],
+    look: add([body[0] + SIDE, body[1] + RIDE_DY, body[2] + RIG_Z_REL], mul(DIR_RIG, 10))
   };
 }
 
@@ -487,10 +487,33 @@ const FALL_FP = 1.10;
 /** Seconds of the sideways step out to his side. */
 const EXIT = 1.20;
 /** Metres to his side, in the riding shot. */
+/**
+ * The riding shot, as a rigid offset from his own body: `SIDE` metres to his
+ * side, `RIG_Z_REL` metres out toward the street from him, `RIDE_DY` above his
+ * chest. Rigid because the pair has to fall together — a camera defined from the
+ * wall instead of from him drifts relative to him as he drifts, and that drift is
+ * one more axis starting and stopping.
+ */
 const SIDE = 2.2;
-/** Metres off the face, and how far above him the lens rides. */
-const RIDE_Z = 9.5;
+const RIG_Z_REL = 4.5;
 const RIDE_DY = 0.15;
+/** The rig's radius and heading about his own vertical line. */
+const R_END = Math.hypot(SIDE, RIG_Z_REL);
+const TH_END = Math.atan2(SIDE, RIG_Z_REL);
+/**
+ * Quintic smootherstep: zero first *and* second derivative at both ends. Every
+ * move that has to hand over without a step uses this one curve, which is the
+ * whole of the "not jumpy" fix — a velocity match with an acceleration step still
+ * reads as a pop.
+ */
+const smoother = (x: number): number => {
+  const u = clamp(x);
+  return u * u * u * (u * (u * 6 - 15) + 10);
+};
+/** The aim at the lip: 62 deg down the shaft, straight along his own x line. */
+const DIR_DOWN: V3 = [0, -Math.sin(rad(EDGE.pitch)), Math.cos(rad(EDGE.pitch))];
+/** The aim on the rig: level, along the wall's normal, no across-the-wall term. */
+const DIR_RIG: V3 = [0, -0.05 / Math.hypot(0.05, 10), -10 / Math.hypot(0.05, 10)];
 
 const norm = (v: V3): V3 => {
   const l = Math.hypot(v[0], v[1], v[2]) || 1;
@@ -516,10 +539,15 @@ function slerp3(a: V3, b: V3, s: number): V3 {
  * leaves his own x line, so nothing level is tipped.
  */
 function eyeFall(body: V3, u: number): { pos: V3; look: V3 } {
-  const pitch = rad(EDGE.pitch + 8 * eased(u));
-  const settle = 1 - eased(u);
-  const eye: V3 = [body[0], body[1] + EYE - EDGE.drop * settle, body[2] + EDGE.lean * settle];
-  const dir: V3 = [0, -Math.sin(pitch), Math.cos(pitch)];
+  const q = smoother(u);
+  // The lens settles from his eyes down to his chest across the fall, so that the
+  // exit can start with the height already locked and never move vertically again.
+  const eye: V3 = [body[0], body[1] + EYE + (RIDE_DY - EYE) * q, body[2] + EDGE.lean * (1 - q)];
+  // The look comes up across the fall — from the tip's 62 deg down the shaft to
+  // level along the wall's normal — on one great circle, monotone, so by the exit
+  // there is no pitch left to spend. A falling man watches the wall he left; that
+  // is the sweep this is.
+  const dir = slerp3(DIR_DOWN, DIR_RIG, q);
   return { pos: eye, look: add(eye, mul(dir, 10)) };
 }
 
@@ -564,10 +592,15 @@ function handShot(time: number, cut: boolean, drift: { roll: number }): Shot {
   const since = time - RELEASE;
   const rig = ride(body);
   if (since < FALL_FP) {
-    const fell = eyeFall(body, clamp(since / FALL_FP));
+    const fu = clamp(since / FALL_FP);
+    const fell = eyeFall(body, fu);
+    // The operator's hand keeps its horizontal drift and gives its vertical one up
+    // across the fall, so that from the exit's first frame the lens-to-chest offset
+    // is exactly the designed one and stays there to the end of the band.
+    const hand = operatorDrift(time).pos;
     return {
-      pos: addDrift(fell.pos, time),
-      look: add(fell.look, operatorDrift(time).pos),
+      pos: [fell.pos[0] + hand[0], fell.pos[1] + hand[1] * (1 - smoother(fu)), fell.pos[2] + hand[2]],
+      look: add(fell.look, hand),
       fov: 50,
       roll: drift.roll * 0.6,
       pose: "hide",
@@ -577,36 +610,28 @@ function handShot(time: number, cut: boolean, drift: { roll: number }): Shot {
   }
 
   const u = clamp((since - FALL_FP) / EXIT);
-  // Smoothstep, not the family's own arrivals: ACROSS peaks at 4.95x its mean
-  // slope, and 7 m of wall distance inside 1.2 s of that is a 30 m/s lurch.
-  const ease = (from: number, span: number) => {
-    const x = clamp((u - from) / span);
-    return x * x * (3 - 2 * x);
-  };
-  // Lateral first, then the wall distance, then the drop — the order the note asks
-  // for, and the order that keeps him in frame the whole way out.
-  const wx = ease(0.0, 0.72);
-  const wz = ease(0.18, 0.82);
-  const wy = ease(0.34, 0.66);
-  const from = eyeFall(body, 1);
-  const pos: V3 = [
-    from.pos[0] + (rig.pos[0] - from.pos[0]) * wx,
-    from.pos[1] + (rig.pos[1] - from.pos[1]) * wy,
-    from.pos[2] + (rig.pos[2] - from.pos[2]) * wz
-  ];
-  const sr = ease(0.0, 0.80);
-  const dir = slerp3(norm(sub(from.look, from.pos)), norm(sub(rig.look, rig.pos)), sr);
-  // Drift lifts the whole rig, look point and all, so it never re-aims a move
-  // whose aim is square to the wall by construction.
-  const lifted = addDrift(pos, time);
+  // The exit is one curve on the floor plane and nothing else. In polar about his
+  // own vertical line: the radius opens from his head out to the rig's and the
+  // heading turns with it, both driven by the same quintic, so there is one motion
+  // here and not three. Height is his chest's, and stays there for the rest of the
+  // band; the aim is already the rig's, so the exit does no rotation at all.
+  const q = smoother(u);
+  const r = R_END * q;
+  const th = TH_END * q;
+  const pos: V3 = [body[0] + r * Math.sin(th), body[1] + RIDE_DY, body[2] + r * Math.cos(th)];
+  // The operator's hand keeps its horizontal drift here and has no vertical to
+  // spend: it was given up across the fall so that the lens-to-chest offset is
+  // exactly the designed one from this frame to the end of the band.
+  const hand = operatorDrift(time).pos;
+  const lifted: V3 = [pos[0] + hand[0], pos[1], pos[2] + hand[2]];
   return {
     pos: lifted,
-    look: add(lifted, mul(dir, 10)),
+    look: add(lifted, mul(DIR_RIG, 10)),
     fov: 50,
-    roll: drift.roll * (0.6 + 0.4 * sr),
-    // He is not drawn while the lens is inside him, and it is inside him for the
-    // whole first-person fall; he appears as the camera comes out to his side.
-    pose: sr > 0.45 ? "fall" : "hide",
+    roll: drift.roll * 0.6,
+    // He is not drawn while the lens is inside him, and it is inside him until the
+    // swing has put a couple of metres between them; then he is beside the lens.
+    pose: r > 2 ? "fall" : "hide",
     body,
     cut
   };
@@ -653,7 +678,12 @@ export function shotAt(t: number): Shot {
     const pitchOff = head.pitchDeg;
     const headRoll = head.rollRad;
     const ph = Math.PI * 2 * RUN.stride * tr;
-    const amp = (v / RUN.vmax) * (1 - (1 - RUN.turnedBob) * turned);
+    // The bob and the sway are the run's texture, and they have to be in his hands
+    // before the band ends or the hand-off starts with a 3 cm step in the eye. They
+    // settle over the last 0.4 s of the band, on the same quintic as everything
+    // else that has to land without a kink.
+    const settle = 1 - smoother((time - (RUN.tEnd - 0.4)) / 0.4);
+    const amp = (v / RUN.vmax) * (1 - (1 - RUN.turnedBob) * turned) * settle;
     const sway = RUN.sway * Math.sin(ph / 2) * amp;
     const arrive = clamp((s - RUN.dist * 0.55) / (RUN.dist * 0.45));
     const ahead = 14 - 4 * arrive;
