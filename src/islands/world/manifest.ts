@@ -42,6 +42,8 @@ export const VALUES = {
  * ladder is brighter than a lit window: the lightest mass face is L* 21,
  * against a sodium window at L* 82.
  */
+import { env } from "./env";
+
 export const RAMP = {
   K0: { light: "#0C0E1C", base: "#05060F", shade: "#020308", ao: "#000000" },
   K1: { light: "#141327", base: "#0B0A16", shade: "#060510", ao: "#030208" },
@@ -266,14 +268,26 @@ const PITCH_KEYS: ReadonlyArray<readonly [number, number]> = [
   [2, -22]
 ];
 
-/** `?pitch=26` retunes the orbit pitch for a capture without a rebuild. */
-const ORBIT_PITCH = (() => {
-  if (typeof window === "undefined") return null;
-  const n = Number(new URLSearchParams(window.location.search).get("pitch"));
-  return Number.isFinite(n) && n > 0 ? n : null;
-})();
+/**
+ * `?pitch=26` retunes the orbit pitch for a capture without a rebuild.
+ *
+ * Read lazily and keyed by the query string, because the offscreen renderer
+ * learns its query string from the page a moment after this module is
+ * evaluated: a capture URL has to mean the same thing on both renderers.
+ */
+let pitchQuery = "";
+let pitchOverride: number | null = null;
+const orbitPitch = () => {
+  if (pitchQuery !== env.search) {
+    pitchQuery = env.search;
+    const n = Number(new URLSearchParams(env.search).get("pitch"));
+    pitchOverride = Number.isFinite(n) && n > 0 ? n : null;
+  }
+  return pitchOverride;
+};
 
 export function pitchAt(alt: number): number {
+  const ORBIT_PITCH = orbitPitch();
   if (ORBIT_PITCH !== null && alt >= 1200) return (ORBIT_PITCH * Math.PI) / 180;
   const a = Math.max(2, Math.min(2000, alt));
   for (let i = 1; i < PITCH_KEYS.length; i += 1) {

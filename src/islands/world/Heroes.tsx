@@ -6,6 +6,7 @@ import { CARDS, offsetAt } from "./cards";
 import { world } from "./state";
 import { LOOK } from "./look";
 import { HERO_BANDS, RIM, bandedMaterial, hullMaterial, toonMaterial } from "./toon";
+import { surface } from "./canvas2d";
 
 const STREET = LAYERS.findIndex((layer) => layer.id === "street");
 const U = 2 / LANDING.frameHeightM;
@@ -121,10 +122,9 @@ function Pipe() {
 }
 
 function signTexture(type: string, fill: string): CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 1024;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d")!;
+  const buffer = surface(1024, 256);
+  if (!buffer) throw new Error("no 2d surface for the hero sign");
+  const { canvas, ctx } = buffer;
   ctx.fillStyle = VALUES.K0;
   ctx.fillRect(0, 0, 1024, 256);
   ctx.fillStyle = fill;

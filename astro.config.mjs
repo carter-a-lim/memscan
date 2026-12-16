@@ -7,6 +7,10 @@ export default defineConfig({
   integrations: [react()],
   build: { inlineStylesheets: "always" },
   vite: {
+    // The renderer's worker is a module worker, and it imports the scene as a
+    // module: an IIFE bundle cannot split, so it has to be an ES module — which
+    // is what `new Worker(..., { type: "module" })` asks for anyway.
+    worker: { format: "es" },
     build: {
       assetsInlineLimit: 2048,
       cssCodeSplit: false,

@@ -1,10 +1,12 @@
 import { useMemo, useRef, type RefObject } from "react";
 import { useFrame, useLoader } from "@react-three/fiber";
-import { Group, MeshBasicMaterial, Mesh, PlaneGeometry, SRGBColorSpace, Texture, TextureLoader } from "three";
+import { Group, MeshBasicMaterial, Mesh, PlaneGeometry, SRGBColorSpace, Texture } from "three";
 import { withBase } from "../../lib/url";
 import { LAYERS, NEON, RAMP, VALUES, pitchAt } from "./manifest";
 import { CARDS, cardWidth, offsetAt, opacityAt } from "./cards";
 import { world } from "./state";
+import { surface } from "./canvas2d";
+import { PlateTextureLoader } from "./plate";
 
 // Painted plates are lossless PNG so a ramp step cannot drift into its base
 // and get snapped back by the posterise. The sky is the art kit's plate and
@@ -36,11 +38,9 @@ function posterise(texture: Texture) {
   const w = image.width;
   const h = image.height;
   if (!w || !h) return;
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return;
+  const buffer = surface(w, h, true);
+  if (!buffer) return;
+  const { canvas, ctx } = buffer;
   ctx.drawImage(image, 0, 0);
   const data = ctx.getImageData(0, 0, w, h);
   const px = data.data;
@@ -93,7 +93,7 @@ interface Built {
  * only ever move as one, so a layer cannot tear against itself.
  */
 export function Layers({ aspect, host }: { aspect: number; host: RefObject<Group | null> }) {
-  const textures = useLoader(TextureLoader, LOAD);
+  const textures = useLoader(PlateTextureLoader, LOAD);
   const geometry = useMemo(() => new PlaneGeometry(1, 1), []);
 
   const built = useMemo<Built[]>(() => {

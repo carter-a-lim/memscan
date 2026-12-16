@@ -10,6 +10,7 @@ import {
   PlaneGeometry,
   SRGBColorSpace
 } from "three";
+import { surface } from "./canvas2d";
 import { NEON, PLAZA, RAMP, mixHex } from "./manifest";
 import { world } from "./state";
 
@@ -35,10 +36,9 @@ const BLVD = 4.7;
 function useHalo() {
   return useMemo(() => {
     const size = 128;
-    const canvas = document.createElement("canvas");
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext("2d")!;
+    const buffer = surface(size, size);
+    if (!buffer) return new CanvasTexture();
+    const { canvas, ctx } = buffer;
     const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
     g.addColorStop(0, "rgba(255,255,255,1)");
     g.addColorStop(0.26, "rgba(255,255,255,0.58)");

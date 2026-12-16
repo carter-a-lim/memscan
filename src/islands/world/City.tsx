@@ -141,6 +141,7 @@ export function City() {
   // The review script reads the generated city from here: a screenshot can see
   // a floating crown, this can name it.
   useEffect(() => {
+    if (typeof window === "undefined") return;
     (window as unknown as { __city: unknown }).__city = buildings;
   }, [buildings]);
 
@@ -153,7 +154,10 @@ export function City() {
 
   useFrame(() => {
     if (frames.current > 2) {
-      (window as unknown as { __calls: number }).__calls = gl.info.render.calls;
+      world.calls = gl.info.render.calls;
+      if (typeof window !== "undefined") {
+        (window as unknown as { __calls: number }).__calls = gl.info.render.calls;
+      }
       gl.info.reset();
     }
     if (group.current) group.current.position.y = -world.alt;

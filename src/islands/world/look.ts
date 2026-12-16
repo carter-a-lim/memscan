@@ -11,14 +11,15 @@
  * be a decision rather than a taste.
  */
 
+import { env } from "./env";
+
 export interface Look {
   toon: "banded" | "toon";
   edge: "hull" | "post";
 }
 
 export function readLook(): Look {
-  if (typeof window === "undefined") return { toon: "banded", edge: "hull" };
-  const q = new URLSearchParams(window.location.search);
+  const q = new URLSearchParams(env.search);
   return {
     toon: q.get("look") === "toon" ? "toon" : "banded",
     edge: q.get("edge") === "hull" ? "hull" : "post"

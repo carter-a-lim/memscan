@@ -4,6 +4,9 @@ import { CanvasTexture, Group, Mesh, MeshBasicMaterial, SRGBColorSpace, Vector3 
 import { Batched, type Box } from "./batch";
 import { NEON, RAMP, VALUES } from "./manifest";
 import { world } from "./state";
+import { env } from "./env";
+import { publishPose } from "./overlay";
+import { surface } from "./canvas2d";
 
 /**
  * Blade signs down the canyon, naming the things Carter actually built.
@@ -46,10 +49,9 @@ export const BOARDS: Board[] = [
 ];
 
 function boardTexture(name: string, ink: string): CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 1024;
-  const ctx = canvas.getContext("2d")!;
+  const buffer = surface(256, 1024);
+  if (!buffer) throw new Error("no 2d surface for the board texture");
+  const { canvas, ctx } = buffer;
   ctx.fillStyle = VALUES.K0;
   ctx.fillRect(0, 0, 256, 1024);
   ctx.strokeStyle = ink;
@@ -123,26 +125,23 @@ export function Signs() {
 
     // Project the VOCAVIEW board onto the page so its DOM link sits exactly on
     // the painted sign. Below the district the board is off frame and the link
-    // hides, so nothing invisible is clickable.
-    const el = document.getElementById("billboard-link");
+    // hides, so nothing invisible is clickable. The pose is published rather
+    // than written: the element belongs to the page, the camera to the render.
     const mesh = anchorRef.current;
-    if (!el || !mesh) return;
+    if (!mesh) return;
     mesh.getWorldPosition(projected);
     const dist = projected.distanceTo(camera.position);
     const ndc = projected.clone().project(camera);
     const onScreen = ndc.z < 1 && Math.abs(ndc.x) < 1.1 && Math.abs(ndc.y) < 1.1 && dist < 220;
     if (!onScreen) {
-      el.style.visibility = "hidden";
+      publishPose({ id: "billboard-link", hidden: true, x: 0, y: 0, w: 0, h: 0 });
       return;
     }
     const heightPx = (965 / dist) * BOARDS[0].h;
     const widthPx = heightPx * (BOARDS[0].w / BOARDS[0].h);
-    const px = (ndc.x * 0.5 + 0.5) * window.innerWidth;
-    const py = (-ndc.y * 0.5 + 0.5) * window.innerHeight;
-    el.style.transform = `translate3d(${(px - widthPx / 2).toFixed(1)}px, ${(py - heightPx / 2).toFixed(1)}px, 0)`;
-    el.style.width = `${widthPx.toFixed(1)}px`;
-    el.style.height = `${heightPx.toFixed(1)}px`;
-    el.style.visibility = "visible";
+    const px = (ndc.x * 0.5 + 0.5) * env.width;
+    const py = (-ndc.y * 0.5 + 0.5) * env.height;
+    publishPose({ id: "billboard-link", hidden: false, x: px - widthPx / 2, y: py - heightPx / 2, w: widthPx, h: heightPx });
   });
 
   return (

@@ -17,6 +17,9 @@ import { Batched, type Box } from "./batch";
 import { Avs } from "./Avs";
 import { Halos, Landmark, Splash } from "./Halos";
 import { massMaterial } from "./toon";
+import { env } from "./env";
+import { publishPose } from "./overlay";
+import { surface } from "./canvas2d";
 import { NEON, PLAZA, RAMP, VALUES, mixHex } from "./manifest";
 
 /**
@@ -413,7 +416,7 @@ export function Plaza() {
     return out;
   }, []);
 
-  const dbg = new URLSearchParams(location.search).has("dbg");
+  const dbg = new URLSearchParams(env.search).has("dbg");
   const paint = (items: Box[], ink: string) => (dbg ? items.map((b) => ({ ...b, color: ink })) : items);
   return (
     <group>
@@ -469,10 +472,9 @@ const SIGN = { x: CX + 2.2, y: DECK + TOWER.podium + 30, z: CZ + TOWER.hz + 1.6 
 
 function useSign() {
   return useMemo(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 256;
-    canvas.height = 1024;
-    const ctx = canvas.getContext("2d")!;
+    const buffer = surface(256, 1024);
+    if (!buffer) throw new Error("no 2d surface for the blade texture");
+    const { canvas, ctx } = buffer;
     ctx.fillStyle = VALUES.K0;
     ctx.fillRect(0, 0, 256, 1024);
     ctx.strokeStyle = NEON.acid;
@@ -517,26 +519,21 @@ function Anchor() {
   const p = useMemo(() => new Vector3(), []);
   const ndc = useMemo(() => new Vector3(), []);
   useFrame(() => {
-    const el = document.getElementById("billboard-link");
-    if (!el) return;
     p.set(SIGN.x, SIGN.y + 1.22, SIGN.z);
     const dist = p.distanceTo(camera.position);
     ndc.copy(p).project(camera);
     const onScreen = ndc.z < 1 && Math.abs(ndc.x) < 1.05 && Math.abs(ndc.y) < 1.05 && dist < 220;
     if (!onScreen) {
-      el.style.visibility = "hidden";
+      publishPose({ id: "billboard-link", hidden: true, x: 0, y: 0, w: 0, h: 0 });
       return;
     }
     const fov = (camera as PerspectiveCamera).fov * (Math.PI / 180);
-    const pxPerUnit = window.innerHeight / 2 / Math.tan(fov / 2) / dist;
+    const pxPerUnit = env.height / 2 / Math.tan(fov / 2) / dist;
     const heightPx = BLADE.h * pxPerUnit;
     const widthPx = heightPx * (BLADE.w / BLADE.h);
-    const px = (ndc.x * 0.5 + 0.5) * window.innerWidth;
-    const py = (-ndc.y * 0.5 + 0.5) * window.innerHeight;
-    el.style.transform = `translate3d(${(px - widthPx / 2).toFixed(1)}px, ${(py - heightPx / 2).toFixed(1)}px, 0)`;
-    el.style.width = `${widthPx.toFixed(1)}px`;
-    el.style.height = `${heightPx.toFixed(1)}px`;
-    el.style.visibility = "visible";
+    const px = (ndc.x * 0.5 + 0.5) * env.width;
+    const py = (-ndc.y * 0.5 + 0.5) * env.height;
+    publishPose({ id: "billboard-link", hidden: false, x: px - widthPx / 2, y: py - heightPx / 2, w: widthPx, h: heightPx });
   });
   return null;
 }
