@@ -192,6 +192,19 @@ function Set() {
         <meshBasicMaterial color={GREY.deck} />
       </mesh>
       <DeckMarks />
+      {/* The street, dressed just enough that the crash has a surface to land on. */}
+      {[-22, -14, -6, 2, 10, 18].map((x) => (
+        <mesh key={`lane${x}`} position={[x, -STREET + 0.03, 596]}>
+          <boxGeometry args={[0.18, 0.03, 9]} />
+          <meshBasicMaterial color={GREY.windowDark} />
+        </mesh>
+      ))}
+      {[-30, 26].map((x) => (
+        <mesh key={`kerb${x}`} position={[x, -STREET + 0.04, 596]}>
+          <boxGeometry args={[0.4, 0.05, 46]} />
+          <meshBasicMaterial color={GREY.window} />
+        </mesh>
+      ))}
       {/* The deck's furniture, so a glance at speed has something to catch:
           vents, a stair head, two aerials. Eight boxes, one of each kind. */}
       {[[-22, 132, 5, 1.1, 4], [16, 126, 4, 1.6, 6], [-30, 118, 6, 0.9, 3], [26, 138, 3, 2.2, 3], [-38, 140, 8, 1.2, 5], [34, 120, 5, 1.0, 4]].map(([x, z, w, h, d], i) => (
@@ -467,12 +480,28 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
     if (t < RUN.jump) {
       // Full speed from the first frame: the descent hands over at 5.5 m/s, so
       // there is no acceleration out of rest and no seam to hear.
+      // Constant speed out of the handover, then one linear brake that lands him
+      // on the parapet at rest exactly at RUN.tEnd. The brake is geometry, not a
+      // clamp: a clamp would stop 5.5 m/s dead in a frame.
+      const T = RUN.tEnd - RUN.t0;
+      const tb = Math.min(T * 0.6, (2 * RUN.brakeDist) / RUN.vmax);
+      const cruiseEnd = T - tb;
       const tr = t - RUN.t0;
-      let s2 = RUN.vmax * tr;
-      let v = RUN.vmax;
-      const brakeAt = RUN.dist - RUN.brakeDist;
-      if (s2 > brakeAt) v = RUN.vmax * (1 - 0.8 * Math.min(1, (s2 - brakeAt) / RUN.brakeDist));
-      const s = Math.min(s2, RUN.dist);
+      const sCruise = RUN.dist - (RUN.vmax * tb) / 2;
+      let s: number;
+      let v: number;
+      if (tr <= 0) {
+        s = 0;
+        v = RUN.vmax;
+      } else if (tr < cruiseEnd) {
+        s = RUN.vmax * tr;
+        v = RUN.vmax;
+      } else {
+        const u = Math.min(1, (tr - cruiseEnd) / tb);
+        s = sCruise + RUN.vmax * tb * (u - (u * u) / 2);
+        v = RUN.vmax * (1 - u);
+      }
+      s = Math.min(s, RUN.dist);
       let turned = 0;
       let yawOff = 0;
       let pitchOff = 0;

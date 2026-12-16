@@ -114,7 +114,7 @@ export const RUN = {
   vmax: 5.5,
   accelDist: 3,
   /** The last two metres are a deceleration, head already coming down. */
-  brakeDist: 2,
+  brakeDist: 4,
   /** Stride frequency at full run, and the head it moves. */
   stride: 2.9,
   bob: 0.028,
@@ -155,11 +155,11 @@ export const CRASH: CrashKey[] = [
   // It lands a little high and a little back, straightens, and composes a
   // careful shot down at empty asphalt seven metres ahead — so the ground is
   // in frame before he is, and he falls into it from the top of the picture.
-  { t: 1.4, pos: [3.4, -166.75, 582], look: [-0.4, -169.4, 592] },
-  { t: 2.4, pos: [3.5, -166.7, 582.4], look: [-0.2, -168.9, 592.6] },
-  { t: 3.4, pos: [3.6, -166.7, 582.6], look: [0, -169.4, 593] },
-  { t: 3.9, pos: [3.4, -166.65, 582.8], look: [0.4, -169.5, 593.4] },
-  { t: 4.6, pos: [3.2, -166.6, 583.2], look: [0, -169.4, 594] }
+  { t: 1.4, pos: [3.4, -166.75, 582], look: [-0.4, -168.55, 592] },
+  { t: 2.4, pos: [3.5, -166.7, 582.4], look: [-0.2, -168.1, 592.6] },
+  { t: 3.4, pos: [3.6, -166.7, 582.6], look: [0, -168.6, 593] },
+  { t: 3.9, pos: [3.4, -166.65, 582.8], look: [0.4, -168.7, 593.4] },
+  { t: 4.6, pos: [3.2, -166.6, 583.2], look: [0, -168.6, 594] }
 ];
 
 export interface Beat {
