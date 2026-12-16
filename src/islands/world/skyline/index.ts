@@ -2,6 +2,7 @@ import type { CrownBox } from "./crown";
 import { CROWN_BOXES as MEMS } from "./crowns/mems";
 import { CROWN_BOXES as VOCAVIEW } from "./crowns/vocaview";
 import { CROWN_BOXES as CAMPUSCOMPASS } from "./campuscompass";
+import { CROWN_BOXES as VORA } from "./crowns/vora";
 
 /**
  * The five crowns, by hero slot.
@@ -14,10 +15,11 @@ import { CROWN_BOXES as CAMPUSCOMPASS } from "./campuscompass";
  *
  * OFFMENU is absent on purpose: its crown is baked into `hero-offmenu.glb` by
  * `scripts/blender/crown-offmenu.mjs`, so declaring it here as well would draw
- * the same sodium twice. VORA is still with its own subagent.
+ * the same sodium twice.
  */
 export const CROWNS: Record<string, CrownBox[]> = {
   "hero-mems": MEMS,
   "hero-vocaview": VOCAVIEW,
-  "hero-campuscompass": CAMPUSCOMPASS
+  "hero-campuscompass": CAMPUSCOMPASS,
+  "hero-vora": VORA
 };
