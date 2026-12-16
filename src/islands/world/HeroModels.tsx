@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import { useLoader } from "@react-three/fiber";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { BufferGeometry, Color, Euler, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3 } from "three";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { BufferGeometry, Color, Euler, Float32BufferAttribute, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { withBase } from "../../lib/url";
@@ -62,6 +63,29 @@ export const HERO_SLOTS: HeroSlot[] = slots as HeroSlot[];
 const FAMILIES = ["L3", "L4", "LIT", "RED"] as const;
 type Family = (typeof FAMILIES)[number];
 
+/**
+ * Meshopt-compressed GLBs store quantised attributes: positions are a normalised
+ * Int16 buffer and normals a normalised Int8 buffer, with the dequantisation
+ * folded into the node transform. `applyMatrix4` writes floats back into those
+ * integer buffers and keeps the normalised flag, and `mergeGeometries` refuses to
+ * mix Int16 with Float32 attributes, so each attribute is copied out at full
+ * precision before anything touches it.
+ */
+function dequantize(geometry: BufferGeometry) {
+  for (const name of ["position", "normal"]) {
+    const attribute = geometry.attributes[name];
+    if (!attribute?.normalized) continue;
+    const array = new Float32Array(attribute.count * 3);
+    for (let i = 0; i < attribute.count; i += 1) {
+      array[i * 3] = attribute.getX(i);
+      array[i * 3 + 1] = attribute.getY(i);
+      array[i * 3 + 2] = attribute.getZ(i);
+    }
+    geometry.setAttribute(name, new Float32BufferAttribute(array, 3));
+  }
+  return geometry;
+}
+
 function bake(list: HeroSlot[], loaded: GLTF[]) {
   const buckets = new Map<Family, BufferGeometry[]>();
   const matrix = new Matrix4();
@@ -84,7 +108,7 @@ function bake(list: HeroSlot[], loaded: GLTF[]) {
       const name = (material?.name ?? "") as string;
       const family = FAMILIES.find((f) => name.startsWith(f));
       if (!family) return;
-      const geometry = mesh.geometry.clone();
+      const geometry = dequantize(mesh.geometry.clone());
       geometry.applyMatrix4(new Matrix4().multiplyMatrices(matrix, mesh.matrixWorld));
       const listFor = buckets.get(family) ?? [];
       listFor.push(geometry);
@@ -110,7 +134,12 @@ function bake(list: HeroSlot[], loaded: GLTF[]) {
 
 export function HeroModels({ slots: list = HERO_SLOTS }: { slots?: HeroSlot[] }) {
   const urls = useMemo(() => list.map((slot) => withBase(slot.file)), [list]);
-  const loaded = useLoader(GLTFLoader, urls);
+  // The compressed heroes carry EXT_meshopt_compression; the loader needs the
+  // decoder before it parses the first buffer. This is the only Meshopt wiring
+  // in the site.
+  const loaded = useLoader(GLTFLoader, urls, (loader) => {
+    loader.setMeshoptDecoder(MeshoptDecoder);
+  });
   const baked = useMemo(() => bake(list, loaded), [list, loaded]);
 
   return (

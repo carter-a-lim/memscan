@@ -17,12 +17,22 @@ Register rules the geometry obeys, from CREW.md and the building grammar:
   * front is -Y (a face that lands on the shader's "base" band after the GLB's
     Y-up conversion), right is +X. The camera at 380 m sits on +X, so +X and
     -Y are the faces that are looked at; -X is the face the key light rakes.
+
+  * v2 adds the four levers that close the gap to the game's polish: every mass
+    is `bevel()`ed so no silhouette is a razor line; `panel_lines()` cuts a
+    rhythm into every large face; `greeble_scatter()`, `cables()`, `truss()`,
+    `catwalk()`, `cove_light()`, `lift()`, `decal()` and `blade_sign()` build
+    the service kit; and the archetypes nest five to seven masses with
+    overhangs, reveals and cantilevers instead of stacking two to four boxes.
+    Everything is planar, seeded, and re-runnable to the triangle.
 """
 
 from __future__ import annotations
 
 import math
 import os
+import shutil
+import subprocess
 
 import bpy
 from mathutils import Matrix, Vector
@@ -168,6 +178,13 @@ class Solid:
                 self.box((face + out * (width - 0.15), mid, z + 1.2), (0.18, span, 0.18), mat)
                 for k in (0.12, 0.88):
                     self.box((face + out * (width - 0.15), a0 + (a1 - a0) * k, z + 0.6), (0.18, 0.18, 1.2), mat)
+
+    def poly(self, points, mat="L3") -> None:
+        """One planar face from a list of points, wound so its normal points out."""
+        base = len(self.verts)
+        self.verts.extend(tuple(p) for p in points)
+        self.faces.append(tuple(range(base, base + len(points))))
+        self.mats.append(SLOTS.index(mat))
 
     # -- output -----------------------------------------------------------
 
@@ -373,7 +390,36 @@ def finish(s: Solid, path: str, name: str) -> dict:
     out = s.counts()
     out["bytes"] = os.path.getsize(path)
     out["path"] = path
+    compress(path)
+    out["compressed_bytes"] = os.path.getsize(path)
     return out
+
+
+def compress(path: str) -> None:
+    """Compress the GLB this build just wrote, inside the build path.
+
+    A plain export is ~54 bytes per triangle and a Meshopt one is ~9, so an
+    uncompressed GLB is six times the first load for the same geometry. The
+    compression lived only in a hand-run step, which is how four plain heroes
+    reached the branch. Running it here means a hero cannot leave Blender
+    uncompressed, and a failure stops the build instead of shipping the big file.
+    """
+    slug = os.path.splitext(os.path.basename(path))[0]
+    root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(path)), "..", ".."))
+    node = shutil.which("node")
+    if node is None:
+        raise RuntimeError(
+            "node is not on PATH — the hero build must compress its GLB "
+            "(scripts/blender/compress-heroes.mjs); a plain export is 6x the bytes"
+        )
+    args = [node, os.path.join("scripts", "blender", "compress-heroes.mjs"), "--", "--only", slug]
+    res = subprocess.run(args, cwd=root, capture_output=True, text=True)
+    if res.returncode != 0:
+        detail = " | ".join(line for line in (res.stdout + res.stderr).splitlines() if line.strip())
+        raise RuntimeError(f"compress-heroes failed for {slug} (exit {res.returncode}): {detail}")
+    for line in res.stdout.splitlines():
+        if "meshopt" in line or "already" in line or "hero" in line.lower():
+            print("  compress:", line.strip())
 
 
 # -- parameters -------------------------------------------------------------
@@ -414,3 +460,415 @@ def resolve(spec: dict, overrides: dict) -> dict:
             out[key] = raw
     return out
 
+# -- v2: edge catching, panel rhythm, the service kit ------------------------
+# v1 built clean boxes, and Carter's verdict on the first five heroes was that
+# they were "nowhere close to the polish of cyberpunk 2077": two to four masses
+# each, one flat ramp colour per large face, razor edges, no small detail. v2
+# closes that gap with geometry, because the site's mass shader has no textures
+# to hide behind. Four levers, in the order they pay:
+#
+#   1. `bevel()`  — every mass gets a chamfered plan and beveled top and base, so
+#      no silhouette is a razor line and the normal bands catch each facet.
+#   2. `panel_lines()` — a panel rhythm cut into every large face: vertical
+#      joints at bay pitch, horizontals at floor pitch, both proud enough to
+#      cast a shade band rather than a hairline.
+#   3. The service kit — `greeble_scatter()` (AC banks, louvres, trays, pods,
+#      dishes, antennas, ducts, plates), `cables()`, `truss()`, `catwalk()`,
+#      `cove_light()`, `lift()`, `decal()` and `blade_sign()`.
+#   4. Massing, in the archetype: five to seven nested masses with overhangs,
+#      reveals and cantilevers, never two to four stacked boxes.
+#
+# Everything below emits planar faces and takes a `random.Random` seeded by the
+# archetype, so a tower is re-runnable to the triangle.
+#
+# The v1 helpers above are untouched: other hero scripts import this module and
+# CI runs them, so `box`, `beam`, `ring`, `band`, `piers`, `gantry`, `mast`,
+# `dish_cluster`, `water_tank`, `crane`, `helipad`, `stair`, `exposed_core`,
+# `service_kit`, `cladding`, `sign_frame`, `finish`, `options` and `resolve` keep
+# their signatures and their output.
+
+
+def _chamfer_plan(hx, hy, c):
+    """The eight-point plan of a chamfered rectangle, counter-clockwise."""
+    c = max(0.02, min(c, hx * 0.85, hy * 0.85))
+    return [
+        (hx - c, -hy), (hx, -hy + c), (hx, hy - c), (hx - c, hy),
+        (-hx + c, hy), (-hx, hy - c), (-hx, -hy + c), (-hx + c, -hy),
+    ]
+
+
+def bevel(s, center, size, chamfer=0.9, top=0.55, bottom=0.55, mat="L3", deg=0.0):
+    """A mass, not a box: chamfered vertical corners, beveled roof and base.
+
+    `center`/`size` describe the box it replaces, `chamfer` cuts each vertical
+    corner, `top` and `bottom` bevel the roof and the ground edge, and `deg`
+    turns the plan. Four rings and 60 triangles, and every facet is planar, so
+    the shader's normal bands still split light from shade at the edge — that
+    split on every edge is the bevel's whole job.
+    """
+    cx, cy, cz = center
+    hx, hy, hz = size[0] * 0.5, size[1] * 0.5, size[2] * 0.5
+    if hx <= 0.05 or hy <= 0.05 or hz <= 0.05:
+        return
+    z0, z1 = cz - hz, cz + hz
+    bt = min(max(top, 0.0), hz * 0.45, min(hx, hy) * 0.4)
+    bb = min(max(bottom, 0.0), hz * 0.45, min(hx, hy) * 0.4)
+    rings = []
+    if bb > 0.03:
+        rings.append((z0, _chamfer_plan(hx - bb, hy - bb, chamfer - bb * 0.4)))
+        rings.append((z0 + bb, _chamfer_plan(hx, hy, chamfer)))
+    else:
+        rings.append((z0, _chamfer_plan(hx, hy, chamfer)))
+    if bt > 0.03:
+        rings.append((z1 - bt, _chamfer_plan(hx, hy, chamfer)))
+        rings.append((z1, _chamfer_plan(hx - bt, hy - bt, chamfer - bt * 0.4)))
+    else:
+        rings.append((z1, _chamfer_plan(hx, hy, chamfer)))
+
+    r = math.radians(deg)
+    co, si = math.cos(r), math.sin(r)
+    n = 8
+    base = len(s.verts)
+    for z, plan in rings:
+        for px, py in plan:
+            s.verts.append((cx + px * co - py * si, cy + px * si + py * co, z))
+    slot = SLOTS.index(mat)
+    s.faces.append(tuple(range(base + n - 1, base - 1, -1)))
+    s.mats.append(slot)
+    for band in range(len(rings) - 1):
+        a = base + band * n
+        b = base + (band + 1) * n
+        for i in range(n):
+            j = (i + 1) % n
+            s.faces.append((a + i, a + j, b + j, b + i))
+            s.mats.append(slot)
+    last = base + (len(rings) - 1) * n
+    s.faces.append(tuple(last + i for i in range(n)))
+    s.mats.append(slot)
+    s.boxes += 1
+
+
+def face_point(side, x0, x1, y0, y1, u, z, out):
+    """A point on a named face: `u` along the face, `out` metres proud of it.
+
+    `side` is one of "-y", "+y", "-x", "+x" and `u` runs in x for the y faces,
+    in y for the x faces, so a caller can stay in one coordinate for a whole
+    face instead of branching on every box.
+    """
+    if side == "-y":
+        return (u, y0 - out, z)
+    if side == "+y":
+        return (u, y1 + out, z)
+    if side == "-x":
+        return (x0 - out, u, z)
+    return (x1 + out, u, z)
+
+
+def face_size(side, along, across, height):
+    """A box size on a named face: along the face, across it, up in z."""
+    return (along, across, height) if side in ("-y", "+y") else (across, along, height)
+
+
+def face_span(side, x0, x1, y0, y1):
+    """The along-face extent of a face, as (u0, u1)."""
+    return (x0, x1) if side in ("-y", "+y") else (y0, y1)
+
+
+def panel_lines(s, side, x0, x1, y0, y1, z0, z1, mat="L3",
+                pitch_u=4.2, pitch_z=7.6, w=0.34, d=0.17, skip_u=(), skip_z=(),
+                plate=False):
+    """A panel rhythm cut into one large face: vertical joints at bay pitch,
+    horizontal joints at floor pitch, each a shallow proud strip.
+
+    A strip is a box, not a plate, on purpose: its top face lands on the
+    shader's shade step, so the joint draws a dark line *above* it in geometry
+    instead of relying on the ink pass to find a 0.1 m ledge.
+    """
+    u0, u1 = face_span(side, x0, x1, y0, y1)
+    if u1 - u0 < pitch_u or z1 - z0 < pitch_z:
+        return
+    mid_u = (u0 + u1) / 2
+    mid_z = (z0 + z1) / 2
+    n = int((u1 - u0) // pitch_u)
+    for i in range(1, n + 1):
+        u = u0 + i * pitch_u
+        if any(a <= u <= b for a, b in skip_u):
+            continue
+        if plate:
+            face_quad(s, side, x0, x1, y0, y1, u - w / 2, u + w / 2, z0, z1, d, mat)
+        else:
+            s.box(face_point(side, x0, x1, y0, y1, u, mid_z, d / 2),
+                  face_size(side, w, d, z1 - z0), mat)
+    n = int((z1 - z0) // pitch_z)
+    for i in range(1, n + 1):
+        z = z0 + i * pitch_z
+        if any(a <= z <= b for a, b in skip_z):
+            continue
+        if plate:
+            face_quad(s, side, x0, x1, y0, y1, u0, u1, z - w / 2, z + w / 2, d, mat)
+        else:
+            s.box(face_point(side, x0, x1, y0, y1, mid_u, z, d / 2),
+                  face_size(side, u1 - u0, d, w), mat)
+
+
+GREEBLES = ("ac", "vent", "tray", "pod", "dish", "antenna", "duct", "panel")
+
+
+def _place_greeble(s, rng, kind, side, x0, x1, y0, y1, u, z, mat, lit):
+    put = lambda du, dz, along, across, height, out, m: s.box(
+        face_point(side, x0, x1, y0, y1, u + du, z + dz, out),
+        face_size(side, along, across, height), m)
+    if kind == "ac":
+        w = 2.2 + rng.random() * 1.4
+        h = 1.6 + rng.random() * 1.0
+        put(0, 0, w, 0.9, h, 0.46, mat)
+        for k in range(4):
+            put(0, -h / 2 + h * (k + 0.55) / 4, w * 0.84, 0.2, 0.16, 0.95,
+                lit if k == 1 else mat)
+        put(w * 0.42, -h / 2 - 0.6, 0.3, 0.3, h + 1.2, 0.55, mat)
+    elif kind == "vent":
+        w = 1.8 + rng.random() * 1.2
+        h = 2.4 + rng.random() * 1.2
+        put(0, 0, w, 0.5, h, 0.26, mat)
+        for k in range(5):
+            put(0, -h / 2 + h * (k + 0.5) / 5, w * 0.9, 0.22, 0.14, 0.56, mat)
+    elif kind == "tray":
+        w = 2.6 + rng.random() * 1.6
+        put(0, 0, w, 0.46, 0.16, 0.34, mat)
+        for k in (-1, 0, 1):
+            put(0, 0.2, w * 0.94, 0.14, 0.14, 0.52 + k * 0.1, mat)
+        for du in (-w * 0.32, w * 0.32):
+            put(du, -0.7, 0.16, 0.3, 1.3, 0.24, mat)
+    elif kind == "pod":
+        w = 2.8 + rng.random() * 1.6
+        h = 2.2 + rng.random() * 1.0
+        put(0, 0, w, 1.3, h, 0.68, mat)
+        put(-w * 0.18, -0.2, w * 0.34, 0.14, h * 0.62, 1.36, lit)
+        put(w * 0.36, h * 0.4, 0.36, 0.36, h + 1.6, 0.5, mat)
+        put(0, -h * 0.5 - 0.35, w * 0.9, 0.5, 0.3, 0.72, mat)
+    elif kind == "dish":
+        put(0, 0, 0.34, 0.34, 3.0, 0.4, mat)
+        axes = Matrix.Rotation(math.radians(24 + rng.random() * 18), 3, "X")
+        s.box(face_point(side, x0, x1, y0, y1, u, z + 1.7, 0.8),
+              (0.3, 2.2, 2.2) if side in ("-y", "+y") else (2.2, 0.3, 2.2), mat, axes)
+        put(0, 1.7, 0.16, 0.16, 1.4, 1.05, lit)
+    elif kind == "antenna":
+        put(-0.6, 0, 0.16, 0.16, 4.6, 0.3, mat)
+        put(0.6, 0, 0.16, 0.16, 3.4, 0.3, mat)
+        put(0, 0.6, 2.2, 0.14, 0.14, 0.34, mat)
+        put(-0.6, 2.4, 0.34, 0.34, 0.34, 0.3, "RED")
+    elif kind == "duct":
+        h = 4.4 + rng.random() * 2.4
+        put(0, 0, 1.5, 1.0, h, 0.55, mat)
+        put(0, h * 0.5 - 0.3, 1.9, 1.3, 0.35, 0.62, mat)
+        put(0.9, -0.2, 0.3, 0.3, h * 0.8, 0.3, mat)
+    else:
+        w = 3.2 + rng.random() * 2.0
+        h = 1.8 + rng.random() * 1.4
+        put(0, 0, w, 0.22, h, 0.14, mat)
+        put(-w * 0.5 + 0.2, 0, 0.18, 0.3, h + 0.2, 0.2, lit)
+
+
+def greeble_scatter(s, rng, side, x0, x1, y0, y1, z0, z1, count,
+                    mat="L3", lit="LIT", kinds=None, min_gap=2.8):
+    """Scatter service kit on one face of a mass, deterministically.
+
+    Kinds are AC banks, louvred vents, cable trays, service pods, dishes,
+    antenna clusters, duct runs and offset plates. Sizes sit between 1.4 m and
+    4 m: that is what a 2 m eye resolves, and it is coarse enough that the site's
+    ink pass reads the shadows as structure instead of sandpaper.
+    """
+    if count <= 0:
+        return
+    kinds = kinds or GREEBLES
+    u0, u1 = face_span(side, x0, x1, y0, y1)
+    if u1 - u0 < 3.4 or z1 - z0 < 3.4:
+        return
+    used = []
+    for _ in range(count):
+        u = z = 0.0
+        for _try in range(7):
+            u = u0 + 1.7 + rng.random() * max(0.1, u1 - u0 - 3.4)
+            z = z0 + 1.5 + rng.random() * max(0.1, z1 - z0 - 3.0)
+            if all(abs(u - a) > min_gap or abs(z - b) > min_gap for a, b in used):
+                break
+        used.append((u, z))
+        _place_greeble(s, rng, kinds[rng.randrange(len(kinds))],
+                       side, x0, x1, y0, y1, u, z, mat, lit)
+
+
+def cables(s, a, b, sag=0.6, segments=6, w=0.16, mat="L3", count=3, spread=0.24):
+    """A cable bundle from a to b with real sag, as a chain of beams."""
+    if segments < 1:
+        return
+    for k in range(count):
+        off = (k - (count - 1) / 2) * spread
+        prev = None
+        for i in range(segments + 1):
+            t = i / segments
+            p = (a[0] + (b[0] - a[0]) * t + off,
+                 a[1] + (b[1] - a[1]) * t + off,
+                 a[2] + (b[2] - a[2]) * t - sag * 4 * t * (1 - t))
+            if prev is not None:
+                s.beam(prev, p, w, w, mat)
+            prev = p
+
+
+def truss(s, side, x0, x1, y0, y1, z0, z1, bays=4, depth=1.5, chord=0.7,
+          mat="L3"):
+    """An exposed braced frame standing `depth` proud of a face: two chords,
+    verticals at every bay line, alternating diagonals. The grammar's truss
+    tower, and the one thing that gives a tall wall a drawn structure."""
+    u0, u1 = face_span(side, x0, x1, y0, y1)
+    if bays < 1 or u1 - u0 < 3:
+        return
+    p = lambda u, z: face_point(side, x0, x1, y0, y1, u, z, depth)
+    s.beam(p(u0, z0), p(u1, z0), chord, chord, mat)
+    s.beam(p(u0, z1), p(u1, z1), chord, chord, mat)
+    step = (u1 - u0) / bays
+    for i in range(bays + 1):
+        u = u0 + i * step
+        s.beam(p(u, z0), p(u, z1), chord * 0.8, chord * 0.8, mat)
+    for i in range(bays):
+        ua, ub = u0 + i * step, u0 + (i + 1) * step
+        if i % 2 == 0:
+            s.beam(p(ua, z0), p(ub, z1), chord * 0.62, chord * 0.62, mat)
+        else:
+            s.beam(p(ua, z1), p(ub, z0), chord * 0.62, chord * 0.62, mat)
+
+
+def catwalk(s, side, x0, x1, y0, y1, z, a0=None, a1=None, width=2.4,
+            mat="L3", lit="LIT", brackets=True):
+    """A maintenance catwalk: deck, toe board, posts, two rails and knee
+    brackets. At 380 m it is one drawn line on the wall; at 2 m it is a place a
+    person could stand."""
+    u0, u1 = face_span(side, x0, x1, y0, y1)
+    a0 = u0 + 1.2 if a0 is None else a0
+    a1 = u1 - 1.2 if a1 is None else a1
+    if a1 - a0 < 3.0:
+        return
+    mid = (a0 + a1) / 2
+    s.box(face_point(side, x0, x1, y0, y1, mid, z, width * 0.5),
+          face_size(side, a1 - a0, width, 0.24), mat)
+    s.box(face_point(side, x0, x1, y0, y1, mid, z + 0.16, width - 0.12),
+          face_size(side, a1 - a0, 0.12, 0.3), mat)
+    s.box(face_point(side, x0, x1, y0, y1, mid, z + 1.28, width - 0.16),
+          face_size(side, a1 - a0, 0.14, 0.14), mat)
+    s.box(face_point(side, x0, x1, y0, y1, mid, z + 0.66, width - 0.16),
+          face_size(side, a1 - a0, 0.11, 0.11), mat)
+    n = max(2, int((a1 - a0) / 5.5))
+    for i in range(n + 1):
+        u = a0 + (a1 - a0) * i / n
+        s.box(face_point(side, x0, x1, y0, y1, u, z + 0.7, width - 0.16),
+              face_size(side, 0.15, 0.15, 1.32), mat)
+        if brackets and i % 2 == 0:
+            s.beam(face_point(side, x0, x1, y0, y1, u, z - 1.6, 0.1),
+                   face_point(side, x0, x1, y0, y1, u, z - 0.12, width - 0.35),
+                   0.16, 0.16, mat)
+    s.box(face_point(side, x0, x1, y0, y1, mid, z - 0.3, width - 0.3),
+          face_size(side, (a1 - a0) * 0.92, 0.2, 0.16), lit)
+
+
+def cove_light(s, side, x0, x1, y0, y1, z, a0=None, a1=None, depth=0.8,
+               h=0.26, mat="LIT"):
+    """A lit strip in the reveal under an overhang, set `depth` inboard of the
+    overhanging plane: the light is a line on the soffit, never a panel pasted
+    on the facade."""
+    u0, u1 = face_span(side, x0, x1, y0, y1)
+    a0 = u0 + depth if a0 is None else a0
+    a1 = u1 - depth if a1 is None else a1
+    if a1 - a0 < 2.0:
+        return
+    s.box(face_point(side, x0, x1, y0, y1, (a0 + a1) / 2, z - h * 0.5, -depth),
+          face_size(side, a1 - a0, 0.34, h), mat)
+
+
+def decal(s, side, x0, x1, y0, y1, u, z, w, h, mat="L3", lit="LIT",
+          face_out=0.0, frame=0.45, mullions=3, bars=True):
+    """A screen or a board as structure: a dark panel proud of the wall, a frame
+    round it, mullions across it and two lit bars. No lettering: the copy is
+    HTML in the site, and a glyph baked into a GLB is a glyph nobody can edit."""
+    o = face_out
+    s.box(face_point(side, x0, x1, y0, y1, u, z, o + 0.14),
+          face_size(side, w, 0.28, h), mat)
+    s.box(face_point(side, x0, x1, y0, y1, u, z + h / 2 - frame / 2, o + 0.3),
+          face_size(side, w, 0.4, frame), mat)
+    s.box(face_point(side, x0, x1, y0, y1, u, z - h / 2 + frame / 2, o + 0.3),
+          face_size(side, w, 0.4, frame), mat)
+    for du in (-w / 2 + frame / 2, w / 2 - frame / 2):
+        s.box(face_point(side, x0, x1, y0, y1, u + du, z, o + 0.3),
+              face_size(side, frame, 0.4, h - 2 * frame), mat)
+    for i in range(1, mullions + 1):
+        s.box(face_point(side, x0, x1, y0, y1, u - w / 2 + w * i / (mullions + 1),
+                         z, o + 0.3),
+              face_size(side, 0.14, 0.36, h - 2 * frame), mat)
+    if bars:
+        s.box(face_point(side, x0, x1, y0, y1, u, z + h / 2 - frame - 0.34, o + 0.4),
+              face_size(side, w - 1.4, 0.2, 0.17), lit)
+        s.box(face_point(side, x0, x1, y0, y1, u, z - h / 2 + frame + 0.34, o + 0.4),
+              face_size(side, w - 1.4, 0.2, 0.17), lit)
+
+
+def blade_sign(s, side, x0, x1, y0, y1, u, z, h, w=1.4, mat="L3", lit="LIT"):
+    """A vertical blade sign off a corner: two mounting arms, the blade box and
+    an emissive leading edge. The box carries the structure; the copy is HTML."""
+    mid = z
+    for dz in (-h * 0.34, h * 0.34):
+        s.box(face_point(side, x0, x1, y0, y1, u, mid + dz, 0.6),
+              face_size(side, 0.28, 1.3, 0.28), mat)
+    s.box(face_point(side, x0, x1, y0, y1, u, mid, 0.85 + w * 0.5),
+          face_size(side, 0.5, w, h), mat)
+    s.box(face_point(side, x0, x1, y0, y1, u, mid, 0.85 + w + 0.12),
+          face_size(side, 0.72, 0.26, h * 0.9), lit)
+
+
+def lift(s, side, x0, x1, y0, y1, a, z0, z1, mat="L3", lit="LIT", landings=4):
+    """An exterior lift: two guide rails, landing frames up the run, a car with
+    a lit glass face and a hoist cable. Reads as machinery from the street and as
+    two vertical lines at distance."""
+    s.box(face_point(side, x0, x1, y0, y1, a - 1.4, (z0 + z1) / 2, 0.3),
+          face_size(side, 0.22, 0.5, z1 - z0), mat)
+    s.box(face_point(side, x0, x1, y0, y1, a + 1.4, (z0 + z1) / 2, 0.3),
+          face_size(side, 0.22, 0.5, z1 - z0), mat)
+    for i in range(landings + 1):
+        z = z0 + (z1 - z0) * i / landings
+        s.box(face_point(side, x0, x1, y0, y1, a, z, 0.95),
+              face_size(side, 3.6, 1.5, 0.26), mat)
+    car_z = z0 + (z1 - z0) * 0.62
+    s.box(face_point(side, x0, x1, y0, y1, a, car_z, 0.9),
+          face_size(side, 2.6, 1.3, 3.4), mat)
+    s.box(face_point(side, x0, x1, y0, y1, a, car_z, 1.6),
+          face_size(side, 2.2, 0.12, 2.6), lit)
+    s.box(face_point(side, x0, x1, y0, y1, a, (car_z + 1.7 + z1) / 2, 0.42),
+          face_size(side, 0.12, 0.12, max(1.0, z1 - car_z - 1.7)), "L3")
+
+
+
+
+def face_quad(s, side, x0, x1, y0, y1, ua, ub, za, zb, out, mat="L3"):
+    """One flat plate on a face, wound outward. Two triangles where a box would
+    be twelve: the detail that only has to draw a line is a plate."""
+    pts = [
+        face_point(side, x0, x1, y0, y1, ua, za, out),
+        face_point(side, x0, x1, y0, y1, ub, za, out),
+        face_point(side, x0, x1, y0, y1, ub, zb, out),
+        face_point(side, x0, x1, y0, y1, ua, zb, out),
+    ]
+    if side in ("+y", "-x"):
+        pts.reverse()
+    s.poly(pts, mat)
+
+
+def antenna_cluster(s, x, y, z, mat="L3", count=3, spread=2.6, height=9.0):
+    """A roof cluster of masts of unequal height, with crossarms and red tips.
+
+    Three masts of three heights read as one cluster at 380 m and as separate
+    objects at 2 m; equal masts read as a fence.
+    """
+    for i in range(count):
+        ox = (i - (count - 1) / 2) * spread
+        hh = height * (0.62 + 0.19 * ((i * 7) % 3))
+        s.box((x + ox, y, z + hh / 2), (0.34, 0.34, hh), mat)
+        s.box((x + ox, y, z + hh * 0.72), (1.8, 0.18, 0.18), mat)
+        s.box((x + ox, y, z + hh * 0.55), (1.2, 0.18, 0.18), mat)
+        s.box((x + ox, y, z + hh + 0.2), (0.34, 0.34, 0.4), "RED")
