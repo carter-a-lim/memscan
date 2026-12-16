@@ -10,6 +10,7 @@
  * It writes, outside the repo:
  *   skin-gate-shader-error.log   the GL's own words, verbatim, per failed program
  *   skin-gate-vertex.glsl        the vertex source the driver compiled, prefix and all
+ *   skin-gate-blind-vertex.glsl  the control's vertex stage, so it can be read
  *   skin-gate-result.json        every number the page measured
  *   skin-gate-<pass>.png         the three passes, one frame each
  *
@@ -17,9 +18,10 @@
  *   links        the program compiles. The whole defect.
  *   skins        the mass silhouette agrees with three's own skinning, edge by
  *                edge. A bind-pose body is straight where the run folds a knee.
- *   not blind    the same measurement separates the mass program as it ships
- *                (bind pose) from three's skinning. If it cannot, `skins` above
- *                is not evidence of anything.
+ *   not blind    the same measurement separates the control — the mass program
+ *                with three's chunks taken back out, built in the gate — from
+ *                three's skinning. If it cannot, `skins` above is not evidence
+ *                of anything.
  *   idempotent   splicing the chunks twice is a no-op the second time, so the
  *                day `toon.ts` learns to skin itself this file stops patching.
  */
@@ -88,7 +90,7 @@ if (!state?.ready) {
 const result = await page.evaluate(() => window.__skinGate.result);
 const failures = await page.evaluate(() => window.__skinGate.failures);
 await page.screenshot({ path: join(out, "skin-gate-skin.png") });
-for (const pass of ["plain", "normal"]) {
+for (const pass of ["blind", "normal"]) {
   await page.goto(`${base}skin-gate?pass=${pass}`, { waitUntil: "load" });
   for (let i = 0; i < 90; i += 1) {
     const s = await page.evaluate(() => (window.__skinGate ? window.__skinGate.ready || window.__skinGate.error : null));
@@ -100,7 +102,9 @@ for (const pass of ["plain", "normal"]) {
 }
 await page.close();
 
-await writeFile(join(out, "skin-gate-result.json"), `${JSON.stringify({ gpu, result, failures }, null, 2)}\n`);
+const { blindSource, ...slim } = result || {};
+await writeFile(join(out, "skin-gate-result.json"), `${JSON.stringify({ gpu, result: slim, blindSource, failures }, null, 2)}\n`);
+if (blindSource) await writeFile(join(out, "skin-gate-blind-vertex.glsl"), `${blindSource}\n`);
 
 if (failures.length) {
   const log = failures
@@ -129,13 +133,13 @@ if (/swiftshader|software|llvmpipe|basic render/i.test(gpu)) {
 console.log(`\npose   ${result.pose}, knee L/R ${n(result.flexion.kneeL, 1)}°/${n(result.flexion.kneeR, 1)}°, elbow L/R ${n(result.flexion.elbowL, 1)}°/${n(result.flexion.elbowR, 1)}°  (180° = straight)`);
 console.log(`\n── silhouettes, 900x900, the fall's camera, one body`);
 console.log(`   skin   ${box(result.skin.bbox)}  ${result.skin.px} px`);
-console.log(`   plain  ${box(result.plain.bbox)}  ${result.plain.px} px`);
+console.log(`   blind  ${box(result.blind.bbox)}  ${result.blind.px} px  (${result.blind.chunks} skinning chunk(s) left in it)`);
 console.log(`   normal ${box(result.normal.bbox)}  ${result.normal.px} px`);
 
 const sk = result.agree.skin;
-const pl = result.agree.plain;
+const pl = result.agree.blind;
 if (sk) console.log(`\n   skin vs normal   edges off by ${n(sk.dx0)}/${n(sk.dy0)}/${n(sk.dx1)}/${n(sk.dy1)} px, worst ${n(sk.max)} px, area ${n(sk.px)} px`);
-if (pl) console.log(`   plain vs normal  edges off by ${n(pl.dx0)}/${n(pl.dy0)}/${n(pl.dx1)}/${n(pl.dy1)} px, worst ${n(pl.max)} px, area ${n(pl.px)} px`);
+if (pl) console.log(`   blind vs normal  edges off by ${n(pl.dx0)}/${n(pl.dy0)}/${n(pl.dx1)}/${n(pl.dy1)} px, worst ${n(pl.max)} px, area ${n(pl.px)} px`);
 
 if (failures.length) {
   console.log(`\n── the link, verbatim (${failures.length} program(s) refused)`);
@@ -155,8 +159,8 @@ checks.push([
 ]);
 checks.push([
   "the yardstick is not blind",
-  pl ? `the bind pose sits ${n(pl.max)} px from it` : "the control drew nothing",
-  !!pl && pl.max >= 8
+  pl ? `the de-skinned control sits ${n(pl.max)} px from three's own skinning (${result.blind.chunks} chunk(s) left in it)` : "the control drew nothing",
+  !!pl && pl.max >= 8 && result.blind.chunks === 0
 ]);
 checks.push([
   "the splice is idempotent",

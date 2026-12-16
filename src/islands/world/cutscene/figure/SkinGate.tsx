@@ -11,9 +11,12 @@
  * fall's camera, each into its own target, each read back as a silhouette:
  *
  *   skin    `skinnedMass()` from `./skin`, the program under test
- *   plain   `kit.mass` as it ships, no skinning chunks: the control. The body
- *           stays in its bind pose, so a yardstick that cannot separate these
- *           two is not measuring the skin at all
+ *   blind   the same mass program with three's chunks taken back out by
+ *           `deskinnedVertex`, so the body stays in its bind pose. The control,
+ *           built here rather than borrowed from the tree: whether the tree
+ *           skins is the thing under test, and a control that borrows it stops
+ *           being blind the moment the tree learns to skin — which is exactly
+ *           what happened when `toon.ts` grew its own chunks
  *   normal  `MeshNormalMaterial`, which three skins from the object itself —
  *           the reference silhouette, and the one the ink pass already draws
  *
@@ -21,7 +24,7 @@
  * `renderer.debug.onShaderError`, never paraphrased: `?log=1` writes it to the
  * page and the runner writes it to a file.
  *
- * `?pass=skin|plain|normal` leaves one pass on the canvas, for the frame.
+ * `?pass=skin|blind|normal` leaves one pass on the canvas, for the frame.
  */
 import { useEffect, useRef } from "react";
 import {
@@ -62,7 +65,7 @@ export const RUN_T = 0;
 /** Square, and big enough that a pixel is a pixel at the fall's framing. */
 export const VIEW = 900;
 
-export type Pass = "skin" | "plain" | "normal";
+export type Pass = "skin" | "blind" | "normal";
 
 export interface Box {
   x0: number;
@@ -105,11 +108,14 @@ export interface SkinResult {
   flexion: { kneeL: number; kneeR: number; elbowL: number; elbowR: number };
   link: { ok: boolean; failures: number };
   skin: Silhouette;
-  plain: Silhouette;
+  /** The control: the same mass program with three's chunks taken back out. */
+  blind: Silhouette & { chunks: number };
   normal: Silhouette;
-  agree: { skin: Agreement | null; plain: Agreement | null };
-  /** The splice run twice over the same source: it must be a no-op the second time. */
+  agree: { skin: Agreement | null; blind: Agreement | null };
+  /** The splice run twice over one source: it must be a no-op the second time. */
   patch: { once: number; twice: number; chunks: number; idempotent: boolean; skins: boolean };
+  /** The de-skinned vertex stage, so the control can be read rather than trusted. */
+  blindSource: string;
 }
 
 export interface SkinGateState {
@@ -188,15 +194,42 @@ function agree(a: Silhouette, b: Silhouette): Agreement | null {
   return { dx0, dy0, dx1, dy1, max: Math.max(dx0, dy0, dx1, dy1), px: Math.abs(a.px - b.px) };
 }
 
+const CHUNKS = /#include <(skinning_pars|skinbase|skinning|skinnormal)_vertex>/;
+
+/**
+ * The splice run backwards: three's chunks out of a mass vertex stage, and
+ * `transformed` / `objectNormal` collapsed back to `position` / `normal`.
+ *
+ * This is the blind control, and it is built here rather than borrowed from the
+ * tree on purpose: whether `toon.ts` skins is the thing under test, so a control
+ * taken from the tree stops being blind the moment the tree learns to skin.
+ * Built this way the control is a program that cannot skin on any base.
+ */
+export function deskinnedVertex(source: string): string {
+  return source
+    .split("\n")
+    .filter((line) => !CHUNKS.test(line))
+    .join("\n")
+    .replaceAll("transformed.y", "position.y")
+    .replaceAll("vec4(transformed, 1.0)", "vec4(position, 1.0)")
+    .replaceAll("vec4( transformed, 1.0 )", "vec4( position, 1.0 )")
+    .replaceAll("transformed", "position")
+    .replaceAll("objectNormal", "normal")
+    .split("\n")
+    .filter((line) => !/^\s*vec[34]\s+(position|normal)\s*=\s*vec[34]\(\s*\1\s*\)\s*;?\s*$/.test(line))
+    .join("\n");
+}
+
 /**
  * The splice, run twice over one program.
  *
- * The second call stands for the day `MASS_VERTEX` carries these chunks itself:
- * it must find them already there and hand the source back verbatim, rather
- * than include `getBoneMatrix` again and fail the link.
+ * The first call is the real splice, over a program that does not skin. The
+ * second stands for the day `MASS_VERTEX` carries these chunks itself: it must
+ * find them already there and hand the source back verbatim, rather than
+ * include `getBoneMatrix` again and fail the link.
  */
 function splice(): SkinResult["patch"] {
-  const plain = (mass("L4") as ShaderMaterial).vertexShader;
+  const plain = deskinnedVertex((mass("L4") as ShaderMaterial).vertexShader);
   const once = patchMassVertex(plain);
   const twice = patchMassVertex(once);
   return {
@@ -254,6 +287,19 @@ export async function mount(canvas: HTMLCanvasElement): Promise<() => void> {
   const idle = new MeshBasicMaterial({ color: 0xffffff, toneMapped: false, fog: false });
   const normal = new MeshNormalMaterial();
 
+  /** The same mass program with three's chunks taken out: a body that cannot skin. */
+  const blindOf = new Map<string, Material>();
+  let blindSource = "";
+  const blindMass = (slot: "L3" | "L4") => {
+    const cached = blindOf.get(slot);
+    if (cached) return cached;
+    const material = mass(slot) as ShaderMaterial;
+    blindSource = deskinnedVertex(material.vertexShader);
+    material.vertexShader = blindSource;
+    blindOf.set(slot, material);
+    return material as Material;
+  };
+
   /** Every slot on one program, so all three passes cover the same geometry. */
   const dress = (pass: Pass) => {
     for (const mesh of meshes) {
@@ -261,7 +307,7 @@ export async function mount(canvas: HTMLCanvasElement): Promise<() => void> {
       const list = slots.map((slot) => {
         if (pass === "normal") return normal;
         if (!isMassSlot(slot)) return idle;
-        return (pass === "skin" ? skinnedMass(slot as "L3" | "L4") : mass(slot as "L3" | "L4")) as Material;
+        return pass === "skin" ? (skinnedMass(slot as "L3" | "L4") as Material) : blindMass(slot as "L3" | "L4");
       });
       (mesh as Mesh & { material: Material | Material[] }).material = slots.length > 1 ? list : list[0];
     }
@@ -280,13 +326,13 @@ export async function mount(canvas: HTMLCanvasElement): Promise<() => void> {
 
   dress("skin");
   const skin = silhouette(renderer, scene, camera, rt);
-  dress("plain");
-  const plain = silhouette(renderer, scene, camera, rt);
+  dress("blind");
+  const blind = silhouette(renderer, scene, camera, rt);
   dress("normal");
   const ref = silhouette(renderer, scene, camera, rt);
 
   const wanted = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("pass");
-  dress(wanted === "plain" ? "plain" : wanted === "normal" ? "normal" : "skin");
+  dress(wanted === "blind" ? "blind" : wanted === "normal" ? "normal" : "skin");
   renderer.setRenderTarget(null);
   renderer.setClearColor(0x05060f, 1);
   renderer.clear();
@@ -305,10 +351,11 @@ export async function mount(canvas: HTMLCanvasElement): Promise<() => void> {
     },
     link: { ok: gate.failures.every((f) => f.link), failures: gate.failures.length },
     skin,
-    plain,
+    blind: { ...blind, chunks: (blindSource.match(CHUNKS) ?? []).length },
     normal: ref,
-    agree: { skin: agree(skin, ref), plain: agree(plain, ref) },
-    patch: splice()
+    agree: { skin: agree(skin, ref), blind: agree(blind, ref) },
+    patch: splice(),
+    blindSource
   };
   gate.ready = true;
 
