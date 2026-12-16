@@ -18,7 +18,7 @@ import { world } from "./state";
  * one lamp per letter column, black ground: no glow, no gradient.
  */
 
-interface Board {
+export interface Board {
   name: string;
   x: number;
   y: number;
@@ -29,12 +29,12 @@ interface Board {
   side: 1 | -1;
 }
 
-const BOARDS: Board[] = [
-  { name: "VOCAVIEW", x: 11.2, y: 12.4, z: -44, w: 2.6, h: 10.5, ink: NEON.sodium, side: 1 },
-  { name: "VORA", x: -11.2, y: 15.0, z: -78, w: 2.2, h: 6.4, ink: NEON.cyan, side: -1 },
-  { name: "OFFMENU", x: 11.4, y: 9.4, z: -128, w: 2.4, h: 8.4, ink: NEON.acid, side: 1 },
-  { name: "MUSTANG", x: -11.4, y: 11.8, z: -186, w: 2.6, h: 8.0, ink: NEON.paper, side: -1 },
-  { name: "COMPASS", x: 11.6, y: 13.4, z: -244, w: 2.4, h: 8.0, ink: NEON.cyan, side: 1 },
+export const BOARDS: Board[] = [
+  { name: "VOCAVIEW", x: 4.9, y: 12.4, z: -44, w: 2.6, h: 10.5, ink: NEON.sodium, side: 1 },
+  { name: "VORA", x: -4.9, y: 15.0, z: -78, w: 2.2, h: 6.4, ink: NEON.cyan, side: -1 },
+  { name: "OFFMENU", x: 5.2, y: 9.4, z: -128, w: 2.4, h: 8.4, ink: NEON.acid, side: 1 },
+  { name: "MUSTANG", x: -5.2, y: 11.8, z: -186, w: 2.6, h: 8.0, ink: NEON.paper, side: -1 },
+  { name: "COMPASS", x: 5.4, y: 13.4, z: -244, w: 2.4, h: 8.0, ink: NEON.cyan, side: 1 },
   // Mid-altitude boards: at 380 m the street signs are specks, and without one
   // warm and one cool panel up here the city is one indigo field.
   { name: "MEMS", x: 15.0, y: 26.0, z: -320, w: 9.0, h: 15.0, ink: NEON.paper, side: 1 },
@@ -113,12 +113,14 @@ export function Signs() {
     <group ref={group}>
       {BOARDS.map((board, i) => (
         <group key={board.name} position={[board.x - board.side * board.w * 0.5, board.y, board.z]}>
-          {/* the bracket that holds the board off the wall */}
-          <mesh material={frame} position={[board.side * board.w * 0.1, board.h / 2 + 0.4, 0]}>
-            <boxGeometry args={[board.w * 0.9, 0.16, 0.16]} />
+          {/* The arms that hold the board off the wall run back into it: the
+              wall's inner face varies by a few metres down the canyon, so the
+              arm is long enough to seat in all of them. */}
+          <mesh material={frame} position={[board.side * 3.6, board.h / 2 + 0.4, 0]}>
+            <boxGeometry args={[7.4, 0.16, 0.16]} />
           </mesh>
-          <mesh material={frame} position={[board.side * board.w * 0.1, -board.h / 2 - 0.4, 0]}>
-            <boxGeometry args={[board.w * 0.9, 0.16, 0.16]} />
+          <mesh material={frame} position={[board.side * 3.6, -board.h / 2 - 0.4, 0]}>
+            <boxGeometry args={[7.4, 0.16, 0.16]} />
           </mesh>
           {/* the board itself, lit on both faces so it reads from either side */}
           <mesh
