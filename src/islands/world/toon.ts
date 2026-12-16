@@ -89,8 +89,13 @@ export const BARREL = { value: 0 };
 /**
  * `beats.ts`'s `warpAt` curve re-expressed off the camera's own fov: 0 at the
  * descent's 50° and the ceiling only through the fishbowl's 100°.
+ *
+ * The ceiling is 0.12, not the 0.16 that curve first proposed. Measured at
+ * frame 1739, 0.16 moves a corner 115.2 px and shears the top-left signage
+ * plate out of the frame; 0.12 moves it 86.4 px with two thirds of the plate
+ * still reading, and 0.08 leaves the plate whole but has stopped being a lens.
  */
-export const barrelForFov = (fov: number) => Math.max(0, Math.min(0.16, ((fov - 50) / 24) * 0.16));
+export const barrelForFov = (fov: number) => Math.max(0, Math.min(0.12, ((fov - 50) / 24) * 0.12));
 
 /**
  * The same warp for a stock three program — `MeshBasicMaterial` on a hero's
