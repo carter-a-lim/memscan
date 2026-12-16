@@ -44,6 +44,7 @@ export function Descent() {
   const lastK = useRef(-1);
   const lastPanel = useRef<number[]>([9, 9, 9]);
   const ready = useRef(false);
+  const armed = useRef(false);
   const frames = useRef(0);
   const velocity = useRef(0);
 
@@ -271,12 +272,23 @@ export function Descent() {
 
       // The stage is invisible until this flips, so the city is revealed on a
       // frame that has already paid for its programs rather than on the one
-      // that builds them: see `warm.ts`.
-      if (!ready.current && warmDone()) {
-        ready.current = true;
-        requestAnimationFrame(() => {
-          root.dataset.city = "ready";
-        });
+      // that builds them: see `warm.ts`. The flip waits for one *drawn* frame
+      // after the warm-up ends, too: the first full-size draw of the scene and
+      // the compositor's first look at the finished canvas are two separate
+      // long tasks, and putting them on the same frame makes one of them.
+      if (!ready.current) {
+        if (warmDone()) {
+          if (armed.current) {
+            ready.current = true;
+            requestAnimationFrame(() => {
+              root.dataset.city = "ready";
+            });
+          } else {
+            armed.current = true;
+          }
+        } else {
+          armed.current = false;
+        }
       }
     }
   });
