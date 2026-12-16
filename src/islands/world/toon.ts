@@ -87,13 +87,16 @@ export const BARREL_GLSL = /* glsl */ `
 export const BARREL = { value: 0 };
 
 /**
- * `beats.ts`'s `warpAt` curve re-expressed off the camera's own fov: 0 at the
- * descent's 50° and the ceiling only through the fishbowl's 100°.
+ * The barrel, ramped off the camera's own fov: 0 at the descent's 50°, at the
+ * ceiling by the fishbowl's 74°, flat above. One number for the lens, and it
+ * lives here — `BARREL` is the uniform, this is the only thing that sets it.
  *
- * The ceiling is 0.12, not the 0.16 that curve first proposed. Measured at
- * frame 1739, 0.16 moves a corner 115.2 px and shears the top-left signage
- * plate out of the frame; 0.12 moves it 86.4 px with two thirds of the plate
- * still reading, and 0.08 leaves the plate whole but has stopped being a lens.
+ * The ceiling is 0.12. Measured at frame 1739, 0.16 moves a corner 115.2 px and
+ * shears the top-left signage plate out of the frame; 0.12 moves it 86.4 px with
+ * two thirds of the plate still reading, and 0.08 leaves the plate whole but has
+ * stopped being a lens. The price is ink: the pass is screen-space, so on a
+ * bright plate face the ink population goes x2.53 as the derivative scale
+ * stretches, and it does not come back down at a lower strength.
  */
 export const barrelForFov = (fov: number) => Math.max(0, Math.min(0.12, ((fov - 50) / 24) * 0.12));
 
