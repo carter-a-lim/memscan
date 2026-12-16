@@ -27,6 +27,14 @@ import { Batched, type Box } from "../batch";
 import { mass, emitter } from "./kit";
 import { WALL, DECK, STREET } from "./frame";
 
+/**
+ * The face's own grid, half the avenue's cell size: this wall is looked at from
+ * 9 m, not 30, and a 3.2 m cell at 9 m is three windows across the frame, which
+ * reads as coloured blocks rather than as a wall. At 1.6 x 1.7 m the same frame
+ * holds seven across and eleven down, and the four-cell belts land 6.8 m apart.
+ */
+const CELL = { w: 1.6, h: 1.7 };
+
 const block = mass("L4", { facade: false });
 const ledge = mass("L3");
 const cellMat = mass("L3", { screen: false });
@@ -54,28 +62,46 @@ const z1 = 158;
  * the belts below instead, which is the rhythm the lock had, and only ladder
  * accents emit — the plum field was drawn as light and read as neither.
  */
+/**
+ * Two densities, because the face has two jobs. Most of it is the tower's dark
+ * field at two cells in nine, and the column he actually falls down is a lit
+ * shaft at four in nine — a body is only inked where it meets a lighter face, so
+ * without the shaft his silhouette is a dark shape on a dark wall and disappears
+ * exactly where the beat is.
+ */
+const SHAFT = { x0: -15, x1: 3 };
+const tone = (x: number, c: number, r: number): "dark" | "a" | "c" => {
+  if (x > SHAFT.x0 && x < SHAFT.x1) {
+    const k = (c * 5 + r * 7) % 9;
+    return k < 4 ? (k % 2 === 0 ? "a" : "c") : "dark";
+  }
+  const lit = (c * 7 + r * 13) % 9;
+  return lit === 1 ? "a" : lit === 4 ? "c" : "dark";
+};
+
 const CELLS = (() => {
-  const cols = Math.floor((x1 - x0) / WALL.cell.w);
-  const rows = Math.floor((y1 - y0) / WALL.cell.h);
-  const out: Array<{ x: number; y: number; lit: number }> = [];
+  const cols = Math.floor((x1 - x0) / CELL.w);
+  const rows = Math.floor((y1 - y0) / CELL.h);
+  const out: Array<{ x: number; y: number; tone: "dark" | "a" | "c" }> = [];
   for (let r = 0; r < rows; r += 1) {
     for (let c = 0; c < cols; c += 1) {
-      out.push({
-        x: x0 + c * WALL.cell.w + WALL.cell.w / 2,
-        y: y0 + r * WALL.cell.h + WALL.cell.h / 2,
-        lit: (c * 7 + r * 13) % 9
-      });
+      const x = x0 + c * CELL.w + CELL.w / 2;
+      const y = y0 + r * CELL.h + CELL.h / 2;
+      out.push({ x, y, tone: tone(x, c, r) });
     }
   }
   return out;
 })();
 
-const darkCells = CELLS.filter((c) => !c.lit);
-const litA_cells = CELLS.filter((c) => c.lit === 1);
-const litC_cells = CELLS.filter((c) => c.lit === 4);
+// Every cell that is not lit gets drawn, not one in nine: at 9 m the wall is
+// read as a window field with a body, and leaving six of nine cells to the
+// shader's ten-metre lattice left it mostly empty.
+const darkCells = CELLS.filter((c) => c.tone === "dark");
+const litA_cells = CELLS.filter((c) => c.tone === "a");
+const litC_cells = CELLS.filter((c) => c.tone === "c");
 
 function Cells() {
-  const geo = useMemo(() => new BoxGeometry(WALL.cell.w * 0.74, WALL.cell.h * 0.62, 0.12), []);
+  const geo = useMemo(() => new BoxGeometry(CELL.w * 0.74, CELL.h * 0.62, 0.12), []);
   const dark = useRef<InstancedMesh | null>(null);
   const litA_r = useRef<InstancedMesh | null>(null);
   const litC_r = useRef<InstancedMesh | null>(null);
@@ -111,7 +137,7 @@ function Cells() {
  */
 const LEDGES = (() => {
   const out: Box[] = [];
-  for (let y = y0 + WALL.cell.h * 4; y < y1; y += WALL.cell.h * 4) {
+  for (let y = y0 + CELL.h * 4; y < y1; y += CELL.h * 4) {
     out.push({
       x: (x0 + x1) / 2,
       y,

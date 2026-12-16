@@ -31,23 +31,28 @@ export const FPS = 60;
 export const TOTAL_S = 30.4;
 export const TOTAL_FRAMES = 1824;
 /**
- * The first frame of each declared cut — the film's own list, not a re-derivation:
- * run → watch (8.200), watch → fall (9.700), fall → crash (23.200), and the band
- * boundary at 27.800, which the certified sidecar also flags (the camera steps
- * 2.05 m there). The picture does not cut at 27.800; the edit is declared.
+ * The first frame of each cut the picture still makes: fall → crash (23.200) and
+ * the band boundary at 27.800, which the sidecar also flags (the camera steps
+ * 2.05 m there; the picture does not cut). The two that used to sit at 8.200 and
+ * 9.700 are gone: the lens stays in his head over the lip and pulls out
+ * continuously, which is the whole point of the recut.
  */
-export const CUT_FRAMES: number[] = [493, 583, 1393, 1669];
+export const CUT_FRAMES: number[] = [1393, 1669];
 
 /* ----------------------------------------------------------------- the frame */
 
 /** One frame, one map: `frame.ts` owns the geometry and the transform. */
 import { ALLEY, DECK, EYE, ORIGIN_Z, PARAPET, SET_SCALE, SIGN, STREET, worldFrame } from "./frame";
 import { guard } from "./pan";
+import { edgePath, EDGE, type EdgeOpts } from "./handoff";
 export { ALLEY, DECK, EYE, ORIGIN_Z, PARAPET, SET_SCALE, SIGN, STREET, worldFrame };
 
 /* ------------------------------------------------------------- the timeline */
 
 const BAND = { descent: 2.6, run: 8.2, watch: 9.7, fall: 23.2, crash: 27.8 };
+/** Seconds of continuous move from his eyes to the rig, and when he is drawn. */
+const PULL_OUT = 0.95;
+const PULL_OUT_SHOW = 0.3;
 /** Seconds each fixed-length band runs when the film drives itself. */
 const SPAN = { fall: 13.5, crash: 4.6, street: 2.6 };
 
@@ -171,7 +176,13 @@ const ACROSS = bezier(0.77, 0, 0.175, 1);
 
 /* ------------------------------------------------------------------ the run */
 
-const STANDOFF = 5.0;
+/**
+ * Zero: the camera is his eye for the whole run, not a camera that stops and
+ * watches him go. The 5 m stand-off only existed because the run used to end with
+ * him running past a stationary lens; the hand-off now happens over the lip and
+ * in first person, so there is nothing to stand off from.
+ */
+const STANDOFF = 0;
 
 /** The run, in metres and seconds, from `scene.ts`'s RUN. */
 export const RUN = {
@@ -223,30 +234,61 @@ export interface CrashKey {
  * key below is an offset from it, so if the alley moves again the beat moves with
  * it instead of being retyped.
  */
-const CRASH_Z = ALLEY.z - 8;
+/**
+ * Where he hits: 4.5 m out from the tower's face, at its foot. The alley is a
+ * different place 22 m further out, which is what lets the drop stay vertical
+ * without squeezing the crash into a 4 m slot.
+ */
+const CRASH_Z = DECK.z1 + 4.5;
+
+/**
+ * The last 40 m of the same fall: he keeps the speed the fall handed him and
+ * lands 2.4 s later, so the cut is a change of angle and nothing else.
+ */
+const CRASH_FALL = { y0: -STREET + 40, v0: 13.4, a: 1.36 };
 
 /** The crash camera: it lands first, catches itself, and only then looks up. */
 const CRASH: CrashKey[] = [
-  { t: 0.0, pos: [-26, -58.2, CRASH_Z - 52], look: [0, -131.4, CRASH_Z + 8] },
-  { t: 0.7, pos: [-12, -118.2, CRASH_Z - 2], look: [0, -167.4, CRASH_Z + 22] },
-  { t: 1.4, pos: [3.4, -166.75, CRASH_Z - 10], look: [-0.4, -168.55, CRASH_Z] },
-  { t: 2.4, pos: [3.5, -166.7, CRASH_Z - 9.6], look: [-0.2, -168.1, CRASH_Z + 0.6] },
-  { t: 3.4, pos: [3.6, -166.7, CRASH_Z - 9.4], look: [0, -168.6, CRASH_Z + 1] },
-  { t: 3.9, pos: [3.4, -166.65, CRASH_Z - 9.2], look: [0.4, -168.7, CRASH_Z + 1.4] },
-  { t: 4.6, pos: [3.2, -166.6, CRASH_Z - 8.8], look: [0, -168.6, CRASH_Z + 2] }
+  { t: 0.0, pos: [-7.5, -58.2, CRASH_Z + 9], look: [0, -131.4, CRASH_Z + 0.5] },
+  { t: 0.7, pos: [-3.4, -118.2, CRASH_Z + 9], look: [0, -167.4, CRASH_Z + 0.5] },
+  { t: 1.4, pos: [3.4, -166.75, CRASH_Z + 8], look: [-0.4, -168.55, CRASH_Z] },
+  { t: 2.4, pos: [3.5, -166.7, CRASH_Z + 8.4], look: [-0.2, -168.1, CRASH_Z + 0.6] },
+  { t: 3.4, pos: [3.6, -166.7, CRASH_Z + 8.6], look: [0, -168.6, CRASH_Z + 1] },
+  { t: 3.9, pos: [3.4, -166.65, CRASH_Z + 8.8], look: [0.4, -168.7, CRASH_Z + 1.4] },
+  { t: 4.6, pos: [3.2, -166.6, CRASH_Z + 9.2], look: [0, -168.6, CRASH_Z + 2] }
 ];
 
 /* ----------------------------------------------------------------- the street */
 
 /** The fishbowl and the alley, in street-relative heights: the deck is 170 up. */
-const FISHBOWL = { pos: [3.2, -STREET + 3.4, CRASH_Z - 8.8] as V3, look: [40, -74, CRASH_Z + 8] as V3, fov: 100 };
+/** The fishbowl: at the tower's foot, the lens on its back, up the face. */
+const FISHBOWL = {
+  pos: [3.2, -STREET + 3.4, CRASH_Z + 9.2] as V3,
+  look: [14, -74, DECK.z1 + 2] as V3,
+  fov: 100
+};
+/** The alley he walks into, 22 m out from the contact. */
 const ALLEY_SHOT = {
-  pos: [ALLEY.x, -STREET + 1.8, CRASH_Z - 4] as V3,
+  pos: [ALLEY.x, -STREET + 1.8, ALLEY.z - 7] as V3,
   look: [ALLEY.x, -STREET + 6, ALLEY.z + 22] as V3,
   fov: 62
 };
 
 /* --------------------------------------------------------------- the fall rig */
+
+/**
+ * His own eyes: at his stance, looking along the deck and tipping down as he
+ * goes over the lip. The hand-off starts here, so this is a function rather than
+ * a block — the camera's first frame outside his head has to be the last frame
+ * inside it.
+ */
+function gazeAt(body: V3, launch: number): { pos: V3; look: V3 } {
+  const eye: V3 = [body[0], body[1] + EYE, body[2]];
+  return {
+    pos: eye,
+    look: [eye[0], eye[1] - 0.35 - 1.1 * launch, eye[2] + 12]
+  };
+}
 
 /**
  * The fall rides him: out in the street air, below and to his side, looking back
@@ -265,8 +307,16 @@ const ALLEY_SHOT = {
  */
 function ride(body: V3): { pos: V3; look: V3 } {
   return {
-    pos: [body[0] - 4.6, body[1] - 1.8, body[2] + 5.6],
-    look: [body[0] + 0.2, body[1] + 0.15, body[2] - 0.4]
+    // 11.5 m off the face, which is far enough that its window grid reads as a
+    // grid and near enough that he is 7–12 m away for the whole band. The rig
+    // holds its distance from the wall rather than from him, so as he drifts out
+    // he grows in frame instead of the shot sliding sideways with him.
+    pos: [body[0] - 2.4, body[1] - 1.5, DECK.z1 + 11.5],
+    // Aimed below him, not at him: at 13.4 deg of upward pitch the wall's flow
+    // fans +/-14 deg across the frame, which is where "within a few degrees"
+    // stops being true at the edges. At 7.1 deg the fan is +/-10 and he sits in
+    // the upper third with the belts below him.
+    look: [body[0] + 0.1, body[1] - 0.85, body[2]]
   };
 }
 
@@ -278,7 +328,7 @@ function ride(body: V3): { pos: V3; look: V3 } {
  * never a body that jumps. The whole drop is 118 m of the wall's 170, because the
  * crash beat owns the last 40 and always did.
  */
-export const FALL = { y0: 0, y1: -STREET + 40, x0: RUN.x, x1: 0, z0: RUN.z0 + RUN.dist, z1: CRASH_Z };
+export const FALL = { y0: 0.3, y1: -STREET + 40, x0: RUN.x, x1: 0, z0: RUN.z0 + RUN.dist + 2.1, z1: CRASH_Z };
 
 /**
  * The fall's staging: a drop past the tower's own face.
@@ -294,9 +344,10 @@ export const FALL = { y0: 0, y1: -STREET + 40, x0: RUN.x, x1: 0, z0: RUN.z0 + RU
 export function fallBody(u: number): V3 {
   const k = clamp(u);
   // A step off a parapet is not a drop from rest: he leaves with the push he
-  // spent the last second loading, so the first quarter of the path is linear and
-  // the rest accelerates. From rest the whole first second would read as floating.
-  const down = FALL.y0 + (FALL.y1 - FALL.y0) * (0.25 * k + 0.75 * Math.pow(k, 1.6));
+  // spent the last second loading, so the first third of the path is linear and
+  // the rest accelerates — 3.4 m/s at the lip, 11.2 at the contact. From rest the
+  // whole first second would read as floating.
+  const down = FALL.y0 + (FALL.y1 - FALL.y0) * (0.35 * k + 0.65 * Math.pow(k, 1.9));
   // The drift across to the landing line is back-loaded, so he falls beside the
   // face rather than away from it: 1.9 m off the wall at the lip, 5.7 m at the
   // halfway mark, 12.5 m at the contact. A fall that leaves the wall immediately
@@ -309,6 +360,35 @@ export function fallBody(u: number): V3 {
     along
   ];
 }
+
+/**
+ * The body from the end of the run to the crash staging: on the deck, over the
+ * lip, then falling. One function, because the camera rides it and a body that is
+ * assembled in two places is two bodies the moment a cut is removed.
+ *
+ * The leap matters: the wall's outside face is at `DECK.z1` and his stance is
+ * 0.2 m inside it, so a body that fell from where he stands would spend its first
+ * second inside the tower. He goes over because he jumps over.
+ */
+export function filmBody(t: number): V3 {
+  if (t < BAND.fall) {
+    const p = clamp(t - RUN.tEnd, 0, BAND.watch - RUN.tEnd);
+    const off = ACROSS(clamp((p - 1.15) / 0.35));
+    return [RUN.x, 0.3 * off, RUN.z0 + RUN.dist + 2.1 * off];
+  }
+  return fallBody(fallU(t));
+}
+
+/** The hand-off's options: this film's release, its body, and this film's rig. */
+const EDGE_OPTS: Partial<EdgeOpts> = {
+  runEnd: RUN.tEnd,
+  jump: RUN.jump - 0.12 + 0.12,
+  stepOff: BAND.watch - (RUN.jump + 0.12) + 0.12,
+  span: SPAN.fall,
+  crashAt: BAND.crash,
+  ride,
+  body: filmBody
+};
 
 /** 0..1 through the held fall, from the film clock. */
 export const fallU = (t: number) => clamp((t - BAND.watch) / SPAN.fall);
@@ -360,9 +440,9 @@ export function shotAt(t: number): Shot {
     const ahead = 14 - 4 * arrive;
     const yaw = rad(yawOff);
     const eye: V3 = [RUN.x + sway, EYE + RUN.bob * Math.sin(ph) * amp - 0.02 * arrive, RUN.z0 + s];
-    // He is in shot from the moment the camera starts braking on him, and the
-    // look leaves the deck ahead and goes to his chest.
-    const seen = clamp((time - 7.55) / 0.3);
+    // He is not in the picture at all: the lens is his eyes until it leaves his
+    // head, which is the note. `hide` is a state, not a scale of zero.
+    const seen = 0;
     const bodyZ = RUN.z0 + bod.s;
     const chest: V3 = [RUN.x, 1.1, bodyZ];
     const aheadLook: V3 = [
@@ -375,55 +455,18 @@ export function shotAt(t: number): Shot {
       look: mix3(aheadLook, chest, seen),
       fov: 50 + RUN.widen * (v / RUN.vmax),
       roll: drift.roll + rad(RUN.roll) * Math.sin(ph / 2 + 0.6) * amp * (1 - 2 * turned) + headRoll,
-      pose: time < 7.55 ? "hide" : "run",
+      pose: "hide",
       body: [RUN.x, 0, bodyZ],
       cut
     };
   }
 
-  // 3 — the parapet: stride, push, over. The camera stays on the roof, outside
-  // the cap and leaning out over the gap with him; the cut to the fall lands
-  // after he has left the picture.
-  if (time < BAND.watch) {
-    const p = time - RUN.tEnd;
-    const push = RUN.push;
-    const c1 = push.crouch;
-    const c2 = c1 + push.extend;
-    const c3 = c2 + push.hang;
-    const c4 = c3 + push.catch;
-    let lift = 0;
-    if (p < c1) lift = -push.down * ARRIVE(p / c1);
-    else if (p < c2) lift = -push.down + (push.down + push.up) * ACROSS((p - c1) / push.extend);
-    else if (p < c3) lift = push.up;
-    else if (p < c4) lift = push.up - push.land * ARRIVE((p - c3) / push.catch);
-    else lift = push.up - push.land;
-    const stepOff = Math.max(0, time - (RUN.jump + 0.12));
-    const clear = Math.min(1, stepOff / 0.18);
-    const bodyX = RUN.x - 0.62 * stepOff;
-    const bodyY = 0.55 * Math.sin(Math.PI * clear) - 26 * Math.max(0, stepOff - 0.18);
-    const bodyZ = RUN.z0 + RUN.dist + 3.4 * stepOff;
-    const lean = stepOff;
-    const watch: V3 = [RUN.x + 3.6, 2.3 - lean * 0.35, DECK.z1 + 2.6 - lean * 1.1];
-    const chest: V3 = [bodyX, Math.max(-3.5, bodyY + 1.0 + lift), Math.min(bodyZ, RUN.z0 + RUN.dist + 2.6)];
-    return {
-      pos: addDrift(watch, time),
-      look: chest,
-      fov: 50 + RUN.widen * (1 - clamp(stepOff / 0.5)),
-      roll: drift.roll * 0.6 + stepOff * 0.05,
-      pose: stepOff > 0.26 ? "fall" : p > c1 ? "leap" : p > 0.02 ? "run" : "stand",
-      body: [bodyX, bodyY, bodyZ],
-      cut
-    };
-  }
-
-  // 4 — the fall, held: the rig rides him, and he never reaches the street on
-  // his own.
-  if (time < BAND.fall) {
-    const body = fallBody(fallU(time));
-    const r = ride(body);
-    return { pos: addDrift(r.pos, time), look: r.look, fov: 50, roll: drift.roll, pose: "fall", body, cut };
-  }
-
+  // 3 and 4 — the lip and the fall. The lens is his eyes until he goes over, and
+  // then it leaves his head as one continuous move (`handoff.ts`). The body is
+  // this file's and is handed in, so the camera cannot disagree with what it is
+  // riding.
+  return edgePath(time, EDGE_OPTS);
+  /* eslint-disable no-unreachable */
   // 5 — the crash: its own key table, on cosine interpolation, with the creep of
   // a held shot and the lens taking the floor.
   if (time < BAND.crash) {
@@ -443,7 +486,12 @@ export function shotAt(t: number): Shot {
       fov: 50,
       roll: operatorDrift(ct).roll,
       pose: ct < 2.4 ? "fall" : ct < 3.3 ? "splat" : ct < 3.9 ? "keel" : ct < 4.3 ? "sit" : "up",
-      body: ct < 2.4 ? [0, -STREET + 40 * (1 - (ct / 2.4) ** 2), CRASH_Z] : [0, -STREET, CRASH_Z],
+      // He arrives at 13.4 m/s and keeps going: a body that stopped dead at the
+      // cut and then re-accelerated was the one motion error the crash band had.
+      body:
+        ct < 2.4
+          ? [0, CRASH_FALL.y0 - CRASH_FALL.v0 * ct - CRASH_FALL.a * ct * ct, CRASH_Z]
+          : [0, -STREET, CRASH_Z],
       cut
     };
   }
