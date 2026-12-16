@@ -10,11 +10,11 @@
  * the real build ever disagree about a duration, this table is what settles it.
  */
 
-export const DECK = { x0: -60, x1: 60, z0: 0, z1: 145 };
+export const DECK = { x0: -60, x1: 60, z0: 0, z1: 141.5 };
 export const STREET = 170;
 /** Eye height over the deck, and the parapet he looks over in beat 1. */
 export const EYE = 1.65;
-export const PARAPET = 1.0;
+export const PARAPET = 0.85;
 
 /**
  * The sign tower stands across the gap past the parapet, so the descent settles
@@ -89,8 +89,8 @@ export const SHOTS: Shot[] = [
   // 6 — the fishbowl, and the alley with no transition.
   // Heights here are street-relative, not deck-relative: a street shot placed at
   // eye height above the deck is 170 m up in the air and sees nothing.
-  { id: "fishbowl", t: 0, pos: [3.2, -STREET + 3.4, 583.2], look: [0, -60, 690], fov: 86 },
-  { id: "alley", t: 0, pos: [0, -STREET + 1.8, 596], look: [ALLEY.x, -STREET + 5, ALLEY.z + 16], fov: 62 }
+  { id: "fishbowl", t: 0, pos: [3.2, -STREET + 3.4, 583.2], look: [40, -74, 600], fov: 100 },
+  { id: "alley", t: 0, pos: [0, -STREET + 1.8, 588], look: [ALLEY.x, -STREET + 6, ALLEY.z + 22], fov: 62 }
 ];
 
 /**

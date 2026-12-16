@@ -9,7 +9,9 @@
 import { useEffect, useMemo, useRef } from "react";
 import { CamTrack, addDrift, operatorDrift, type CamKey } from "./camera";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Color, Group, InstancedMesh, Matrix4, PerspectiveCamera, Quaternion, Vector3 } from "three";
+import { Color, Group, InstancedMesh, Matrix4, MeshBasicMaterial, PerspectiveCamera, Quaternion, Vector3 } from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import {
   ALLEY,
   AT,
@@ -19,6 +21,7 @@ import {
   DECK,
   EYE,
   GLANCES,
+  PARAPET,
   RUN,
   SHOTS,
   SIGN,
@@ -170,6 +173,38 @@ function DeckMarks() {
   );
 }
 
+/** The name itself: MEMSCAN-19's sign model, 1:1, on the board. */
+function SignFace() {
+  const ref = useRef<Group>(null);
+  useEffect(() => {
+    let alive = true;
+    // The sign ships meshopt-compressed: without the decoder the loader
+    // rejects it and the board stays a blank panel.
+    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(
+      "/models/sign-carter-lim.glb",
+      (g) => {
+      if (!alive || !ref.current) return;
+      g.scene.traverse((o) => {
+        const mesh = o as unknown as { material?: { name?: string; dispose?: () => void }; };
+        if (!mesh.material) return;
+        const lit = /LIT/i.test(mesh.material.name ?? "");
+        mesh.material.dispose?.();
+        mesh.material = new MeshBasicMaterial({ color: lit ? GREY.warm : GREY.lit });
+      });
+        ref.current.add(g.scene);
+      },
+      undefined,
+      (e) => {
+        console.error("sign model failed to load", e);
+      }
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return <group ref={ref} position={[0, (SIGN.board.y0 + SIGN.board.y1) / 2, SIGN.board.z - 0.4]} rotation={[0, Math.PI, 0]} />;
+}
+
 function Set() {
   const deckW = DECK.x1 - DECK.x0;
   const deckD = DECK.z1 - DECK.z0;
@@ -222,6 +257,12 @@ function Set() {
           <meshBasicMaterial color={GREY.windowDark} />
         </mesh>
       ))}
+      {/* The parapet he goes over, at the authored height: his last stride has
+          to be above the lip or the drop happens off-camera behind it. */}
+      <mesh position={[(DECK.x0 + DECK.x1) / 2, PARAPET / 2, DECK.z1 - 0.25]}>
+        <boxGeometry args={[deckW, PARAPET, 0.4]} />
+        <meshBasicMaterial color={GREY.mass} />
+      </mesh>
       {/* The lip: without it the deck and the void are the same dark value. */}
       <mesh position={[(DECK.x0 + DECK.x1) / 2, 0.04, DECK.z1 - 0.35]}>
         <boxGeometry args={[deckW, 0.09, 0.7]} />
@@ -246,10 +287,16 @@ function Set() {
         <boxGeometry args={[SIGN.width, SIGN.height, SIGN.depth]} />
         <meshBasicMaterial color={GREY.mass} />
       </mesh>
-      {/* The board: flat, lit, with blocks where the letters go. */}
+      <SignFace />
+      {/* The board: flat, lit, with blocks where the letters go — and a frame
+          and a lip light, so it reads as a sign and not as a bright rectangle. */}
+      <mesh position={[0, (SIGN.board.y0 + SIGN.board.y1) / 2, SIGN.board.z + 0.5]}>
+        <boxGeometry args={[SIGN.board.x1 - SIGN.board.x0 + 2.4, SIGN.board.y1 - SIGN.board.y0 + 2.4, 0.3]} />
+        <meshBasicMaterial color={GREY.mass} />
+      </mesh>
       <mesh position={[0, (SIGN.board.y0 + SIGN.board.y1) / 2, SIGN.board.z]}>
         <boxGeometry args={[SIGN.board.x1 - SIGN.board.x0, SIGN.board.y1 - SIGN.board.y0, 0.6]} />
-        <meshBasicMaterial color={GREY.warm} />
+        <meshBasicMaterial color={GREY.mass} />
       </mesh>
       {[-21, -12, -3, 7, 17].map((x, i) => (
         <mesh key={i} position={[x, (SIGN.board.y0 + SIGN.board.y1) / 2 + 4, SIGN.board.z + 0.5]}>
@@ -277,22 +324,43 @@ function Set() {
         <meshBasicMaterial color={GREY.far} />
       </mesh>
       {TOWERS.map(([x, z, w, h], i) => (
-        <mesh key={i} position={[x, -STREET + h / 2, z]}>
-          <boxGeometry args={[w, h, w]} />
-          <meshBasicMaterial color={GREY.mass} />
-        </mesh>
+        <group key={i}>
+          <mesh position={[x, -STREET + h / 2, z]}>
+            <boxGeometry args={[w, h, w]} />
+            <meshBasicMaterial color={GREY.mass} />
+          </mesh>
+          {/* Lit floors: without a scale cue a tower seen from below is a soffit. */}
+          {Array.from({ length: Math.max(2, Math.round(h / 14)) }, (_, r) => (
+            <mesh key={r} position={[x, -STREET + 8 + r * 14, z - w / 2 - 0.15]}>
+              <boxGeometry args={[w * 0.82, 2.4, 0.3]} />
+              <meshBasicMaterial color={(i + r) % 3 === 0 ? GREY.window : GREY.windowDark} />
+            </mesh>
+          ))}
+        </group>
       ))}
       {[-1, 1].map((side) => (
-        <mesh key={side} position={[ALLEY.x + side * (ALLEY.width / 2 + 11), -STREET + 9, ALLEY.z + ALLEY.depth / 2]}>
-          <boxGeometry args={[22, 18, ALLEY.depth]} />
+        <mesh key={side} position={[ALLEY.x + side * (ALLEY.width / 2 + 6), -STREET + 7, ALLEY.z + ALLEY.depth / 2]}>
+          <boxGeometry args={[12, 14, ALLEY.depth]} />
           <meshBasicMaterial color={GREY.mass} />
         </mesh>
       ))}
-      {/* The lit shopfront: the last thing in the film, so it has to be in
-          frame at the end of the alley and not fifty metres past its mouth. */}
-      <mesh position={[ALLEY.x, -STREET + 5, ALLEY.z + 16]}>
-        <boxGeometry args={[ALLEY.width, 10, 0.6]} />
+      {/* Its floor and something lit at the end of it: the last shot needs depth
+          in it — converging walls, a floor, and a doorway that is not a panel. */}
+      <mesh position={[ALLEY.x, -STREET + 0.02, ALLEY.z + ALLEY.depth / 2]}>
+        <boxGeometry args={[ALLEY.width, 0.04, ALLEY.depth]} />
+        <meshBasicMaterial color={GREY.deck} />
+      </mesh>
+      <mesh position={[ALLEY.x, -STREET + 4.2, ALLEY.z + 16]}>
+        <boxGeometry args={[ALLEY.width, 8.4, 0.4]} />
         <meshBasicMaterial color={GREY.warm} />
+      </mesh>
+      <mesh position={[ALLEY.x, -STREET + 3.2, ALLEY.z + 16.9]}>
+        <boxGeometry args={[5.4, 4.6, 0.2]} />
+        <meshBasicMaterial color={GREY.lit} />
+      </mesh>
+      <mesh position={[ALLEY.x, -STREET + 8.9, ALLEY.z + 15.6]}>
+        <boxGeometry args={[ALLEY.width, 0.9, 0.5]} />
+        <meshBasicMaterial color={GREY.window} />
       </mesh>
     </group>
   );
@@ -572,23 +640,28 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       else if (p < c4) lift = push.up - push.land * ARRIVE((p - c3) / push.catch);
       else lift = push.up - push.land;
       const stepOff = Math.max(0, t - (RUN.jump + 0.12));
+      const clear = Math.min(1, stepOff / 0.18);
       const bodyX = RUN.x - 0.62 * stepOff;
-      const bodyY = -26 * stepOff;
-      const bodyZ = RUN.z0 + RUN.dist + 3.1 * stepOff;
+      const bodyY = 0.55 * Math.sin(Math.PI * clear) - 26 * Math.max(0, stepOff - 0.18);
+      const bodyZ = RUN.z0 + RUN.dist + 3.4 * stepOff;
       // The look follows him only while he is still above the parapet. Past it
       // the frame stays on the roof and the drop, so he leaves through the
       // bottom of the picture instead of dragging it down into flat deck.
       // The roof keeps moving as he goes: a slow lean out over the parapet, so
       // the cut to the fall is a cut on motion at both ends, not just his.
+      // Above the cap and off to his side: the parapet can no longer hide him
+      // as he drops, so the step-off is a silhouette against the gap.
       const lean = stepOff;
-      const watch = [RUN.x + lean * 0.5, EYE - lean * 0.5, RUN.z0 + RUN.dist - 5.0 + lean * 2.4] as [number, number, number];
-      const chest: [number, number, number] = [bodyX, Math.max(-1.2, bodyY + 1.1 + lift), Math.min(bodyZ, RUN.z0 + RUN.dist + 1.4)];
+      // Outside the cap, over the gap, looking back at him: from here nothing
+      // the roof owns can hide the moment he leaves it.
+      const watch = [RUN.x + 3.6, 2.3 - lean * 0.35, DECK.z1 + 2.6 - lean * 1.1] as [number, number, number];
+      const chest: [number, number, number] = [bodyX, Math.max(-3.5, bodyY + 1.0 + lift), Math.min(bodyZ, RUN.z0 + RUN.dist + 2.6)];
       return {
         pos: addDrift(watch, t),
         look: chest,
         fov: 50 + RUN.widen * (1 - clamp(stepOff / 0.5)),
         roll: drift.roll * 0.6 + stepOff * 0.05,
-        pose: stepOff > 0.16 ? "fall" : t > RUN.jump ? "leap" : "stand",
+        pose: stepOff > 0.02 ? "fall" : p > c1 ? "leap" : p > 0.02 ? "run" : "stand",
         body: [bodyX, bodyY, bodyZ]
       };
     }
@@ -709,6 +782,10 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
         camLook = mix3(fish.look, alley.look, k);
         fov = fish.fov! + (alley.fov! - fish.fov!) * k;
       }
+      // It keeps walking in: a film that stops moving has ended whether the
+      // scroll has or not.
+      const creepIn = 2.2 * Math.max(0, u - 0.7);
+      camPos = [camPos[0], camPos[1], camPos[2] + creepIn];
       pose = "up";
       bodyPos = [0, -STREET, 592];
     } else {
