@@ -54,6 +54,16 @@ const median = (xs) => {
   return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
 };
 
+/**
+ * Declared cuts. A cut is a step the film means to make, so it is reported with its
+ * size and excluded from the flag scans — the alternative is a metric that calls
+ * the film's own hidden cut a direction break. The wipe's swap is one of these: the
+ * camera goes from his eyes to the rig beside him inside the void, 5.2 m of
+ * position and 71 degrees of aim in one frame, with the frame 100% covered.
+ */
+const CUT_FRAMES = [1393, 1669];
+const DECLARED = new Set([...CUT_FRAMES, Math.round(M.WIPE.swap * M.FPS)]);
+
 const rows = [];
 for (let f = FROM; f <= TO; f += 1) {
   const a = M.shotAt((f - 1) / FPS);
@@ -94,6 +104,9 @@ const crawls = [];
 const breaks = [];
 for (let i = 1; i < rows.length; i += 1) {
   const r = rows[i];
+  // The frame of the cut, and the frame after it, whose direction is measured
+  // against the cut's own step: neither is a fault.
+  if (DECLARED.has(r.f) || DECLARED.has(r.f - 1)) continue;
   const around = near(i).filter((x) => x.f !== r.f);
   const camMed = median(around.map((x) => x.camStep));
   const bodyMed = median(around.map((x) => x.bodyStep));
@@ -124,9 +137,16 @@ report("spikes (>2.5x the local median step)", spikes, (x) => `frame ${x.f} (${x
 report("crawls (<25% of the local speed for one frame)", crawls, (x) => `frame ${x.f} (${x.t.toFixed(2)} s) ${x.kind} at ${(x.kind === "camera" ? x.camSpeed : x.bodySpeed).toFixed(2)} m/s`);
 report("direction breaks (>60 deg between frames with a real step)", breaks, (x) => `frame ${x.f} (${x.t.toFixed(2)} s) ${x.kind} turned ${x.turn.toFixed(0)} deg`);
 
+const cuts = rows.filter((r) => DECLARED.has(r.f));
+if (cuts.length) {
+  console.log(`
+## declared cuts: ${cuts.length}`);
+  for (const r of cuts) console.log(`  frame ${r.f} (${r.t.toFixed(2)} s) camera step ${r.camStep.toFixed(2)} m, turned ${r.turn.toFixed(0)} deg, body step ${r.bodyStep.toFixed(2)} m`);
+}
+
 /* ------------------------------------------------------ the band summaries */
 
-const window = (f0, f1) => rows.filter((r) => r.f >= f0 && r.f <= f1);
+const window = (f0, f1) => rows.filter((r) => r.f >= f0 && r.f <= f1 && !DECLARED.has(r.f));
 const summary = (name, f0, f1) => {
   const w = window(f0, f1);
   if (!w.length) return;
@@ -143,4 +163,5 @@ summary("tip (480–492)", 480, 492);
 summary("held at the lip (492–552)", 492, 552);
 summary("the step (552–576)", 552, 576);
 summary("the leap (576–582)", 576, 582);
-summary("the exit (582–702)", 582, 702);
+summary("the exit (582–655)", 582, 655);
+summary("inside the cover (656–712)", 656, 712);
