@@ -22,9 +22,9 @@
     "heightM": 300,
     "file": "/models/hero-vocaview.glb",
     "position": [
-      -310,
+      44,
       0,
-      -700
+      -1001.6
     ],
     "rotationY": 18,
     "scale": 1,
@@ -39,9 +39,9 @@
     "heightM": 380,
     "file": "/models/hero-vora.glb",
     "position": [
-      340,
+      -45.8,
       0,
-      -690
+      -973.4
     ],
     "rotationY": 0,
     "scale": 1,
@@ -56,9 +56,9 @@
     "heightM": 241.6,
     "file": "/models/hero-offmenu.glb",
     "position": [
-      -540,
+      127.9,
       0,
-      -770
+      -1050.1
     ],
     "rotationY": -14,
     "scale": 1,
@@ -73,9 +73,9 @@
     "heightM": 220,
     "file": "/models/hero-campuscompass.glb",
     "position": [
-      540,
+      -15.4,
       0,
-      -780
+      -1087.7
     ],
     "rotationY": 26,
     "scale": 1,

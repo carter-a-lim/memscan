@@ -1,4 +1,5 @@
-import { BLOCK_MAX_H, NEON, PLAZA, VALUES } from "./manifest";
+import { ALT_SCALE, BLOCK_MAX_H, NEON, PLAZA, VALUES } from "./manifest";
+import heroes from "./heroes.json";
 import type { Volume } from "./Blocks";
 
 /**
@@ -793,12 +794,14 @@ const roofLine = (ctx: Ctx, top: Volume) => {
  * cannot grow through a Blender one.
  */
 const SLOTS: Array<{ x: number; z: number; clear: number }> = [
-  // The megatower stands in the plaza, so its clearance is the circle itself.
+  // The plaza's own monolith stands in the circle, so its clearance is the
+  // circle itself; the five models ring the well the street shot stands in.
   { x: PLAZA.x, z: PLAZA.z, clear: 78 },
-  { x: -310, z: -700, clear: 74 },
-  { x: 340, z: -690, clear: 86 },
-  { x: -540, z: -770, clear: 62 },
-  { x: 540, z: -780, clear: 54 }
+  { x: 0, z: -1330, clear: 46 },
+  { x: 44, z: -1001.6, clear: 74 },
+  { x: -45.8, z: -973.4, clear: 86 },
+  { x: 127.9, z: -1050.1, clear: 92 },
+  { x: -15.4, z: -1087.7, clear: 54 }
 ];
 
 /**
@@ -887,6 +890,35 @@ const inPlaza = (bx: number, bz: number) => {
  */
 const onBoulevard = (bx: number, bz: number) =>
   Math.abs(bx) < 13 && bz > PLAZA.z + 54 && bz < PLAZA.z + 330;
+
+/**
+ * The five project crowns and the eye that has to see them.
+ *
+ * The street shot stands at the mouth of the avenue (cutscene frame 1739, site
+ * x 1.0 z −1126.4, 3.4 m up) and looks up at 66°. A block in front of a crown is
+ * not a fault of the block — it is a project the visitor cannot see — so the only
+ * blocks removed here are the ones that actually cover one: inside the triangle
+ * between the eye and the crown, and tall enough to stand above the line to it.
+ * Everything else keeps its density.
+ */
+const SHOT_EYE = { y: 3.4 * ALT_SCALE, x: 1.0, z: -1126.4 };
+const SHOT_CROWNS = heroes.map((h) => ({ x: h.position[0], z: h.position[2], h: h.heightM }));
+
+const hidesCrown = (bx: number, bz: number, h: number, w: number) => {
+  for (const c of SHOT_CROWNS) {
+    const dx = c.x - SHOT_EYE.x;
+    const dz = c.z - SHOT_EYE.z;
+    const len = Math.hypot(dx, dz);
+    const px = bx - SHOT_EYE.x;
+    const pz = bz - SHOT_EYE.z;
+    const t = (px * dx + pz * dz) / (len * len);
+    if (t < 0.03 || t > 0.995) continue;
+    if (Math.abs(px * dz - pz * dx) / len > 24 + w * 0.5) continue;
+    const sight = SHOT_EYE.y + (c.h * ALT_SCALE - SHOT_EYE.y) * t;
+    if (h > sight - 1.5) return true;
+  }
+  return false;
+};
 
 /** True when a footprint would stand in a model's plaza. */
 const inSlot = (bx: number, bz: number) =>
@@ -1015,6 +1047,8 @@ export function makeCity(detail = true): Building[] {
           }
         }
       }
+
+      if (!tower && hidesCrown(bx, bz, h, ctx.volumes[0]?.w ?? 30)) continue;
 
       const top = ctx.volumes.find((v) => v.top);
       if (top) {

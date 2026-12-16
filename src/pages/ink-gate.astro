@@ -9,7 +9,7 @@ import InkGate from "../islands/world/cutscene/InkGate";
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" class="ink-gate">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -23,8 +23,12 @@ import InkGate from "../islands/world/cutscene/InkGate";
 </html>
 
 <style>
-  html,
-  body {
+  /* Scoped to this document's own root. Vite's `cssCodeSplit: false` ships
+     this sheet on every route, and an unscoped `html, body { height: 100%;
+     overflow: hidden }` here locked `/` and `/cutscene` at one viewport: the
+     descent never left 2000 m and no station below orbit could be reached. */
+  html.ink-gate,
+  html.ink-gate body {
     margin: 0;
     height: 100%;
     background: #05060f;

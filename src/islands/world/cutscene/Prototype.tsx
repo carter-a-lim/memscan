@@ -34,6 +34,7 @@ import { SKY } from "../manifest";
 import { FOG_COLOR, toRaw } from "../toon";
 import { world } from "../state";
 import { Drive } from "./Drive";
+import { HoloPanel, PickCamera } from "./HoloPanel";
 import { Host } from "./Host";
 import { Crash } from "./Crash";
 import { Fall } from "./Fall";
@@ -127,6 +128,7 @@ function World() {
       <SkyDome />
       <Set />
       <Drive />
+      <PickCamera />
     </>
   );
 }
@@ -195,6 +197,7 @@ export default function Prototype() {
         <Post dpr={dpr} />
       </Canvas>
       <Hud />
+      <HoloPanel mode="case" />
     </Guard>
   );
 }

@@ -15,8 +15,8 @@ import Greybox from "../islands/greybox/Greybox";
   :root {
     --doc-vh: 2120vh;
   }
-  html,
-  body {
+  html:has(#gb),
+  html:has(#gb) body {
     margin: 0;
     background: #16181c;
   }
