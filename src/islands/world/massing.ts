@@ -754,7 +754,7 @@ const roofLine = (ctx: Ctx, top: Volume) => {
  */
 const SLOTS: Array<{ x: number; z: number; clear: number }> = [
   // The megatower stands in the plaza, so its clearance is the circle itself.
-  { x: PLAZA.x, z: PLAZA.z, clear: PLAZA.ring + 10 },
+  { x: PLAZA.x, z: PLAZA.z, clear: 78 },
   { x: -310, z: -700, clear: 74 },
   { x: 340, z: -690, clear: 86 },
   { x: -540, z: -770, clear: 62 },
@@ -789,13 +789,6 @@ interface Landmark {
  * tower can stand off the 56-unit lattice without a neighbour growing in it.
  */
 const TOWERS: Landmark[] = [
-  // the ring: 60 degrees apart, 152 units out, the south gap left open
-  { x: 152, z: -900, h: 96, w: 40, d: 34, kind: "spire", tone: "L4", cell: [7, 17] },
-  { x: 76, z: -1032, h: 112, w: 36, d: 30, kind: "mega", tone: "L3", cell: [6, 19] },
-  { x: -76, z: -1032, h: 86, w: 42, d: 34, kind: "gap", tone: "L4", cell: [3, 19] },
-  { x: -152, z: -900, h: 104, w: 34, d: 30, kind: "cantilever", tone: "L3", cell: [2, 17] },
-  { x: -76, z: -768, h: 74, w: 38, d: 32, kind: "truss", tone: "L4", cell: [3, 14] },
-  { x: 76, z: -768, h: 66, w: 36, d: 32, kind: "needle", tone: "L3", cell: [6, 14] },
   // the avenue's own shoulders
   { x: 86, z: -260, h: 78, w: 38, d: 32, kind: "spire", tone: "L3", cell: [6, 5] },
   { x: -92, z: -430, h: 120, w: 32, d: 28, kind: "truss", tone: "L4", cell: [3, 8] },

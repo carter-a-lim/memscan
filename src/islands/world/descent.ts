@@ -60,11 +60,11 @@ export const isMobile = () =>
 const Z_KEYS: Array<[number, number]> = [
   [2000, 0],
   [880, -160],
-  [380, -600],
-  [86, -710],
-  [47, -730],
-  [14, -770],
-  [2.3, -775]
+  [380, -560],
+  [86, -700],
+  [47, -700],
+  [14, -768],
+  [2.3, -812]
 ];
 
 export function travelAt(alt: number): number {

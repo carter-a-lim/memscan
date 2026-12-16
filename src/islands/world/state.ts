@@ -19,6 +19,20 @@ export const world = {
   glitch: 0,
   /** 0..1, how much rain is falling at this altitude. */
   rain: 0,
+  /** A URL mode, not a station: the plan view, seen from directly above. */
+  plan: typeof location !== "undefined" && new URLSearchParams(location.search).has("plan"),
+  /** Tilt of the plan eye: 90 is straight down, 65 a high oblique. */
+  planTilt: (() => {
+    if (typeof location === "undefined") return 90;
+    const n = Number(new URLSearchParams(location.search).get("pt"));
+    return Number.isFinite(n) && n > 25 && n <= 90 ? n : 90;
+  })(),
+  /** Height of the plan eye, in units; `?plan&ph=800` for the whole district. */
+  planY: (() => {
+    if (typeof location === "undefined") return 300;
+    const n = Number(new URLSearchParams(location.search).get("ph"));
+    return Number.isFinite(n) && n > 20 ? n : 300;
+  })(),
   camera: null as Camera | null,
   rig: null as Object3D | null,
   layerRoot: null as Object3D | null,

@@ -257,8 +257,13 @@ export const RAIN_ALT = { full: 55, none: 620 };
 const PITCH_KEYS: ReadonlyArray<readonly [number, number]> = [
   [2000, 18],
   [380, 26],
-  [47, 5],
-  [2, 0]
+  [47, 6],
+  [14, 4],
+  // The last station looks *up*: it is the only place in the descent where the
+  // camera tilts above the horizon. From the ring road the 600 m tower is 45
+  // units away, and no downward angle short of an aerial puts a monument in a
+  // frame from a person's feet.
+  [2, -22]
 ];
 
 /** `?pitch=26` retunes the orbit pitch for a capture without a rebuild. */
@@ -297,12 +302,18 @@ export const PLAZA = {
   z: -900,
   /** Radius, world units. */
   r: 118,
-  /** Deck height above the surrounding street: the step at the rim. */
+  /**
+   * The deck's height against the surrounding street: a sunken court, five
+   * units (16 m) down, so a camera standing on the rim at 2 m looks *into* the
+   * circle instead of across a plane that is level with its own feet. From eye
+   * level a flat disc is a line at the horizon; a 16 m drop is what puts the
+   * inlays and the light strips in the lower half of the frame.
+   */
   deck: 0.34,
-  /** Avenues cut through the planter ring at these bearings, degrees. */
-  gates: [0, 60, 120, 180, 240, 300],
+  /** The two boulevards cross the plaza at these bearings, degrees. */
+  gates: [0, 90, 180, 270],
   /** Radius of the ring towers. */
-  ring: 152
+  ring: 70
 } as const;
 
 /**

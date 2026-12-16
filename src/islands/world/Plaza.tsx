@@ -1,6 +1,7 @@
 import { useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import {
+  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
@@ -8,8 +9,10 @@ import {
   CylinderGeometry,
   DoubleSide,
   Group,
+  InstancedMesh,
   Mesh,
   MeshBasicMaterial,
+  Object3D,
   PerspectiveCamera,
   SRGBColorSpace,
   Vector3
@@ -19,35 +22,41 @@ import { massMaterial } from "./toon";
 import { NEON, PLAZA, RAMP, VALUES, mixHex } from "./manifest";
 
 /**
- * The plaza at the foot of the descent: the finale's place.
+ * Memorial Park and Corpo Plaza: the ring the descent lands in.
  *
- * A circle 236 units across, one step above the street, with the megatower
- * rising out of its centre. Everything here exists to make that tower
- * monumental — the paving is concentric so the eye is taken to the middle, the
- * planters close the horizon at 2 m, and the light strips are set *into* the
- * stone, so the ground itself is an emitter rather than a lit surface.
+ * This is the place type from the map, not an invention. A ring park around a
+ * central headquarters, a ring road outside that, two boulevards crossing it,
+ * five corporate towers on the ring on fortified plinths, AV lanes above and an
+ * elevated line through. All of it is measured off the real place in metres and
+ * converted at ALT_SCALE, so the plaza is 450 m across and the tower is the only
+ * thing in it taller than 400 m.
  *
- * Wet stone is not a reflection pass. A polished deck at night reflects the
- * lights above it as long thin smears, so each light on the plaza throws a
- * streak outward toward the rim, thinner and darker as it runs out — the same
- * rule the street uses, at a scale that only works because the circle is this
- * big.
+ * The register is unchanged: values abut, nothing blends, every bright thing is
+ * an emitter, and wet stone is long thin smears of the lights above it.
  *
- * The megatower is 106 x 87 units on the ground (its own glb), so every inlay
- * starts outside 60: a ring under the tower would be paving the inside of a
- * building. Its light is the plaza's: a lit band at the base, four corner lines
- * climbing the full height, a crown band, and the VOCAVIEW blade on the face the
- * rim looks at — which is also the page's own link, projected.
+ * Everything here is in units; metres are in the comments.
  */
 
 const CX = PLAZA.x;
 const CZ = PLAZA.z;
-const R = PLAZA.r;
-const DECK = PLAZA.deck;
-const SEG = 128;
 
-/** The megatower's own footprint, from the model. */
-const TOWER = { hx: 54, hz: 44, h: 188 };
+/** Memorial Park: a 60 m green band from 60 to 120 m out. */
+const PARK_IN = 18.8;
+const PARK_OUT = 37.6;
+/** The ring road: 120-145 m, four lanes a side. */
+const ROAD_OUT = 45.5;
+/** The five corporate towers stand on the ring at 190 m. */
+const HQ_R = 60;
+/** The central tower: 60 x 60 m on a raised podium, 600 m. */
+/**
+   * 620 m and 140 floors: the tallest thing in the city, on a 20 m podium. The
+   * deck is 0.4 units thick and sits at 0.2, so the camera at the 2 m station
+   * (eye 0.7) stands above the stone rather than inside it.
+   */
+const TOWER = { hx: 9.4, hz: 9.4, h: 194.4, podium: 6.2 };
+const DECK = 0.42;
+/** The boulevards, 30 m wide. */
+const BLVD = 4.7;
 
 type V3 = [number, number, number];
 
@@ -64,48 +73,39 @@ function push(out: Geo, a: V3, b: V3, c: V3, d: V3, hex: string) {
   for (let i = 0; i < 6; i += 1) out.col.push(_c.r, _c.g, _c.b);
 }
 
-/** A flat annulus in the paving plane. */
-function annulus(out: Geo, r0: number, r1: number, hex: string, y = DECK + 0.02) {
-  for (let i = 0; i < SEG; i += 1) {
-    const a0 = (i / SEG) * Math.PI * 2;
-    const a1 = ((i + 1) / SEG) * Math.PI * 2;
-    const ca0 = Math.cos(a0);
-    const sa0 = Math.sin(a0);
-    const ca1 = Math.cos(a1);
-    const sa1 = Math.sin(a1);
+/** A flat annulus in the ground plane. */
+function annulus(out: Geo, r0: number, r1: number, hex: string, y = 0.03) {
+  const seg = 96;
+  for (let i = 0; i < seg; i += 1) {
+    const a0 = (i / seg) * Math.PI * 2;
+    const a1 = ((i + 1) / seg) * Math.PI * 2;
     push(
       out,
-      [CX + ca0 * r0, y, CZ + sa0 * r0],
-      [CX + ca0 * r1, y, CZ + sa0 * r1],
-      [CX + ca1 * r1, y, CZ + sa1 * r1],
-      [CX + ca1 * r0, y, CZ + sa1 * r0],
+      [CX + Math.cos(a0) * r0, y, CZ + Math.sin(a0) * r0],
+      [CX + Math.cos(a0) * r1, y, CZ + Math.sin(a0) * r1],
+      [CX + Math.cos(a1) * r1, y, CZ + Math.sin(a1) * r1],
+      [CX + Math.cos(a1) * r0, y, CZ + Math.sin(a1) * r0],
       hex
     );
   }
 }
 
-/** A wedge of the annulus, for radial seams and gate markings. */
-function wedge(out: Geo, r0: number, r1: number, a0: number, a1: number, hex: string, y = DECK + 0.02) {
-  const ca0 = Math.cos(a0);
-  const sa0 = Math.sin(a0);
-  const ca1 = Math.cos(a1);
-  const sa1 = Math.sin(a1);
+function wedge(out: Geo, r0: number, r1: number, a0: number, a1: number, hex: string, y = 0.03) {
   push(
     out,
-    [CX + ca0 * r0, y, CZ + sa0 * r0],
-    [CX + ca0 * r1, y, CZ + sa0 * r1],
-    [CX + ca1 * r1, y, CZ + sa1 * r1],
-    [CX + ca1 * r0, y, CZ + sa1 * r0],
+    [CX + Math.cos(a0) * r0, y, CZ + Math.sin(a0) * r0],
+    [CX + Math.cos(a0) * r1, y, CZ + Math.sin(a0) * r1],
+    [CX + Math.cos(a1) * r1, y, CZ + Math.sin(a1) * r1],
+    [CX + Math.cos(a1) * r0, y, CZ + Math.sin(a1) * r0],
     hex
   );
 }
 
-/** An axis-aligned rectangle at a height, for slabs and road work. */
 function rect(out: Geo, x0: number, x1: number, z0: number, z1: number, y: number, hex: string) {
   push(out, [x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], hex);
 }
 
-/** A square prism between two points: searchlights, masts. */
+/** A square prism between two points: light columns, masts, the viaduct. */
 function bar(out: Geo, a: V3, b: V3, w: number, hex: string) {
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
@@ -143,13 +143,10 @@ function bar(out: Geo, a: V3, b: V3, w: number, hex: string) {
   };
   const c0 = corners(0);
   const c1 = corners(1);
-  for (let i = 0; i < 4; i += 1) {
-    const j = (i + 1) % 4;
-    push(out, c0[i], c0[j], c1[j], c1[i], hex);
-  }
+  for (let i = 0; i < 4; i += 1) push(out, c0[i], c0[(i + 1) % 4], c1[(i + 1) % 4], c1[i], hex);
 }
 
-/** A flat rectangle facing the rim, for holographic panels; cells for content. */
+/** A flat rectangle facing the camera, with optional rows of raster content. */
 function panel(out: Geo, x: number, y: number, z: number, w: number, h: number, hex: string, cells = 0) {
   if (cells <= 0) {
     push(out, [x - w / 2, y - h / 2, z], [x + w / 2, y - h / 2, z], [x + w / 2, y + h / 2, z], [x - w / 2, y + h / 2, z], hex);
@@ -157,10 +154,10 @@ function panel(out: Geo, x: number, y: number, z: number, w: number, h: number, 
   }
   const rows = cells;
   for (let r = 0; r < rows; r += 1) {
-    const y0 = y - h / 2 + (h / rows) * r + 0.08;
-    const y1 = y - h / 2 + (h / rows) * (r + 1) - 0.08;
-    const ww = w * (0.45 + 0.5 * (((r * 37) % 7) / 7));
-    const xx = x + (w - ww) * (((r * 13) % 5) / 5 - 0.5) * 0.6;
+    const y0 = y - h / 2 + (h / rows) * r + 0.05;
+    const y1 = y - h / 2 + (h / rows) * (r + 1) - 0.05;
+    const ww = w * (0.4 + 0.55 * (((r * 37) % 7) / 7));
+    const xx = x + (w - ww) * (((r * 13) % 5) / 5 - 0.5) * 0.5;
     push(out, [xx - ww / 2, y0, z], [xx + ww / 2, y0, z], [xx + ww / 2, y1, z], [xx - ww / 2, y1, z], hex);
   }
 }
@@ -175,254 +172,350 @@ const geometry = (m: Geo) => {
 };
 
 /**
- * The paving: concentric bands, radial seams, the gates. Every radius here is
- * outside the tower's own footprint, so the circle reads as a ring around the
- * building and not as a floor it is standing through.
+ * The ground: the park, the ring road, the boulevards, the podium apron.
+ *
+ * Two values do the whole thing at this distance — the drawn surfaces abut, so
+ * the circle reads as a park inside a road inside a plaza rather than as a
+ * painted ring.
  */
-function paving(): Geo {
+function ground(): Geo {
   const out: Geo = { pos: [], col: [] };
-  const bands: Array<[number, number, string]> = [
-    [60, 62.6, RAMP.L4.light],
-    [62.6, 64, RAMP.L3.shade],
-    [76, 78, RAMP.L3.base],
-    [78.6, 80, RAMP.L4.light],
-    [94, 96.4, RAMP.L4.light],
-    [96.4, 98, RAMP.L3.shade],
-    [110, 112, RAMP.L3.base],
-    [112.6, 114, RAMP.L4.light]
-  ];
-  // The floor is laid in sectors, two near values alternating, so the stone
-  // reads as stone at 47 m instead of as a black field the rings float on.
-  for (let i = 0; i < 12; i += 1) {
-    const a0 = (i / 12) * Math.PI * 2;
-    const a1 = ((i + 1) / 12) * Math.PI * 2;
-    wedge(out, 56, R, a0, a1, i % 2 === 0 ? RAMP.L4.shade : RAMP.L3.shade, DECK + 0.012);
+  // The apron under everything: the plaza's own paving, out to the ring road.
+  annulus(out, 0, ROAD_OUT + 1, RAMP.K0.light, 0.02);
+  // Memorial Park: the band itself, then its paths.
+  annulus(out, PARK_IN, PARK_OUT, RAMP.L4.shade, 0.05);
+  annulus(out, PARK_IN + 0.4, PARK_IN + 1.1, RAMP.L3.base, 0.06);
+  annulus(out, PARK_OUT - 1.1, PARK_OUT - 0.4, RAMP.L3.base, 0.06);
+  // Radial paths through the green, one at each boulevard bearing and one
+  // between: the park is walked, and a walk is a line.
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2;
+    wedge(out, PARK_IN, PARK_OUT, a - 0.012, a + 0.012, RAMP.L3.light, 0.07);
   }
-  for (const [a, b, hex] of bands) annulus(out, a, b, hex);
-  // Joints, dense: at eye level the near stone is a metre from the camera and a
-  // paving set every fifteen degrees is one line at the edge of sight. Five
-  // degrees, and a course every six units, is what makes it stone.
-  for (let i = 0; i < 72; i += 1) {
-    const a = (i / 72) * Math.PI * 2;
-    wedge(out, 62, R - 0.5, a, a + 0.0022, VALUES.K0);
-  }
-  for (let r = 62; r < R - 1; r += 6) {
-    annulus(out, r, r + 0.35, VALUES.K0, DECK + 0.03);
-  }
-  // The gates: a wider marking where each avenue meets the circle.
-  for (const g of PLAZA.gates) {
-    const a = (g * Math.PI) / 180;
-    wedge(out, R - 18, R - 1, a - 0.03, a + 0.03, RAMP.L4.light);
-  }
-  // The apron: the avenue's last stretch, so the frame the descent lands in is
-  // road and not a black field. It runs south from the rim.
-  rect(out, CX - 17, CX + 17, CZ + R - 2, CZ + R + 96, 0.02, RAMP.K0.light);
-  rect(out, CX - 0.4, CX + 0.4, CZ + R + 2, CZ + R + 96, 0.03, RAMP.L3.shade);
-  return out;
-}
-
-/** Lit strips in the paving, the tower's own light, and the smears on wet stone. */
-function glow(): Geo {
-  const out: Geo = { pos: [], col: [] };
-  annulus(out, 64.6, 65.4, NEON.sodium);
-  annulus(out, 80.4, 81.2, NEON.cyan);
-  annulus(out, 98.4, 99.2, NEON.sodium);
-  annulus(out, 114.4, 115.2, NEON.magenta);
-  annulus(out, 87.6, 88, NEON.paper);
-  // Radial dashes at the gate bearings, running out to the rim.
-  for (const g of PLAZA.gates) {
-    const a = (g * Math.PI) / 180;
-    for (let k = 0; k < 4; k += 1) {
-      const r0 = 66 + k * 13;
-      wedge(out, r0, r0 + 7, a - 0.004, a + 0.004, k % 2 === 0 ? NEON.sodium : NEON.cyan);
+  // The ring road, and four lanes each way as dashed rings.
+  annulus(out, PARK_OUT, ROAD_OUT, RAMP.K0.base, 0.04);
+  for (let i = 0; i < 6; i += 1) {
+    const r = PARK_OUT + 1.2 + i * 1.45;
+    for (let k = 0; k < 48; k += 1) {
+      const a = (k / 48) * Math.PI * 2;
+      wedge(out, r, r + 0.35, a, a + 0.055, RAMP.L4.light, 0.05);
     }
   }
-  // The tower's light, smeared across the wet stone toward the rim.
-  // A reflection is dimmer than the thing that casts it and it breaks up as it
-  // runs out, so each smear is three lengths of one hue, the far one mixed back
-  // into the stone.
-  const inks = [NEON.paper, NEON.cyan, NEON.sodium, NEON.magenta];
-  for (let i = 0; i < 44; i += 1) {
-    const a = (i / 44) * Math.PI * 2;
-    const ink = inks[i % inks.length];
-    const len = 34 + ((i * 53) % 22);
-    const w = 0.0028 + ((i * 7) % 5) * 0.0008;
-    wedge(out, 56, 56 + len * 0.45, a - w, a + w, mixHex(ink, RAMP.L3.light, 0.35));
-    wedge(out, 56 + len * 0.45, 56 + len * 0.8, a - w * 0.8, a + w * 0.8, mixHex(ink, RAMP.L3.base, 0.6));
-    wedge(out, 56 + len * 0.8, Math.min(R - 1, 56 + len * 1.5), a - w * 0.6, a + w * 0.6, mixHex(ink, RAMP.L3.shade, 0.78));
-  }
-  // The ring towers' boards, smeared radially inside the rim.
-  for (const g of PLAZA.gates) {
-    const a = ((g + 30) * Math.PI) / 180;
-    const ink = g % 120 === 0 ? NEON.acid : NEON.magenta;
-    wedge(out, 60, 112, a - 0.010, a + 0.010, ink);
-    wedge(out, 60, 96, a - 0.022, a - 0.016, RAMP.L4.light);
-  }
-  // The baulk: the wall's first eight units are stone, not glass. A 600 m
-  // building whose windows start at the pavement is a texture, not a building.
-  const baulk = DECK + 8;
-  panel(out, CX, baulk / 2, CZ + TOWER.hz + 0.5, TOWER.hx * 2 + 1, baulk, RAMP.L3.shade);
-  // The base band of the tower: where it meets the circle, lit all the way
-  // round. This is what makes the building an object standing in the plaza.
-  const yb = 1.6;
-  rect(out, CX - TOWER.hx - 1.4, CX + TOWER.hx + 1.4, CZ + TOWER.hz + 0.9, CZ + TOWER.hz + 1.7, yb, NEON.paper);
-  rect(out, CX - TOWER.hx - 1.4, CX + TOWER.hx + 1.4, CZ - TOWER.hz - 1.7, CZ - TOWER.hz - 0.9, yb, NEON.sodium);
-  rect(out, CX + TOWER.hx + 0.9, CX + TOWER.hx + 1.7, CZ - TOWER.hz - 1.4, CZ + TOWER.hz + 1.4, yb, NEON.sodium);
-  rect(out, CX - TOWER.hx - 1.7, CX - TOWER.hx - 0.9, CZ - TOWER.hz - 1.4, CZ + TOWER.hz + 1.4, yb, NEON.sodium);
-  // Four corner lines climbing the full height: the tower's edge in the dark.
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      bar(
+  annulus(out, (PARK_OUT + ROAD_OUT) / 2 - 0.18, (PARK_OUT + ROAD_OUT) / 2 + 0.18, RAMP.S1.light, 0.05);
+  // The two boulevards crossing the whole plaza.
+  for (const dir of [0, Math.PI / 2]) {
+    const ca = Math.cos(dir);
+    const sa = Math.sin(dir);
+    const seg = 24;
+    for (let i = 0; i < seg; i += 1) {
+      const r0 = (i / seg) * (ROAD_OUT + 1);
+      const r1 = ((i + 1) / seg) * (ROAD_OUT + 1);
+      // a slab from -BLVD to +BLVD across the bearing
+      push(
         out,
-        [CX + sx * (TOWER.hx + 0.5), 2, CZ + sz * (TOWER.hz + 0.5)],
-        [CX + sx * (TOWER.hx + 0.5), TOWER.h - 6, CZ + sz * (TOWER.hz + 0.5)],
-        0.5,
-        NEON.magenta
+        [CX + ca * r0 - sa * BLVD, 0.055, CZ + sa * r0 + ca * BLVD],
+        [CX + ca * r1 - sa * BLVD, 0.055, CZ + sa * r1 + ca * BLVD],
+        [CX + ca * r1 + sa * BLVD, 0.055, CZ + sa * r1 - ca * BLVD],
+        [CX + ca * r0 + sa * BLVD, 0.055, CZ + sa * r0 - ca * BLVD],
+        RAMP.K0.base
       );
     }
   }
-  // The tower's floors, as lit bands across the face: a megabuilding is read by
-  // its horizontals long before anything on it is legible.
-  const yb2 = 6;
-  const band = [NEON.sodium, NEON.cyan, NEON.sodium, NEON.paper, NEON.magenta, NEON.cyan, NEON.sodium, NEON.acid];
-  for (let i = 0; i < 8; i += 1) {
-    const y = 22 + i * 20;
-    if (y > TOWER.h - 16) break;
-    panel(out, CX, y, CZ + TOWER.hz + 0.35, TOWER.hx * 1.86, 0.9, band[i]);
-  }
-  void yb2;
-  // The crown band, and the ring platform under it.
-  const yc = TOWER.h - 5;
-  rect(out, CX - TOWER.hx - 0.8, CX + TOWER.hx + 0.8, CZ + TOWER.hz + 0.2, CZ + TOWER.hz + 0.9, yc, NEON.paper);
-  rect(out, CX - TOWER.hx - 0.8, CX + TOWER.hx + 0.8, CZ - TOWER.hz - 0.9, CZ - TOWER.hz - 0.2, yc, NEON.paper);
-  rect(out, CX + TOWER.hx + 0.2, CX + TOWER.hx + 0.9, CZ - TOWER.hz - 0.8, CZ + TOWER.hz + 0.8, yc, NEON.paper);
-  rect(out, CX - TOWER.hx - 0.9, CX - TOWER.hx - 0.2, CZ - TOWER.hz - 0.8, CZ + TOWER.hz + 0.8, yc, NEON.paper);
   return out;
 }
 
-/** Planters, bollards and the tower's plinth: opaque hardware on the deck. */
+/** Everything that emits: park lamps, lane lights, checkpoints, pads, smears. */
+function lights(): Geo {
+  const out: Geo = { pos: [], col: [] };
+  // The park's edge lights: a sodium rung either side of the green.
+  annulus(out, PARK_IN + 0.1, PARK_IN + 0.5, NEON.sodium, 0.09);
+  annulus(out, PARK_OUT - 0.5, PARK_OUT - 0.1, NEON.paper, 0.09);
+  // Light columns: eight, ten metres tall, at the inner edge.
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const x = CX + Math.cos(a) * (PARK_IN + 1.6);
+    const z = CZ + Math.sin(a) * (PARK_IN + 1.6);
+    bar(out, [x, 0.3, z], [x, 3.6, z], 0.5, NEON.paper);
+    bar(out, [x, 3.6, z], [x, 3.9, z], 0.9, NEON.cyan);
+  }
+  // Streetlights around the ring road: lamp heads on the outer kerb.
+  for (let i = 0; i < 24; i += 1) {
+    const a = (i / 24) * Math.PI * 2;
+    const x = CX + Math.cos(a) * (ROAD_OUT - 0.6);
+    const z = CZ + Math.sin(a) * (ROAD_OUT - 0.6);
+    bar(out, [x, 0.2, z], [x, 2.4, z], 0.22, RAMP.L4.light);
+    bar(out, [x, 2.4, z], [x, 2.6, z], 0.7, NEON.sodium);
+  }
+  // The tower's podium edge, lit all the way round, and its corner lines.
+  for (let i = 0; i < 4; i += 1) {
+    const sx = i < 2 ? -1 : 1;
+    const sz = i % 2 === 0 ? -1 : 1;
+    bar(
+      out,
+      [CX + sx * (TOWER.hx + 0.6), 0.3, CZ + sz * (TOWER.hz + 0.6)],
+      [CX + sx * (TOWER.hx + 0.6), TOWER.h - 12, CZ + sz * (TOWER.hz + 0.6)],
+      0.4,
+      NEON.magenta
+    );
+  }
+  for (const y of [TOWER.podium, TOWER.h - 14]) {
+    panel(out, CX, y, CZ + TOWER.hz + 0.5, TOWER.hx * 2 + 1.2, 0.5, NEON.paper);
+  }
+  // Wet stone: the lights above smeared toward the kerb, in three lengths.
+  const inks = [NEON.paper, NEON.cyan, NEON.sodium, NEON.magenta];
+  for (let i = 0; i < 40; i += 1) {
+    const a = (i / 40) * Math.PI * 2;
+    const ink = inks[i % inks.length];
+    const len = 8 + ((i * 53) % 12);
+    const w = 0.006 + ((i * 7) % 5) * 0.002;
+    wedge(out, PARK_IN, PARK_IN + len * 0.5, a - w, a + w, mixHex(ink, RAMP.L3.light, 0.45), 0.08);
+    wedge(out, PARK_IN + len * 0.5, PARK_OUT - 1, a - w * 0.8, a + w * 0.8, mixHex(ink, RAMP.L3.base, 0.7), 0.08);
+  }
+  // The boulevards' own light, running out of the plaza.
+  for (const dir of [0, Math.PI / 2]) {
+    const ca = Math.cos(dir);
+    const sa = Math.sin(dir);
+    for (let k = 0; k < 6; k += 1) {
+      const r = PARK_OUT + k * 1.6;
+      for (const side of [-1, 1]) {
+        const w = 0.5;
+        push(
+          out,
+          [CX + ca * r - sa * side * (BLVD - 0.4) - 0.2, 0.09, CZ + sa * r + ca * side * (BLVD - 0.4)],
+          [CX + ca * (r + 1.1) - sa * side * (BLVD - 0.4) - 0.2, 0.09, CZ + sa * (r + 1.1) + ca * side * (BLVD - 0.4)],
+          [CX + ca * (r + 1.1) - sa * side * (BLVD - 0.4) + 0.2, 0.09, CZ + sa * (r + 1.1) + ca * side * (BLVD - 0.4)],
+          [CX + ca * r - sa * side * (BLVD - 0.4) + 0.2, 0.09, CZ + sa * r + ca * side * (BLVD - 0.4)],
+          NEON.sodium
+        );
+        void w;
+      }
+    }
+  }
+  return out;
+}
+
+/** Opaque hardware: parapets, benches, plinths, checkpoints, the viaduct. */
 function hardware(): Box[] {
   const out: Box[] = [];
-  const y = DECK;
-  for (let i = 0; i < 24; i += 1) {
-    const a = (i / 24) * Math.PI * 2 + Math.PI / 24;
-    const gap = PLAZA.gates.some((g) => Math.abs((g * Math.PI) / 180 - a) < 0.22);
-    if (gap) continue;
-    const x = CX + Math.cos(a) * 112;
-    const z = CZ + Math.sin(a) * 112;
-    out.push({ x, y: y + 0.7, z, w: 22, h: 1.4, d: 2.4, ry: -a, color: RAMP.L4.base });
-    out.push({ x, y: y + 1.5, z, w: 22, h: 0.16, d: 1.5, ry: -a, color: NEON.sodium });
-  }
-  // The tower's plinth: a raised band the building stands in, so its base is an
-  // object and not a wall growing out of the floor.
-  for (let i = 0; i < 8; i += 1) {
-    const a = (i / 8) * Math.PI * 2;
+  // The park's parapet: a low wall at the outer edge, in segments.
+  for (let i = 0; i < 40; i += 1) {
+    const a = (i / 40) * Math.PI * 2;
     out.push({
-      x: CX + Math.cos(a) * 63,
-      y: y + 0.9,
-      z: CZ + Math.sin(a) * 63,
-      w: 46,
-      h: 1.8,
-      d: 1.8,
+      x: CX + Math.cos(a) * (PARK_OUT + 0.3),
+      y: 0.35,
+      z: CZ + Math.sin(a) * (PARK_OUT + 0.3),
+      w: 4.4,
+      h: 0.7,
+      d: 0.7,
       ry: -a,
       color: RAMP.L3.base
     });
   }
-  // Kerb lights down both sides of the apron.
-  for (const sx of [-1, 1]) {
-    for (let i = 0; i < 6; i += 1) {
+  // Memorial wall segments: three short walls standing in the green.
+  for (const deg of [40, 160, 280]) {
+    const a = (deg * Math.PI) / 180;
+    out.push({
+      x: CX + Math.cos(a) * (PARK_OUT - 3.2),
+      y: 1.1,
+      z: CZ + Math.sin(a) * (PARK_OUT - 3.2),
+      w: 7.5,
+      h: 2.2,
+      d: 0.9,
+      ry: -a,
+      color: RAMP.L3.light
+    });
+    out.push({
+      x: CX + Math.cos(a) * (PARK_OUT - 3.2),
+      y: 2.3,
+      z: CZ + Math.sin(a) * (PARK_OUT - 3.2),
+      w: 7.5,
+      h: 0.2,
+      d: 1.1,
+      ry: -a,
+      color: NEON.cyan
+    });
+  }
+  // The podium the central tower stands on.
+  out.push({ x: CX, y: TOWER.podium / 2, z: CZ, w: TOWER.hx * 2 + 6, h: TOWER.podium, d: TOWER.hz * 2 + 6, color: RAMP.L3.base });
+  out.push({ x: CX, y: TOWER.podium + 0.2, z: CZ + TOWER.hz + 3.2, w: TOWER.hx * 2 + 6, h: 0.4, d: 0.6, color: NEON.sodium });
+  // Checkpoint gates where each boulevard enters the ring: two pylons and a
+  // lintel, in the standard's own language.
+  for (const deg of [0, 90, 180, 270]) {
+    const a = (deg * Math.PI) / 180;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    for (const side of [-1, 1]) {
       out.push({
-        x: CX + sx * 17.4,
-        y: 0.5,
-        z: CZ + R + 12 + i * 14,
-        w: 0.5,
-        h: 0.12,
-        d: 8,
-        color: NEON.sodium
+        x: CX + ca * (ROAD_OUT + 1) - sa * side * (BLVD + 0.6),
+        y: 1.9,
+        z: CZ + sa * (ROAD_OUT + 1) + ca * side * (BLVD + 0.6),
+        w: 1.2,
+        h: 3.8,
+        d: 1.2,
+        color: RAMP.L4.light
       });
+    }
+    out.push({
+      x: CX + ca * (ROAD_OUT + 1),
+      y: 4.1,
+      z: CZ + sa * (ROAD_OUT + 1),
+      w: BLVD * 2 + 3.4,
+      h: 0.7,
+      d: 0.9,
+      ry: -a,
+      color: RAMP.L4.base
+    });
+  }
+  return out;
+}
+
+/** The five corporate towers on the ring: plinth, shaft, crown, landing pad. */
+function hqTowers(): Box[] {
+  const out: Box[] = [];
+  const spec: Array<[number, number, number, number]> = [
+    // bearing, height in units (metres / 3.19), footprint half-width, tone
+    [18, 119, 9, 0],
+    [90, 78, 7.5, 1],
+    [162, 50, 6.5, 0],
+    [234, 96, 8.5, 1],
+    [306, 63, 7, 0]
+  ];
+  for (const [deg, h, hw, tone] of spec) {
+    const a = (deg * Math.PI) / 180;
+    const x = CX + Math.cos(a) * HQ_R;
+    const z = CZ + Math.sin(a) * HQ_R;
+    const mass = tone === 0 ? RAMP.L3.base : RAMP.L4.base;
+    const lit = tone === 0 ? RAMP.L3.light : RAMP.L4.light;
+    // fortified plinth
+    out.push({ x, y: 1.4, z, w: hw * 2 + 4, h: 2.8, d: hw * 2 + 4, ry: -a, color: mass });
+    // three stacked volumes with setbacks
+    let y = 2.8;
+    const shares = [0.46, 0.32, 0.22];
+    for (let i = 0; i < 3; i += 1) {
+      const hh = h * shares[i];
+      const ww = hw * 2 * (1 - i * 0.16);
+      out.push({ x, y: y + hh / 2, z, w: ww, h: hh, d: ww * 0.86, ry: -a, color: mass });
+      out.push({ x, y: y + hh - 0.3, z, w: ww + 1, h: 0.5, d: ww * 0.86 + 1, ry: -a, color: lit });
+      y += hh;
+    }
+    // lit crown band
+    out.push({ x, y: y + 0.4, z, w: hw * 1.2, h: 0.7, d: hw * 1.1, ry: -a, color: NEON.sodium });
+    // roof landing pad: a lit ring on the deck
+    out.push({ x, y: y + 0.9, z, w: hw * 1.1, h: 0.25, d: hw * 1.0, ry: -a, color: RAMP.L3.shade });
+    out.push({ x, y: y + 1.1, z, w: hw * 0.9, h: 0.12, d: hw * 0.14, ry: -a, color: NEON.paper });
+    out.push({ x, y: y + 1.1, z, w: hw * 0.14, h: 0.12, d: hw * 0.8, ry: -a, color: NEON.paper });
+  }
+  return out;
+}
+
+/** The elevated line: a viaduct across the plaza at 20 m, with a station. */
+function ncarts(out: Box[]) {
+  const y = 6.3;
+  const z = CZ - 62;
+  for (let i = -3; i <= 3; i += 1) {
+    out.push({ x: CX + i * 18, y: y / 2, z, w: 1.4, h: y, d: 1.4, color: RAMP.L4.shade });
+  }
+  out.push({ x: CX, y, z, w: 120, h: 1.2, d: 3, color: RAMP.L4.base });
+  out.push({ x: CX, y: y + 0.7, z: z - 1.4, w: 120, h: 0.25, d: 0.3, color: NEON.sodium });
+  // the station over the ring road
+  out.push({ x: CX + 34, y: y + 2.4, z, w: 26, h: 3.4, d: 6, color: RAMP.L3.base });
+  out.push({ x: CX + 34, y: y + 3.6, z: z + 3.1, w: 24, h: 0.5, d: 0.3, color: NEON.cyan });
+}
+
+
+/**
+ * A vertical wall carrying the mass shader's glazing.
+ *
+ * The shader reads aCap.z for how lit the building is and aCap.xy for the roof
+ * gap, and a plain plane has none of those, so the card supplies them: without
+ * it the face renders as unlit masonry and the tower is a slab.
+ */
+function facadePlane(w: number, h: number, site: number) {
+  const g = new BufferGeometry();
+  const pos = new Float32Array([
+    -w / 2, -h / 2, 0,
+    w / 2, -h / 2, 0,
+    w / 2, h / 2, 0,
+    -w / 2, h / 2, 0
+  ]);
+  const uv = new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]);
+  const cap = new Float32Array(12);
+  for (let i = 0; i < 4; i += 1) cap[i * 3 + 2] = site;
+  g.setAttribute("position", new BufferAttribute(pos, 3));
+  g.setAttribute("uv", new BufferAttribute(uv, 2));
+  g.setAttribute("aCap", new BufferAttribute(cap, 3));
+  g.setAttribute("normal", new BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  g.computeBoundingSphere();
+  return g;
+}
+
+
+/**
+ * The tower's glazing, drawn rather than shaded.
+ *
+ * A 620 m monolith at 280 m needs a window rhythm finer than its real 3.1 m
+ * bays would give at that distance, so the cells are drawn as flat quads on the
+ * register's own values: dark glass, sodium, paper, cyan, and one floor in nine
+ * a spandrel band. Three faces are drawn; the north one is never seen.
+ */
+function towerFacade(): Geo {
+  const out: Geo = { pos: [], col: [] };
+  const bay = 0.55;
+  const floorH = 0.72;
+  const half = TOWER.hx - 0.1;
+  const top = TOWER.h - 2;
+  const nb = Math.floor((half * 2) / bay);
+  const nf = Math.floor(top / floorH);
+  const rect = (face: number, u0: number, u1: number, y0: number, y1: number, hex: string) => {
+    const p0 = facePoint(face, u0, y0);
+    const p1 = facePoint(face, u0, y1);
+    const p2 = facePoint(face, u1, y1);
+    const p3 = facePoint(face, u1, y0);
+    push(out, p0, p1, p2, p3, hex);
+  };
+  for (let f = 0; f < nf; f += 1) {
+    const y = f * floorH;
+    const band = ((f * 7919) % 9) === 0;
+    if (band) {
+      for (const face of [0, 1, 2]) rect(face, -half, half, y + 0.02, y + floorH - 0.02, RAMP.L4.shade);
+      continue;
+    }
+    for (let b = 0; b < nb; b += 1) {
+      const u = -half + b * bay;
+      const h = ((f * 2654435761 + b * 40503) >>> 0) % 1000;
+      let ink: string = RAMP.K0.shade;
+      if (h < 118) ink = NEON.sodium;
+      else if (h < 158) ink = NEON.paper;
+      else if (h < 186) ink = NEON.cyan;
+      else if (h < 470) ink = RAMP.K0.base;
+      else if (h < 560) ink = RAMP.L4.shade;
+      for (const face of [0, 1, 2]) rect(face, u + 0.05, u + bay - 0.05, y + 0.09, y + floorH - 0.1, ink);
     }
   }
   return out;
 }
 
-/** Holographic ad panels floating over the circle at 30-80 m. */
-function holo(): Box[] {
-  const out: Box[] = [];
-  const spec: Array<[number, number, number, number, number, string]> = [
-    [22, 78, 11, 15, 7, NEON.cyan],
-    [64, 96, 17, 11, 13, NEON.magenta],
-    [116, 70, 8, 9, 5, NEON.acid],
-    [151, 100, 21, 16, 8, NEON.cyan],
-    [204, 86, 12, 12, 6, NEON.magenta],
-    [248, 104, 25, 10, 14, NEON.acid],
-    [302, 74, 9, 13, 6, NEON.cyan],
-    [338, 90, 18, 9, 11, NEON.magenta]
-  ];
-  for (const [deg, r, y, w, h, ink] of spec) {
-    const a = (deg * Math.PI) / 180;
-    const x = CX + Math.cos(a) * r;
-    const z = CZ + Math.sin(a) * r;
-    // Both plates turn to the same bearing: a panel whose frame faces the rim
-    // and whose picture faces the plaza is a black rectangle at eye level.
-    const ry = -a + Math.PI / 2;
-    out.push({ ...plate(x, y, z, w + 1, h + 1, VALUES.K0), ry });
-    out.push({ ...plate(x, y, z, w, h, ink), ry });
-  }
-  return out;
-}
-
-/**
- * The megatower's inhabited wall.
- *
- * The glb carries its own banded mass and no windows — at 600 m that is a dark
- * slab, and a megabuilding is the most inhabited thing in the frame. So its two
- * facing walls get a façade card: the city's own mass material with the lattice
- * on, at the same 4.2 m bay / 3.8 m floor as every other wall in the descent, so
- * the tower's windows are cut by the same rule and light at the same density as
- * the blocks around it.
- */
-function TowerFacade() {
-  const front = useMemo(() => massMaterial("violet", { facade: true }), []);
-  const side = useMemo(() => massMaterial("violet", { facade: true }), []);
-  return (
-    <>
-      <mesh material={front} position={[CX, TOWER.h / 2, CZ + TOWER.hz + 0.7]} renderOrder={1}>
-        <planeGeometry args={[TOWER.hx * 2 - 1, TOWER.h - 1]} />
-      </mesh>
-      <mesh material={side} position={[CX + TOWER.hx + 0.7, TOWER.h / 2, CZ]} rotation={[0, Math.PI / 2, 0]} renderOrder={1}>
-        <planeGeometry args={[TOWER.hz * 2 - 1, TOWER.h - 1]} />
-      </mesh>
-    </>
-  );
-}
-
-/** Façade-scale boards on the megatower: the colour of the plaza, at height. */
-function towerBoards(): Box[] {
-  const out: Box[] = [];
-  const z = CZ + TOWER.hz + 0.6;
-  const spec: Array<[number, number, number, number, string]> = [
-    [-26, 30, 22, 13, NEON.cyan],
-    [18, 96, 30, 20, NEON.magenta],
-    [-20, 140, 16, 11, NEON.acid]
-  ];
-  for (const [x, y, w, h, ink] of spec) {
-    out.push({ ...plate(CX + x, y, z - 0.2, w + 1.6, h + 1.6, VALUES.K0) });
-    out.push(plate(CX + x, y, z, w, h, ink));
-  }
-  return out;
+/** A point on the tower's skin: 0 is south (+z), 1 east (+x), 2 west (-x). */
+function facePoint(face: number, u: number, y: number): V3 {
+  if (face === 1) return [TOWER.hx + 0.04, y, -u];
+  if (face === 2) return [-TOWER.hx - 0.04, y, u];
+  return [u, y, TOWER.hz + 0.04];
 }
 
 export function Plaza() {
   const deckMat = useMemo(() => massMaterial("violet", { facade: false, screen: false, ao: false }), []);
-  const deckGeo = useMemo(() => new CylinderGeometry(R, R * 1.03, DECK, 96, 1), []);
-  const pave = useMemo(paving, []);
-  const light = useMemo(glow, []);
-  const hard = useMemo(hardware, []);
-  const panels = useMemo(holo, []);
-  const boards = useMemo(towerBoards, []);
-  const paveGeo = useMemo(() => geometry(pave), [pave]);
-  const glowGeo = useMemo(() => geometry(light), [light]);
-
+  const deckGeo = useMemo(() => new CylinderGeometry(ROAD_OUT + 2, ROAD_OUT + 2, 0.4, 96, 1), []);
+  const g = useMemo(ground, []);
+  const l = useMemo(lights, []);
+  const hard = useMemo(() => {
+    const out = hardware();
+    out.push(...hqTowers());
+    ncarts(out);
+    return out;
+  }, []);
+  const gGeo = useMemo(() => geometry(g), [g]);
+  const lGeo = useMemo(() => geometry(l), [l]);
   const paveMat = useMemo(
     () => new MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: true, side: DoubleSide }),
     []
@@ -434,50 +527,75 @@ export function Plaza() {
 
   return (
     <group>
-      <mesh geometry={deckGeo} material={deckMat} position={[CX, DECK / 2, CZ]} />
-      <mesh geometry={paveGeo} material={paveMat} />
-      <mesh geometry={glowGeo} material={glowMat} renderOrder={2} />
-      <Batched items={hard} />
-      <Batched items={panels} />
-      <Batched items={boards} />
-      <TowerFacade />
+      <mesh geometry={deckGeo} material={deckMat} position={[CX, 0.2, CZ]} />
+      <mesh geometry={gGeo} material={paveMat} position={[0, DECK, 0]} />
+      <mesh geometry={lGeo} material={glowMat} position={[0, DECK, 0]} renderOrder={2} />
+      <group position={[0, DECK, 0]}>
+        <Batched items={hard} />
+      </group>
+      <CentralTower />
+      <AvLanes />
       <Beams />
-      <TowerSign />
       <Anchor />
     </group>
   );
 }
 
 /**
- * Searchlights crossing above the plaza, from the ring towers toward a point
- * over the tower. They are prisms, not sprites: at this altitude a beam is a
- * line, and a line is what the register draws.
+ * The headquarters: a 60 x 60 m podium, a 600 m shaft, a lit crown.
+ *
+ * The glb is authored at 339 x 278 m across, which at this plaza's real scale is
+ * four times too wide, so it is squeezed in plan and left at full height: the
+ * tower is a needle standing in a park, which is what the place is.
  */
-function Beams() {
-  const beams = useMemo<Geo>(() => {
+function CentralTower() {
+  const screens = useMemo(() => {
     const out: Geo = { pos: [], col: [] };
-    const inks = [NEON.cyan, NEON.magenta, NEON.acid];
-    PLAZA.gates.forEach((g, i) => {
-      const a = ((g + 30) * Math.PI) / 180;
-      const from: V3 = [CX + Math.cos(a) * (PLAZA.ring + 4), 58 + (i % 3) * 14, CZ + Math.sin(a) * (PLAZA.ring + 4)];
-      const to: V3 = [CX - Math.cos(a) * 34, 132 + (i % 2) * 22, CZ - Math.sin(a) * 34];
-      bar(out, from, to, 0.9, inks[i % inks.length]);
-    });
+    const z = CZ + TOWER.hz + 0.9;
+    const spec: Array<[number, number, number, number, string]> = [
+      [0, 22, 12, 26, NEON.cyan],
+      [0, 74, 15, 34, NEON.magenta],
+      [0, 130, 11, 26, NEON.acid]
+    ];
+    for (const [x, y, w, h, ink] of spec) {
+      panel(out, CX + x, y + DECK, z + 1.1, w + 1.2, h + 1.2, VALUES.K0);
+      panel(out, CX + x, y + DECK, z + 1.4, w, h, ink, Math.max(4, Math.round(h / 3.4)));
+    }
     return out;
   }, []);
-  const geo = useMemo(() => geometry(beams), [beams]);
-  const mat = useMemo(
-    () => new MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false, transparent: true, opacity: 0.72, depthWrite: false }),
+  const screenGeo = useMemo(() => geometry(screens), [screens]);
+  const glowMat = useMemo(
+    () => new MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false, side: DoubleSide }),
     []
   );
-  return <mesh geometry={geo} material={mat} renderOrder={3} />;
+  const textures = useSign();
+  const skin = useMemo(() => {
+    const geo = geometry(towerFacade());
+    return geo;
+  }, []);
+  const skinMat = useMemo(
+    () => new MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: true, side: DoubleSide }),
+    []
+  );
+  return (
+    <group position={[CX, DECK + TOWER.podium, CZ]}>
+      <mesh geometry={skin} material={skinMat} renderOrder={1} />
+      <mesh geometry={screenGeo} material={glowMat} renderOrder={2} />
+      {/* the blade, on the face the southern boulevard looks at */}
+      <mesh position={[2.2, 30, TOWER.hz + 1.6]}>
+        <boxGeometry args={[2.2, 9.6, 0.5]} />
+        <meshBasicMaterial map={textures} toneMapped={false} />
+      </mesh>
+      <mesh position={[0.4, 30, TOWER.hz + 1.6]}>
+        <boxGeometry args={[1.6, 0.35, 0.35]} />
+        <meshBasicMaterial color={RAMP.L4.shade} toneMapped={false} />
+      </mesh>
+    </group>
+  );
 }
 
-/** The megatower's blade: the face the rim looks at. */
-const SIGN = { x: 30, z: CZ + TOWER.hz + 1.2, y: 46, w: 7.6, h: 32 };
-
-function TowerSign() {
-  const textures = useMemo(() => {
+function useSign() {
+  return useMemo(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 256;
     canvas.height = 1024;
@@ -500,50 +618,81 @@ function TowerSign() {
     tex.anisotropy = 4;
     return tex;
   }, []);
-
-  return (
-    <group position={[SIGN.x, 0, SIGN.z]}>
-      <mesh position={[0, SIGN.y, 0]}>
-        <boxGeometry args={[SIGN.w, SIGN.h, 0.6]} />
-        <meshBasicMaterial map={textures} toneMapped={false} />
-      </mesh>
-      <mesh position={[-SIGN.w / 2 - 2.4, SIGN.y + SIGN.h / 2 - 2, 0]}>
-        <boxGeometry args={[5, 0.5, 0.5]} />
-        <meshBasicMaterial color={RAMP.L4.shade} toneMapped={false} />
-      </mesh>
-      <mesh position={[-SIGN.w / 2 - 2.4, SIGN.y - SIGN.h / 2 + 2, 0]}>
-        <boxGeometry args={[5, 0.5, 0.5]} />
-        <meshBasicMaterial color={RAMP.L4.shade} toneMapped={false} />
-      </mesh>
-    </group>
-  );
 }
 
-/**
- * The blade is the page's own link. `#billboard-link` is a real anchor in the
- * DOM; every frame it is placed over the painted sign and hidden once the sign
- * leaves the frame, so nothing invisible is clickable.
- */
+/** AVs on their lanes at 40-80 m, circling the tower. */
+function AvLanes() {
+  const dummy = useMemo(() => new Object3D(), []);
+  const colour = useMemo(() => new Color(), []);
+  const built = useMemo(() => {
+    const m = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial({ toneMapped: false, fog: false }), 3);
+    m.frustumCulled = false;
+    return m;
+  }, []);
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    for (let i = 0; i < 3; i += 1) {
+      const r = 22 + i * 7;
+      const a = t * (0.11 + i * 0.03) + i * 2.1;
+      const y = 13 + i * 5 + DECK;
+      dummy.position.set(CX + Math.cos(a) * r, y, CZ + Math.sin(a) * r);
+      dummy.rotation.set(0, -a, 0);
+      dummy.scale.set(1.6, 0.5, 3.2);
+      dummy.updateMatrix();
+      built.setMatrixAt(i, dummy.matrix);
+      built.setColorAt(i, colour.set(i === 1 ? NEON.magenta : NEON.paper));
+    }
+    built.instanceMatrix.needsUpdate = true;
+    if (built.instanceColor) built.instanceColor.needsUpdate = true;
+  });
+  return <primitive object={built} />;
+}
+
+/** Searchlights from the ring, thick at the lamp and thin in the air. */
+function Beams() {
+  const beams = useMemo<Geo>(() => {
+    const out: Geo = { pos: [], col: [] };
+    const inks = [NEON.cyan, NEON.magenta, NEON.acid];
+    [234, 306, 18].forEach((deg, i) => {
+      const a = (deg * Math.PI) / 180;
+      const from: V3 = [CX + Math.cos(a) * (HQ_R + 2), 34 + i * 5, CZ + Math.sin(a) * (HQ_R + 2)];
+      const to: V3 = [CX + Math.cos(a) * (HQ_R + 34), 96 + i * 8, CZ + Math.sin(a) * (HQ_R + 34)];
+      const mid: V3 = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2];
+      bar(out, from, mid, 0.55, inks[i]);
+      bar(out, mid, to, 0.22, mixHex(inks[i], RAMP.L3.base, 0.5));
+    });
+    return out;
+  }, []);
+  const geo = useMemo(() => geometry(beams), [beams]);
+  const mat = useMemo(
+    () => new MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false, transparent: true, opacity: 0.8, depthWrite: false }),
+    []
+  );
+  return <mesh geometry={geo} material={mat} renderOrder={3} position={[0, DECK, 0]} />;
+}
+
+/** The blade is the page's own link, projected onto it. */
+const SIGN = { x: CX + 2.2, y: DECK + TOWER.podium + 30, z: CZ + TOWER.hz + 1.6 };
+
 function Anchor() {
   const camera = useThree((s) => s.camera);
   const p = useMemo(() => new Vector3(), []);
   const ndc = useMemo(() => new Vector3(), []);
-
   useFrame(() => {
     const el = document.getElementById("billboard-link");
     if (!el) return;
     p.set(SIGN.x, SIGN.y, SIGN.z);
     const dist = p.distanceTo(camera.position);
     ndc.copy(p).project(camera);
-    const onScreen = ndc.z < 1 && Math.abs(ndc.x) < 1.05 && Math.abs(ndc.y) < 1.05 && dist < 420;
+    const onScreen = ndc.z < 1 && Math.abs(ndc.x) < 1.05 && Math.abs(ndc.y) < 1.05 && dist < 160;
     if (!onScreen) {
       el.style.visibility = "hidden";
       return;
     }
     const fov = (camera as PerspectiveCamera).fov * (Math.PI / 180);
     const pxPerUnit = window.innerHeight / 2 / Math.tan(fov / 2) / dist;
-    const heightPx = SIGN.h * pxPerUnit;
-    const widthPx = heightPx * (SIGN.w / SIGN.h);
+    const heightPx = 9.6 * pxPerUnit;
+    const widthPx = heightPx * (2.2 / 9.6);
     const px = (ndc.x * 0.5 + 0.5) * window.innerWidth;
     const py = (-ndc.y * 0.5 + 0.5) * window.innerHeight;
     el.style.transform = `translate3d(${(px - widthPx / 2).toFixed(1)}px, ${(py - heightPx / 2).toFixed(1)}px, 0)`;
@@ -551,6 +700,5 @@ function Anchor() {
     el.style.height = `${heightPx.toFixed(1)}px`;
     el.style.visibility = "visible";
   });
-
   return null;
 }

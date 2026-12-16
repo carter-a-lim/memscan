@@ -386,3 +386,10 @@ html[data-mode="stacked"] .site-foot {
     scroll-behavior: auto !important;
   }
 }
+
+/* A plan capture: the layout on its own, with the page chrome out of it. */
+html.is-plan .hud,
+html.is-plan .station,
+html.is-plan .poster {
+  display: none !important;
+}

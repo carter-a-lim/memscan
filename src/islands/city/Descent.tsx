@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import Lenis from "lenis";
 import { altitudeAt, clamp, smoothstep, travelAt } from "../world/descent";
-import { ALT_SCALE, pitchAt } from "../world/manifest";
+import { ALT_SCALE, PLAZA, pitchAt } from "../world/manifest";
 import { offsetAt } from "../world/cards";
 import { LANDING, LAYERS, RAIN_ALT, TIMING } from "../world/manifest";
 import { world } from "../world/state";
@@ -152,11 +152,23 @@ export function Descent() {
       world.lagAlt[i] += (y - world.lagAlt[i]) * alpha;
     }
 
-    const lateral = 9 * Math.min(1, Math.max(0, (y - 60) / 340));
+    // The establishing shot's azimuth: the camera stands a little left of the
+    // avenue's axis, so the plaza and its tower sit clear of the panel instead
+    // of underneath it.
+    const lateral = y > 400 ? -70 + (9 + 70) * (1 - Math.min(1, Math.max(0, (y - 60) / 340))) : 9 * Math.min(1, Math.max(0, (y - 60) / 340));
     // Forward travel is what makes the last leg an avenue: by the street the
     // camera stands on the plaza's rim, not a kilometre back up the road.
+    // A plan view: the whole plaza from directly above, orthographic in effect
+    // at this height. It is the only way to check the drawn layout against the
+    // real one, so it is a URL mode rather than a station.
+    if (world.plan) {
+      const tilt = (world.planTilt * Math.PI) / 180;
+      camera.position.set(PLAZA.x, world.planY, PLAZA.z + Math.tan(Math.PI / 2 - tilt) * world.planY + 0.0015);
+      camera.lookAt(PLAZA.x, 0.4, PLAZA.z);
+      document.documentElement.classList.add("is-plan");
+      return;
+    }
     camera.position.set(lateral, y * ALT_SCALE, travelAt(y));
-    
     camera.rotation.x = -pitchAt(y);
     if (world.rig) {
       world.rig.position.y = y;
