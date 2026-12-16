@@ -39,7 +39,14 @@ const SEEN = 7.55;
  */
 const RUN = { start: 2.6, rate: 0.9667, length: 0.6667 };
 const JUMP = { start: 8.95 + 0.12, length: 0.6666 };
-const STAR = { length: 1.1667 };
+/**
+ * `star` is a one-shot of exactly the fall beat: the cut at frame 583 lets him go
+ * and the cut at 1393 lands him, which is 13.5 s. Its length is the clip's own,
+ * read off the exported file, and the driver holds the last frame rather than
+ * wrapping — an 11.6× loop of the entry pose is what made him read as standing in
+ * mid-air.
+ */
+const STAR = { start: 583 / 60, length: 13.5 };
 const SPLAT = { start: 2.4, length: 0.3332 };
 const STANDUP = { start: 3.6, length: 0.9166 };
 const STAND = { length: 2.4167 };
@@ -48,7 +55,7 @@ export interface ClipCue {
   clip: ClipName;
   /** Seconds into that clip. */
   local: number;
-  /** Run, star and stand are cycles; jump, splat and standup are one-shots. */
+  /** Run and stand are cycles; jump, star, splat and standup are one-shots. */
   loop: boolean;
 }
 
@@ -74,7 +81,7 @@ export function clipFor(pose: Pose, t: number): ClipCue | null {
     case "leap":
       return { clip: "jump", local: hold(t - JUMP.start, JUMP.length), loop: false };
     case "fall":
-      return { clip: "star", local: wrap(t, STAR.length), loop: true };
+      return { clip: "star", local: hold(t - STAR.start, STAR.length), loop: false };
     case "splat":
       return { clip: "splat", local: hold(crashT - SPLAT.start, SPLAT.length), loop: false };
     case "keel":
