@@ -177,7 +177,9 @@ const STANDOFF = 5.0;
 export const RUN = {
   t0: BAND.descent,
   tEnd: BAND.run,
-  jump: 8.95,
+  /** He goes over the lip exactly where the fall band starts, which is also
+   * where the star clip starts: one instant, not three. */
+  jump: 9.58,
   x: -4,
   z0: 114.5,
   dist: 26.8,
@@ -276,7 +278,7 @@ function ride(body: V3): { pos: V3; look: V3 } {
  * never a body that jumps. The whole drop is 118 m of the wall's 170, because the
  * crash beat owns the last 40 and always did.
  */
-export const FALL = { y0: -11.7, y1: -STREET + 40, x0: -4.39, x1: 0, z0: 143.4, z1: CRASH_Z };
+export const FALL = { y0: 0, y1: -STREET + 40, x0: RUN.x, x1: 0, z0: RUN.z0 + RUN.dist, z1: CRASH_Z };
 
 /**
  * The fall's staging: a drop past the tower's own face.
@@ -291,7 +293,10 @@ export const FALL = { y0: -11.7, y1: -STREET + 40, x0: -4.39, x1: 0, z0: 143.4, 
  */
 export function fallBody(u: number): V3 {
   const k = clamp(u);
-  const down = FALL.y0 + (FALL.y1 - FALL.y0) * Math.pow(k, 1.22);
+  // A step off a parapet is not a drop from rest: he leaves with the push he
+  // spent the last second loading, so the first quarter of the path is linear and
+  // the rest accelerates. From rest the whole first second would read as floating.
+  const down = FALL.y0 + (FALL.y1 - FALL.y0) * (0.25 * k + 0.75 * Math.pow(k, 1.6));
   // The drift across to the landing line is back-loaded, so he falls beside the
   // face rather than away from it: 1.9 m off the wall at the lip, 5.7 m at the
   // halfway mark, 12.5 m at the contact. A fall that leaves the wall immediately

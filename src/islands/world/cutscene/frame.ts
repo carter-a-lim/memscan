@@ -58,7 +58,7 @@ export const WALL = { x: 20, z0: -60, z1: 760, cell: { w: 3.2, h: 3.4 } };
  * comes with it. The street is a 20 m slot between the tower and the cross-block
  * the alley is cut through, which is a canyon the fishbowl can still look up.
  */
-export const ALLEY = { x: 0, z: 162, width: 9, depth: 60 };
+export const ALLEY = { x: 0, z: 158, width: 9, depth: 60 };
 
 /**
  * Where cutscene z = 0 sits in the city: MEMS's south face, on the avenue the
