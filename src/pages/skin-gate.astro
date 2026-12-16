@@ -1,0 +1,39 @@
+---
+/**
+ * The skin gate. A capture route, not a page: the real character, drawn three
+ * ways from the fall's camera, to answer whether `figure/skin.ts` links and
+ * skins.
+ *
+ *   /skin-gate?pass=skin|blind|normal
+ */
+import SkinGate from "../islands/world/cutscene/figure/SkinGate";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MEMSCAN — skin gate</title>
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="dark" />
+  </head>
+  <body>
+    <div id="skingate"><SkinGate client:only="react" /></div>
+  </body>
+</html>
+
+<style>
+  /* No `html, body` rules here, on purpose: Astro hoists a page's global CSS
+     into the shared bundle, and this page's copy of `overflow: hidden` on the
+     root and the body reached `/` and stopped the descent from scrolling.
+     A fixed full-bleed container needs none of it. */
+  #skingate {
+    position: fixed;
+    inset: 0;
+    background: #05060f;
+  }
+  #skingate canvas {
+    display: block;
+  }
+</style>

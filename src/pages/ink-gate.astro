@@ -23,16 +23,14 @@ import InkGate from "../islands/world/cutscene/InkGate";
 </html>
 
 <style>
-  html,
-  body {
-    margin: 0;
-    height: 100%;
-    background: #05060f;
-    overflow: hidden;
-  }
+  /* No `html, body` rules here, on purpose: Astro hoists a page's global CSS
+     into the shared bundle, and this page's copy of `overflow: hidden` on the
+     root and the body reached `/` and stopped the descent from scrolling.
+     A fixed full-bleed container needs none of it. */
   #inkgate {
     position: fixed;
     inset: 0;
+    background: #05060f;
   }
   #inkgate canvas {
     display: block;
