@@ -132,15 +132,28 @@ function bake(list: HeroSlot[], loaded: GLTF[]) {
   });
 }
 
+/**
+ * `?hero=<slug>` renders one tower and `?hero=none` renders none. It exists so a
+ * capture can name which tower changed which pixels: a frame with five towers in
+ * it cannot prove any one of them draws.
+ */
+function only(list: HeroSlot[]): HeroSlot[] {
+  if (typeof window === "undefined") return list;
+  const pick = new URLSearchParams(window.location.search).get("hero");
+  if (pick === null) return list;
+  return pick === "none" ? [] : list.filter((slot) => slot.slug === pick || slot.slug === `hero-${pick}`);
+}
+
 export function HeroModels({ slots: list = HERO_SLOTS }: { slots?: HeroSlot[] }) {
-  const urls = useMemo(() => list.map((slot) => withBase(slot.file)), [list]);
+  const shown = useMemo(() => only(list), [list]);
+  const urls = useMemo(() => (shown.length ? shown.map((slot) => withBase(slot.file)) : [withBase(list[0].file)]), [shown, list]);
   // The compressed heroes carry EXT_meshopt_compression; the loader needs the
   // decoder before it parses the first buffer. This is the only Meshopt wiring
   // in the site.
   const loaded = useLoader(GLTFLoader, urls, (loader) => {
     loader.setMeshoptDecoder(MeshoptDecoder);
   });
-  const baked = useMemo(() => bake(list, loaded), [list, loaded]);
+  const baked = useMemo(() => (shown.length ? bake(shown, loaded) : []), [shown, loaded]);
 
   return (
     <group name="hero-models">
