@@ -353,87 +353,54 @@ const heroCell = (cx: number, cz: number) => {
 };
 
 const buildHero = (ctx: Ctx, rnd: () => number, hero: Hero) => {
+  // A placeholder: the massing and nothing else. The landmark models replace
+  // these in one integration change, so detail baked here is detail thrown
+  // away. Two to four plain volumes at the spec's footprint and height.
   const { x: bx, z: bz, h } = hero;
   const w = 42;
   const d = 38;
   switch (hero.kind) {
     case "split": {
-      const y0 = volume(ctx, bx, 0, bz, w + 4, 13, d + 2, false);
-      volume(ctx, bx - 11, y0, bz, 16, h - 13, 19, false);
-      volume(ctx, bx + 11, y0, bz, 16, h - 26, 19, true);
-      box(ctx, bx, y0 + (h - 26) * 0.58, bz, 22, 2.4, 4.4);
-      cornice(ctx, bx - 11, y0 + h - 13, bz, 16, 19, 0.7);
-      piers(ctx, bx - 11, y0, bz - 9.5, 16, 19, h - 13, 3);
-      crown(ctx, "dishes", bx - 11, h, bz, 16, 19, rnd);
+      const y0 = volume(ctx, bx, 0, bz, w + 4, h * 0.16, d + 2, false);
+      volume(ctx, bx - 11, y0, bz, 16, h - y0, 19, false);
+      volume(ctx, bx + 11, y0, bz, 16, (h - y0) * 0.78, 19, true);
       break;
     }
     case "stepped": {
       let y = 0;
       let w2 = w + 8;
       let d2 = d + 6;
-      const shares = [0.18, 0.2, 0.24, 0.38];
+      const shares = [0.3, 0.26, 0.24, 0.2];
       for (let i = 0; i < shares.length; i += 1) {
         y = volume(ctx, bx, y, bz, w2, h * shares[i], d2, i === shares.length - 1);
-        ledges(ctx, bx, y - h * shares[i], bz, w2, d2, y);
-        if (i < shares.length - 1) {
-          cornice(ctx, bx, y, bz, w2, d2, 0.65);
-          w2 *= 0.74;
-          d2 *= 0.76;
-        }
+        w2 *= 0.74;
+        d2 *= 0.76;
       }
-      crown(ctx, "mast", bx, h, bz, w2, d2, rnd);
       break;
     }
     case "core": {
-      let y = volume(ctx, bx, 0, bz, w, 12, d, false);
-      y = volume(ctx, bx, y, bz, w - 8, h - 12, d - 8, true);
-      core(ctx, bx, 12, bz, w - 8, d - 8, h - 2);
-      box(ctx, bx, h - 5, bz, w + 4, 2.2, d + 4);
-      crown(ctx, "crane", bx, h, bz, w, d, rnd);
+      const y = volume(ctx, bx, 0, bz, w, h * 0.12, d, false);
+      volume(ctx, bx, y, bz, w - 8, h - y, d - 8, true);
       break;
     }
     case "rotated": {
-      const y0 = volume(ctx, bx, 0, bz, w + 8, 10, d + 4, false);
-      const midH = (h - 10) * 0.62;
-      const topH = (h - 10) * 0.38;
-      const my = y0 + midH / 2;
-      const ty = y0 + midH + topH / 2;
-      ctx.pieces.push({ x: bx, y: my, z: bz, w: 33, h: midH, d: 29, ry: 0.2 });
-      ctx.volumes.push({ x: bx, y: my, z: bz, w: 33, d: 29, h: midH, tone: ctx.tone, top: false });
-      ctx.pieces.push({ x: bx, y: ty, z: bz, w: 23, h: topH, d: 21, ry: -0.16 });
-      ctx.volumes.push({ x: bx, y: ty, z: bz, w: 23, d: 21, h: topH, tone: ctx.tone, top: true });
-      crown(ctx, "helipad", bx, h, bz, 23, 21, rnd);
-      break;
-    }
-    case "braced": {
-      const y = volume(ctx, bx, 0, bz, w - 4, 12, d - 4, false);
-      const shaft = h - 12;
-      volume(ctx, bx, y, bz, w - 12, shaft, d - 12, true);
-      for (let i = 0; i < 5; i += 1) {
-        box(ctx, bx, y + shaft * (0.12 + i * 0.18), bz, w - 10, 0.9, 1.2);
-        for (const side of [-1, 1]) {
-          ctx.pieces.push({
-            x: bx + side * ((w - 12) / 2),
-            y: y + shaft * (0.2 + i * 0.18),
-            z: bz,
-            w: 0.8,
-            h: shaft * 0.22,
-            d: 0.8,
-            rx: side * 0.9
-          });
-        }
-      }
-      crown(ctx, "mast", bx, h, bz, w - 10, d - 10, rnd);
+      const y0 = volume(ctx, bx, 0, bz, w + 8, h * 0.1, d + 4, false);
+      const midH = (h - y0) * 0.62;
+      ctx.pieces.push({ x: bx, y: y0 + midH / 2, z: bz, w: 33, h: midH, d: 29, ry: 0.2 });
+      ctx.volumes.push({ x: bx, y: y0 + midH / 2, z: bz, w: 33, d: 29, h: midH, tone: ctx.tone, top: false });
+      const topH = h - y0 - midH;
+      ctx.pieces.push({ x: bx, y: y0 + midH + topH / 2, z: bz, w: 23, h: topH, d: 21, ry: -0.16 });
+      ctx.volumes.push({ x: bx, y: y0 + midH + topH / 2, z: bz, w: 23, d: 21, h: topH, tone: ctx.tone, top: true });
       break;
     }
     default: {
-      let y = volume(ctx, bx, 0, bz, w, 16, d, false);
-      y = volume(ctx, bx, y, bz, w - 10, h - 16, d - 10, true);
-      crown(ctx, "slope", bx, h, bz, w - 10, d - 10, rnd);
+      const y = volume(ctx, bx, 0, bz, w, h * 0.22, d, false);
+      volume(ctx, bx, y, bz, w - 10, h - y, d - 10, true);
       break;
     }
   }
 };
+
 
 /**
  * Distance-to-downtown gain. A city read from orbit is a mound with peaks, not

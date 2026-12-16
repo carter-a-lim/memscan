@@ -71,6 +71,7 @@ interface Chunk {
   tone: "L3" | "L4";
   geometry: BufferGeometry;
   buildings: number;
+  hero: boolean;
 }
 
 export function City({ buildings }: { buildings: Building[] }) {
@@ -80,7 +81,9 @@ export function City({ buildings }: { buildings: Building[] }) {
   const chunks = useMemo(() => {
     const cells = new Map<string, Building[]>();
     for (const b of buildings) {
-      const key = `${Math.round(b.x / CELL)}:${Math.round(b.z / CELL)}`;
+      // A hero is its own chunk: its material opts out of the procedural
+      // lattice, because the landmark models carry windows at their own scale.
+      const key = b.tier === "hero" ? `hero:${b.x}:${b.z}` : `${Math.round(b.x / CELL)}:${Math.round(b.z / CELL)}`;
       const list = cells.get(key) ?? [];
       list.push(b);
       cells.set(key, list);
@@ -97,7 +100,8 @@ export function City({ buildings }: { buildings: Building[] }) {
           h: Math.max(...mine.map((b) => b.h)),
           tone,
           geometry: emitGeometry(pieces),
-          buildings: mine.length
+          buildings: mine.length,
+          hero: mine.every((b) => b.tier === "hero")
         });
       }
     }
@@ -110,7 +114,12 @@ export function City({ buildings }: { buildings: Building[] }) {
   // paints every mass with the wrong band. Two shared instances across 321
   // buildings is what put a pale, windowless cap on every roof.
   const materials = useMemo(
-    () => chunks.map((c) => massMaterial(c.tone === "L3" ? "rust" : "violet")),
+    () =>
+      chunks.map((c) =>
+        c.hero
+          ? massMaterial(c.tone === "L3" ? "rust" : "violet", { facade: false })
+          : massMaterial(c.tone === "L3" ? "rust" : "violet")
+      ),
     [chunks]
   );
   const shop = useMemo(() => buildings.flatMap((b) => b.shop), [buildings]);
