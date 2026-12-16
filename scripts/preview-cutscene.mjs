@@ -34,7 +34,7 @@
  * One Chrome at a time, same as the master tier.
  */
 import { chromium } from "playwright";
-import { claim, luma, lumaLine, provenance } from "./provenance.mjs";
+import { claim, luma, lumaLine, mode, provenance } from "./provenance.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
@@ -186,6 +186,7 @@ await writeFile(out.replace(/\.webm$/, ".preview.json"), JSON.stringify(sidecar,
 const claimed = claim(mp4 ?? out, prov, {
   tier: "preview",
   evidence: false,
+  mode: mode(route),
   route,
   size: `${w}x${h}`,
   frames_drawn: result.frames,

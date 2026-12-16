@@ -24,7 +24,7 @@
  *   --headless 0 to watch it                          headless by default
  */
 import { chromium } from "playwright";
-import { claim, luma, lumaLine, provenance } from "./provenance.mjs";
+import { claim, luma, lumaLine, mode, provenance } from "./provenance.mjs";
 import { mkdir, writeFile, rm, rename, readdir } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -38,7 +38,13 @@ const argv = (() => {
   const list = process.argv.slice(2);
   for (let i = 0; i < list.length; i += 1) {
     const arg = list[i].replace(/^--/, "");
-    const [k, v] = arg.split("=");
+    // Keep everything after the FIRST "=", so a query string survives:
+    // --route=/cutscene?bare=1&outline=1. Splitting on every "=" turned that into
+    // "?bare", which silently dropped every flag after the first and is why a
+    // capture could be asked for outlines and come back without them.
+    const eq = arg.indexOf("=");
+    const k = eq === -1 ? arg : arg.slice(0, eq);
+    const v = eq === -1 ? undefined : arg.slice(eq + 1);
     if (v !== undefined) out[k] = v;
     else if (list[i + 1] && !list[i + 1].startsWith("--")) out[k] = list[++i];
     else out[k] = "1";
@@ -241,6 +247,7 @@ const lum = luma(outAbs, { stride: 5 });
 const claimed = claim(outAbs, prov, {
   tier: "master",
   evidence: true,
+  mode: mode(route),
   route,
   size: `${W}x${H}`,
   frames: { from: frames[0] ?? 1, to: frames[frames.length - 1] ?? 1, drawn: got.frames },

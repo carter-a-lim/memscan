@@ -41,6 +41,7 @@ import { NameSign } from "./NameSign";
 import { Roof } from "./Roof";
 import { RoofDetail } from "./RoofDetail";
 import { Bare } from "./Bare";
+import { Outlines } from "./Outlines";
 import { SideStreet } from "./SideStreet";
 import { ORIGIN_Z, SET_SCALE, STREET } from "./frame";
 import { live } from "./live";
@@ -94,7 +95,7 @@ function FogAerial() {
 }
 
 /** The set: authored in cutscene metres, scaled once, standing at the deck. */
-function Set({ bare }: { bare: boolean }) {
+function Set({ bare, outlined = false }: { bare: boolean; outlined?: boolean }) {
   // `?bare=1` swaps the authored set for boxes: the film's staging with nothing
   // dressed on it, for judging the camera while the motion is still moving. The
   // camera, the body and the clock are identical in both — this is a scene swap,
@@ -102,7 +103,10 @@ function Set({ bare }: { bare: boolean }) {
   return (
     <group position={[0, STREET * SET_SCALE, ORIGIN_Z]} scale={SET_SCALE} name="cutscene-set">
       {bare ? (
-        <Bare />
+        <>
+          <Bare />
+          {outlined ? <Outlines /> : null}
+        </>
       ) : (
         <>
           <Roof />
@@ -118,7 +122,7 @@ function Set({ bare }: { bare: boolean }) {
   );
 }
 
-function World({ bare }: { bare: boolean }) {
+function World({ bare, outline }: { bare: boolean; outline?: boolean }) {
   // The rain field is sized in screen heights, so it takes the frame's own aspect.
   // 1440×900 is 1.6 and this was a constant, which meant the capture size was right
   // by luck and every other width drew a field for a frame it was not in.
@@ -129,7 +133,7 @@ function World({ bare }: { bare: boolean }) {
   if (bare) {
     return (
       <>
-        <Set bare />
+        <Set bare outlined={outline} />
         <Drive />
       </>
     );
@@ -219,6 +223,13 @@ export default function Prototype() {
     () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("bare"),
     []
   );
+  // `?outline=1` draws every solid's edges on the bare scene, one pixel, near-black:
+  // a reading aid for the greybox review, never part of the film. It is a separate
+  // capture path, and every measurement gate still reads the un-outlined film.
+  const outline = useMemo(
+    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("outline"),
+    []
+  );
   return (
     <Guard>
       <Canvas
@@ -241,7 +252,7 @@ export default function Prototype() {
           world.alt = 0;
         }}
       >
-        <World bare={bare} />
+        <World bare={bare} outline={outline} />
         {bare ? <Plain /> : <Post dpr={dpr} />}
       </Canvas>
       {bare ? null : <Hud />}

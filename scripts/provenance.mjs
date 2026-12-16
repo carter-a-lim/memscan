@@ -39,6 +39,22 @@ export function provenance() {
 }
 
 /**
+ * Which picture a route draws, in words, so an outlined capture and a measured one
+ * can never be mistaken for each other. The outline pass is a reading aid on the bare
+ * route (`?bare=1&outline=1`); it is not the film, and no gate reads it.
+ */
+export function mode(route = "") {
+  const query = String(route).split("?")[1] ?? "";
+  const flags = new URLSearchParams(query);
+  const bare = flags.has("bare");
+  const outlined = flags.has("outline");
+  if (bare && outlined) return "bare+outline";
+  if (bare) return "bare";
+  if (outlined) return "outline-only";
+  return "dressed";
+}
+
+/**
  * Write `<base>.capture.json` beside a capture, and refuse (or shout about) a
  * file that is about to be replaced by a different commit's run.
  *
