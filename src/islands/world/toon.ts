@@ -104,14 +104,15 @@ const MASS_FRAGMENT = /* glsl */ `
 
     // Hard terminator: three flat steps of the RAMP triple, never smoothed.
     // Art direction beats physics here. The roof is the light step, the
-    // camera-facing facade is the base step, and the sides split on the fixed
-    // upper-left key (left side base, right side shade). A corner mass seen
-    // from its left therefore reads light roof / base facade / shade flank,
-    // three RAMP faces with no gradient between them.
+    // camera-facing facade is the base step, and the flanks split on the fixed
+    // upper-left key: the left face catches the key, the right face falls into
+    // shade. A corner mass seen from its left therefore reads light roof /
+    // base facade / shade flank, three RAMP faces with no gradient between
+    // them, while a level street still gets a lit canyon wall.
     float band;
     if (n.y > 0.45) band = 2.0;
     else if (abs(n.z) > 0.55) band = 1.0;
-    else band = d >= 0.04 ? 1.0 : 0.0;
+    else band = d >= 0.04 ? 2.0 : 0.0;
     vec3 col = band == 2.0 ? uLight : (band == 1.0 ? uBase : uShade);
 
     // Screen-space Ben-Day: cell fixed in 1440-reference pixels so distance
@@ -274,7 +275,8 @@ export function massMaterial(family: MassFamily | "L3" | "L4" | TriBand, opts: M
     fragmentShader: MASS_FRAGMENT,
     toneMapped: false,
     transparent: false,
-    depthWrite: true
+    depthWrite: true,
+    fog: false
   });
   bindMassUniforms(material, opts);
   return material;
@@ -291,10 +293,13 @@ const LEGACY_VERTEX = /* glsl */ `
   uniform vec3 uLightWorld;
   varying vec3 vN;
   varying vec3 vL;
+  varying float vFogDepth;
   void main() {
     vN = normalize(normalMatrix * normal);
     vL = normalize((viewMatrix * vec4(uLightWorld, 0.0)).xyz);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vFogDepth = -mv.z;
+    gl_Position = projectionMatrix * mv;
   }
 `;
 
@@ -305,8 +310,12 @@ const LEGACY_FRAGMENT = /* glsl */ `
   uniform vec3 uRim;
   uniform float uRimOn;
   uniform float uToLinear;
+  uniform vec3 fogColor;
+  uniform float fogNear;
+  uniform float fogFar;
   varying vec3 vN;
   varying vec3 vL;
+  varying float vFogDepth;
   ${SRGB_GLSL}
   void main() {
     vec3 n = normalize(vN);
@@ -316,9 +325,9 @@ const LEGACY_FRAGMENT = /* glsl */ `
     float edge = 1.0 - abs(n.z);
     float side = smoothstep(-0.02, 0.28, n.x);
     col = mix(col, uRim, smoothstep(0.60, 0.86, edge) * side * uRimOn);
-    if (uFogOn > 0.5) {
-      float fogF = smoothstep(uFogNear, uFogFar, vFogDepth);
-      col = mix(col, uFogColor, fogF);
+    if (fogFar > 0.0) {
+      float fogF = smoothstep(fogNear, fogFar, vFogDepth);
+      col = mix(col, fogColor, fogF);
     }
 
     if (uToLinear > 0.5) col = srgbToLinear(col);
@@ -343,16 +352,27 @@ export function bandedMaterial(bands: TriBand, rim: string | null): ShaderMateri
       uLight: { value: light },
       uRim: { value: rim ? raw(rim) : new Vector3() },
       uRimOn: { value: rim ? 1 : 0 },
-      uToLinear: { value: 0 }
+      uToLinear: { value: 0 },
+      fogColor: { value: raw(RAMP.S1.base) },
+      fogNear: { value: 0 },
+      fogFar: { value: 0 }
     },
     vertexShader: LEGACY_VERTEX,
     fragmentShader: LEGACY_FRAGMENT,
     toneMapped: false,
     transparent: true,
-    depthWrite: true
+    depthWrite: true,
+    fog: false
   });
-  material.onBeforeRender = (renderer: WebGLRenderer) => {
+  material.onBeforeRender = (renderer: WebGLRenderer, scene: Scene) => {
     material.uniforms.uToLinear.value = renderer.getRenderTarget() ? 1 : 0;
+    const fog = scene.fog as { near?: number; far?: number } | null;
+    if (fog && typeof fog.near === "number" && typeof fog.far === "number") {
+      material.uniforms.fogNear.value = fog.near;
+      material.uniforms.fogFar.value = fog.far;
+    } else {
+      material.uniforms.fogFar.value = 0;
+    }
   };
   return material;
 }
