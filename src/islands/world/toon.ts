@@ -219,35 +219,92 @@ const MASS_FRAGMENT = /* glsl */ `
       if (bayPxY >= 3.0) {
         vec2 f = fract(facCell);
         vec2 id = floor(facCell);
-        float r = hash21(id);
         // A wall seen down its own length compresses horizontally until a bay
         // is under three pixels; the columns then merge into one opening per
         // floor, and the lamp is dropped, because a lit band across a facade is
         // a wash. The bands and slabs alone still read as a receding wall.
         bool columns = bayPxX >= 3.0;
-        float inX = columns
-          ? step(uPane.x, f.x) * step(f.x, 1.0 - uPane.x)
-          : 1.0;
-        float inY = step(uPane.y, f.y) * step(f.y, 1.0 - uPane.z);
-        float win = inX * inY;
-        // Night: an opening is black until something in the room is on. How
-        // many are on is the building's own figure — a dark block has a few
-        // lamps, a busy one has most of them — so a wall reads as inhabited at
-        // a density rather than as confetti at a constant one.
-        vec3 glass = r < 0.60 ? uOff : uAO;
-        if (columns) {
-          if (r > 1.0 - occ * 0.08) glass = uLitPaper;
-          else if (r > 1.0 - occ * 0.42) glass = uLitWarm;
-        } else if (hash21(vec2(id.y, 7.0)) < 0.25 + occ * 0.6) {
-          glass = uOff;
-        }
+        float bayPx = min(bayPxX, bayPxY);
+
+        // Glazing is not a chessboard. A bay decides how many panes it holds
+        // and where the mullions sit, a floor decides whether it has openings
+        // at all, and each pane is lit on its own fraction — so a wall of the
+        // same lattice never resolves as one grid of one-size squares. The
+        // 3-and-a-bit pixel floor is where this whole subdivision switches off:
+        // below it the panes are noise, and the slab lines carry the wall.
+        float hb = hash21(id + vec2(0.37, 0.91));
+        float hf = hash21(vec2(id.y * 1.71, 12.3));
+        // One floor in eight is solid spandrel: a bonded wall between glazed
+        // ones. One in twelve is a continuous ribbon with no vertical mullion.
+        float spandrel = step(hf, 0.125);
+        float ribbon = step(0.915, hf);
+        float nc = 1.0;
+        if (bayPx > 9.0 && ribbon < 0.5) nc = hb < 0.14 ? 1.0 : (hb < 0.64 ? 2.0 : 3.0);
+        // The split is never centred, so two panes of a bay differ in width.
+        float s1 = 0.34 + 0.30 * hash21(id + vec2(5.3, 2.1));
+        float s2 = min(0.94, s1 + 0.30 + 0.14 * hash21(id + vec2(2.9, 8.7)));
+        float gx0 = uPane.x;
+        float gx1 = 1.0 - uPane.x;
+        // Sill heights vary by floor: a full-height plate on one, a punched
+        // opening on the next. Vertical variety is half of what stops the
+        // lattice reading as a chessboard.
+        float hf2 = hash21(vec2(id.y * 3.3, 4.7));
+        float gy0 = mix(uPane.y, 0.03, step(0.74, hf2));
+        float gy1 = 1.0 - uPane.z;
+        float e1 = gx0 + s1 * (gx1 - gx0);
+        float e2 = gx0 + s2 * (gx1 - gx0);
+        // A transom only where a bay is big enough to hold two rows of panes.
+        float tr = step(16.0, bayPx) * step(0.55, hash21(id + vec2(9.1, 4.4)));
+        float ty = gy0 + (0.40 + 0.18 * hash21(id + vec2(3.3, 6.6))) * (gy1 - gy0);
+        // Mullion width in bay fractions: 1.6 reference pixels, always.
+        float mw = 1.6 * facFw.x;
+        float mh = 1.6 * facFw.y;
+
+        float inX = step(gx0, f.x) * step(f.x, gx1);
+        float inY = step(gy0, f.y) * step(f.y, gy1);
+        float win = inX * inY * (1.0 - spandrel);
+
+        float kcol = nc > 1.5 ? step(e1, f.x) : 0.0;
+        if (nc > 2.5) kcol += step(e2, f.x);
+        float krow = tr > 0.5 ? step(ty, f.y) : 0.0;
+        float pane = kcol * 2.0 + krow;
+
+        // Per-pane light: its own duty cycle, its own family, and some are
+        // blinds, some paper-white, some cyan rather than sodium. A busy block
+        // still lights a larger share of them than a dark one.
+        float ph = hash21(vec2(id.x * 17.0 + pane * 3.7, id.y * 11.0 + pane * 1.3));
+        float pf = 0.10 + 0.66 * hash21(vec2(pane + 2.0, id.x * 1.9 + id.y * 7.0));
+        float lit = step(1.0 - min(0.62, pf * (0.26 + 0.52 * occ)), ph);
+        float fam = hash21(vec2(id.x * 5.1 + pane * 2.3, id.y * 2.9 + pane));
+        vec3 lamp = fam < 0.66 ? uLitWarm : (fam < 0.76 ? uLitPaper : uLitCool);
+
+        // A dark pane is not one value: some hold a reflection of the mass
+        // opposite, some are void, some a dim room behind the glass.
+        float hg = hash21(vec2(id.x * 3.1 + pane * 1.9, id.y * 2.7));
+        vec3 glass = uOff;
+        if (hg < 0.24) glass = uAO;
+        else if (hg > 0.86) glass = uShade;
+        glass = mix(glass, lamp, lit);
+        // Blinds: a lit pane with slats across it, four to a bay.
+        float blind = lit * step(0.80, fam);
+        if (blind > 0.5) glass = mix(glass, uShade, step(0.5, fract(f.y * 5.0)));
+
         col = mix(col, glass, win);
+
+        // The frame: mullions and the transom, in the mass's own shade, so the
+        // opening reads as glazing set into a wall and not as a hole punched
+        // through it.
+        float frame = 0.0;
+        if (nc > 1.5) frame = step(abs(f.x - e1), mw);
+        if (nc > 2.5) frame = max(frame, step(abs(f.x - e2), mw));
+        if (tr > 0.5) frame = max(frame, step(abs(f.y - ty), mh));
+        col = mix(col, band == 2.0 ? uShade : uAO, frame * inX * inY);
 
         // The floor slab: 1.5 reference pixels of shade, with the slab's lit
         // edge under it. Two hard steps, no blend.
-        float lw = 1.5 * max(facFw.y, 1e-5);
+        float lw = 1.2 * max(facFw.y, 1e-5);
         if (f.y < lw) col = band == 2.0 ? uShade : uAO;
-        else if (f.y < 1.9 * lw) col = band == 2.0 ? uLight : uShade;
+        else if (f.y < 1.7 * lw) col = band == 2.0 ? uLight : uShade;
       } else if (uFacadeOn > 0.5 && abs(vWorldN.y) < 0.5 && bayPxY > 0.4) {
         // Long range. A window bay is under a pixel here, so the lattice is
         // gone — but a far tower is not unlit, it is lit cells too small to
@@ -439,7 +496,7 @@ export function massMaterial(family: MassFamily | "L3" | "L4" | TriBand, opts: M
       uFogOn: { value: 0 },
       uFacadeOn: { value: opts.facade === false ? 0 : 1 },
       uBay: { value: new Vector2(BAY_UNITS, FLOOR_UNITS) },
-      uPane: { value: new Vector3(0.28, 0.22, 0.26) },
+      uPane: { value: new Vector3(0.14, 0.10, 0.10) },
       uPlinth: { value: 3.9 * ALT_SCALE },
       // Retired: every massing volume now carries its own roof-edge line
       // (`aCap`), so a chunk-wide parapet band is a stale artefact of the

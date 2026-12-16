@@ -5,7 +5,7 @@
 import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import Lenis from "lenis";
-import { altitudeAt, clamp, smoothstep } from "../world/descent";
+import { altitudeAt, clamp, smoothstep, travelAt } from "../world/descent";
 import { ALT_SCALE, pitchAt } from "../world/manifest";
 import { offsetAt } from "../world/cards";
 import { LANDING, LAYERS, RAIN_ALT, TIMING } from "../world/manifest";
@@ -153,7 +153,9 @@ export function Descent() {
     }
 
     const lateral = 9 * Math.min(1, Math.max(0, (y - 60) / 340));
-    camera.position.set(lateral, y * ALT_SCALE, 0);
+    // Forward travel is what makes the last leg an avenue: by the street the
+    // camera stands on the plaza's rim, not a kilometre back up the road.
+    camera.position.set(lateral, y * ALT_SCALE, travelAt(y));
     
     camera.rotation.x = -pitchAt(y);
     if (world.rig) {
@@ -218,8 +220,18 @@ export function Descent() {
 
         el.style.visibility = "visible";
         el.style.opacity = opacity.toFixed(3);
-        el.style.transform = `translate3d(0, ${((d - Math.sign(d) * PANEL_HOLD) * 150).toFixed(1)}px, 0) scale(${(1 - (opacity < 1 ? (1 - opacity) * 0.01 : 0)).toFixed(3)})`;
-        el.style.filter = `blur(${((1 - opacity) * 1.6).toFixed(2)}px) brightness(${(0.92 + opacity * 0.08).toFixed(3)})`;
+        // A settled panel gets no transform and no filter: both promote it to
+        // its own composited layer, and a layer promoted after the page has
+        // painted counts as a fresh paint of its text — which is what made a
+        // paragraph of body copy the page's largest contentful paint at eight
+        // seconds. The focus pull still filters, but only while it is moving.
+        if (opacity >= 1) {
+          el.style.transform = "";
+          el.style.filter = "";
+        } else {
+          el.style.transform = `translate3d(0, ${((d - Math.sign(d) * PANEL_HOLD) * 150).toFixed(1)}px, 0) scale(${(1 - (1 - opacity) * 0.01).toFixed(3)})`;
+          el.style.filter = `blur(${((1 - opacity) * 1.6).toFixed(2)}px) brightness(${(0.92 + opacity * 0.08).toFixed(3)})`;
+        }
         el.style.pointerEvents = opacity > 0.9 ? "auto" : "none";
       }
 

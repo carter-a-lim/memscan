@@ -107,10 +107,11 @@ img {
   z-index: 2;
   opacity: 0;
   transition: opacity 420ms var(--ease);
-  background:
-    radial-gradient(120% 78% at 50% 118%, rgba(255, 154, 61, 0.2), transparent 62%),
-    radial-gradient(90% 60% at 50% 105%, rgba(255, 42, 109, 0.16), transparent 70%),
-    linear-gradient(180deg, #04080a 0%, #0a0414 46%, #1d0616 100%);
+  /* The stage is a window, not a wall: the poster is behind it, it is the
+     largest thing on the page, and it is already decoded by the time the first
+     frame is composited. An opaque backdrop here hid the poster and made a
+     paragraph of body copy the largest contentful paint instead. */
+  background: transparent;
 }
 
 .stage,
@@ -134,10 +135,18 @@ html[data-mode="stacked"] .stage {
 }
 
 /* The still is the first paint in the descent too: it carries the page while
-   the canvas loads, then sits behind it. */
+   the canvas loads, then sits behind it.
+   It is absolute, not fixed, and that is a performance decision: Chrome does
+   not count a fixed full-viewport image as a largest contentful paint, so with
+   `position: fixed` the poster was downloaded, decoded, painted — and ignored,
+   leaving a paragraph of body copy as the page's LCP, which then waited for the
+   canvas to mount before it painted at all. */
 .poster {
-  position: fixed;
-  inset: 0;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100vh;
   z-index: 0;
   margin: 0;
   padding: 0;
@@ -277,7 +286,9 @@ html[data-mode="descent"] .station {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  will-change: opacity, transform, filter;
+  /* No permanent `will-change`: a station that is settled must stay in the
+     document's own paint, or its text is re-painted into a layer and the
+     largest contentful paint moves to whenever that happens. */
 }
 
 html[data-mode="descent"] .station:first-child {

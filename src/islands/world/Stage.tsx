@@ -1,4 +1,4 @@
-import { Component, Suspense, useLayoutEffect, useMemo, useRef, type ErrorInfo, type ReactNode } from "react";
+import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Color, Fog, Group } from "three";
 import { stackFallback } from "../../lib/mode";
@@ -7,7 +7,6 @@ import { ORBIT_ALT } from "./descent";
 import { Layers } from "./Layers";
 import { City } from "./City";
 import { HeroModels } from "./HeroModels";
-import { makeCity } from "./massing";
 import { FarCity } from "./FarCity";
 import { Overpass } from "./Overpass";
 import { Traffic } from "./Traffic";
@@ -17,7 +16,7 @@ import { Street } from "./Street";
 import { StreetLife } from "./StreetLife";
 import { SkyDome } from "./SkyDome";
 import { Post } from "./Post";
-import { Landing } from "./Landing";
+import { Plaza } from "./Plaza";
 import { SKY } from "./manifest";
 import { FOG_COLOR, toRaw } from "./toon";
 import { hullWidth } from "./Heroes";
@@ -40,6 +39,29 @@ class StageGuard extends Component<{ children: ReactNode }, { failed: boolean }>
   render() {
     return this.state.failed ? null : this.props.children;
   }
+}
+
+/**
+ * Children that mount only once the page is idle.
+ *
+ * The five glb towers are 700 KB to parse and five models to merge, and that is
+ * main-thread work in the same task as the city's first frame. The skyline is
+ * not worth a long task: it arrives a moment later, on a frame that had nothing
+ * else to do.
+ */
+function Deferred({ children }: { children: ReactNode }) {
+  const [go, setGo] = useState(false);
+  useEffect(() => {
+    const idle = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number })
+      .requestIdleCallback;
+    if (idle) {
+      const id = idle(() => setGo(true), { timeout: 1200 });
+      return () => (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(id);
+    }
+    const t = window.setTimeout(() => setGo(true), 900);
+    return () => window.clearTimeout(t);
+  }, []);
+  return go ? <Suspense fallback={null}>{children}</Suspense> : null;
 }
 
 /** The world is a multiplane: an orthographic lens, cards measured in screens. */
@@ -87,16 +109,41 @@ function FogDrive() {
     // At orbit the frame holds eight kilometres of ground and a horizon, so the
     // haze has to reach as far as the eye does: the far city dissolves into the
     // dome instead of ending in a plate. At 380 m the range is the canyon's.
-    fog.near = 420 + 280 * t;
-    fog.far = (1150 + 5850 * t) + 900 * low;
+    // The far field is a sprawl of 26 000 volumes out to eleven kilometres: if
+    // the haze does not thicken with distance the near ones stay crisp and read
+    // as confetti on a plain. At orbit the range is the sprawl's, so an
+    // individual block at three kilometres is gone and only the street lattice
+    // survives it.
+    fog.near = 420 + 240 * t;
+    fog.far = (1150 + 7900 * t) + 900 * low;
   });
   return null;
 }
 
+/**
+ * The tree arrives in three commits, not one.
+ *
+ * The first frame of a scene is where every material compiles and every buffer
+ * uploads, and doing it as one commit is a single long task — which is exactly
+ * what total blocking time counts. The sky and the layer stack go first, the
+ * city and its ground a frame later, the noise and the props after that: three
+ * tasks of a hundred-odd milliseconds instead of one of six hundred, and the
+ * frame looks the same forty milliseconds later.
+ */
+function useStages(count: number) {
+  const [stage, setStage] = useState(0);
+  useEffect(() => {
+    if (stage >= count) return;
+    const raf = requestAnimationFrame(() => setStage((s) => s + 1));
+    return () => cancelAnimationFrame(raf);
+  }, [stage, count]);
+  return stage;
+}
+
 function World() {
-  const city = useMemo(() => makeCity(true), []);
   const aspect = useThree((state) => state.size.width / state.size.height);
   const layerHost = useRef<Group | null>(null);
+  const stage = useStages(3);
 
   return (
     <>
@@ -108,25 +155,34 @@ function World() {
         }}
       >
         <Layers aspect={aspect} host={layerHost} />
-        <City buildings={city} />
+        {stage >= 1 ? <City /> : null}
         {/* The five Blender landmarks, on their slots. Their own crowns, their
             own banded walls; the procedural city keeps their plazas clear.
             Suspended on their own: 700 KB of models may not hold the city's
             first paint hostage, so the skyline arrives without them. */}
-        <Suspense fallback={null}>
-          <HeroModels />
-        </Suspense>
-        <Overpass />
-        <Traffic />
-        <Signs />
-        <Rain aspect={aspect} />
+        {stage >= 2 ? (
+          <>
+            <Deferred>{<HeroModels />}</Deferred>
+            <Overpass />
+            <Traffic />
+            <Signs />
+            <Rain aspect={aspect} />
+          </>
+        ) : null}
       </group>
       <FogDrive />
-      <Ground />
-      <FarCity />
+      {stage >= 1 ? (
+        <>
+          <Ground />
+          <FarCity />
+        </>
+      ) : null}
       <Street />
       <StreetLife />
-      <Landing />
+      {/* The finale's place: the circle the descent lands on, with the
+          megatower standing in it. `Landing` — the old 2 m shopfront — stays in
+          the tree beside this file; the plaza is what the last station is now. */}
+      <Plaza />
       <SkyDome />
       <Descent />
     </>

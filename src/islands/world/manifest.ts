@@ -283,6 +283,29 @@ export function pitchAt(alt: number): number {
 }
 
 /**
+ * The plaza at the foot of the descent — the finale's place.
+ *
+ * A circle 236 units across (753 m) with the 600 m hero rising out of its
+ * centre, ringed by corporate towers at 152 units, and one avenue entering it
+ * from the south. The descent's last leg is that avenue; the 2 m station stands
+ * on the rim, looking across the circle at the tower. The ring is also the
+ * landmark the establishing shot is *about*: at 2000 m a lit circle in the grid
+ * is the one thing in the frame that is unmistakably a place.
+ */
+export const PLAZA = {
+  x: 0,
+  z: -900,
+  /** Radius, world units. */
+  r: 118,
+  /** Deck height above the surrounding street: the step at the rim. */
+  deck: 0.34,
+  /** Avenues cut through the planter ring at these bearings, degrees. */
+  gates: [0, 60, 120, 180, 240, 300],
+  /** Radius of the ring towers. */
+  ring: 152
+} as const;
+
+/**
  * World scale, derived rather than picked. The tallest block is the yardstick:
  * at 380 m the camera sits about 1.7x that above the base, so the factor falls
  * out of the massing and follows it when the massing changes.

@@ -1,4 +1,4 @@
-import { BLOCK_MAX_H, NEON, VALUES } from "./manifest";
+import { BLOCK_MAX_H, NEON, PLAZA, VALUES } from "./manifest";
 import type { Volume } from "./Blocks";
 
 /**
@@ -389,6 +389,83 @@ const screen = (ctx: Ctx, top: Volume, rnd: () => number, scale = 1) => {
   }
 };
 
+export interface MuralSpec {
+  x: number;
+  y: number;
+  z: number;
+  /** Size across the face and up it, in world units. */
+  w: number;
+  h: number;
+  /** The face's own normal in the ground plane: (1,0) looks along +x. */
+  nx: number;
+  nz: number;
+  ink: string;
+  /** A field of the ink with a few black cells, instead of a band raster. */
+  wash?: boolean;
+}
+
+/**
+ * A board on a wall — the language each mid and hero tower carries, at the
+ * size of a façade.
+ *
+ * Night City's chroma is not a glow over a mass: it is panels. So a mural is a
+ * field of cells, each one a flat ink or a flat black with a black gap between
+ * them, inside a frame one step darker than the wall. At 47 m a 20-unit board
+ * is four metres of wall per panel; at 380 m the panels merge into a lit
+ * rectangle and the rim is what holds it. Nothing here blends.
+ */
+const mural = (ctx: Ctx, rnd: () => number, b: MuralSpec) => {
+  const thin = 0.34;
+  const alongX = Math.abs(b.nx) < 0.5;
+  const sw = alongX ? b.w : thin;
+  const sd = alongX ? thin : b.w;
+  const cx = b.x + b.nx * 0.28;
+  const cz = b.z + b.nz * 0.28;
+  // The frame: a lip proud of the board, in the mass family, so the panel is
+  // set into the wall instead of floating on it.
+  ctx.pieces.push({
+    x: cx - b.nx * 0.22,
+    y: b.y,
+    z: cz - b.nz * 0.22,
+    w: sw + (alongX ? 0 : 1.3),
+    h: b.h + 1.3,
+    d: sd + (alongX ? 1.3 : 0)
+  });
+  const cols = Math.max(2, Math.round(b.w / 3.2));
+  const rows = Math.max(3, Math.round(b.h / 2.3));
+  const cw = b.w / cols;
+  const ch = b.h / rows;
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols; c += 1) {
+      const on = b.wash ? rnd() > 0.16 : rnd() < 0.58;
+      const cell = on ? (rnd() < 0.12 ? NEON.paper : b.ink) : VALUES.K0;
+      const lx = alongX ? cx : cx - b.w / 2 + cw * (c + 0.5);
+      const lz = alongX ? cz - b.w / 2 + cw * (c + 0.5) : cz;
+      ctx.signs.push({
+        x: lx,
+        y: b.y - b.h / 2 + ch * (r + 0.5),
+        z: lz,
+        w: alongX ? thin : cw - 0.22,
+        h: ch - 0.2,
+        d: alongX ? cw - 0.22 : thin,
+        color: cell
+      });
+    }
+  }
+  // The rim: two lines, so a board reads as a lit screen and not as paint.
+  for (const s of [-1, 1]) {
+    ctx.signs.push({
+      x: cx,
+      y: b.y + s * (b.h / 2 + 0.1),
+      z: cz,
+      w: sw + (alongX ? 0 : 0.1),
+      h: 0.18,
+      d: sd + (alongX ? 0.1 : 0),
+      color: b.ink
+    });
+  }
+};
+
 /** A ladder of five to ten stacked signs climbing a corner. */
 const ladder = (ctx: Ctx, top: Volume, rnd: () => number) => {
   const n = 5 + Math.floor(rnd() * 6);
@@ -676,7 +753,8 @@ const roofLine = (ctx: Ctx, top: Volume) => {
  * cannot grow through a Blender one.
  */
 const SLOTS: Array<{ x: number; z: number; clear: number }> = [
-  { x: 10, z: -660, clear: 118 },
+  // The megatower stands in the plaza, so its clearance is the circle itself.
+  { x: PLAZA.x, z: PLAZA.z, clear: PLAZA.ring + 10 },
   { x: -310, z: -700, clear: 74 },
   { x: 340, z: -690, clear: 86 },
   { x: -540, z: -770, clear: 62 },
@@ -696,27 +774,68 @@ interface Landmark {
   d: number;
   kind: Archetype;
   tone: Tone;
+  /** The plan cell this tower occupies, so placement is authored not snapped. */
+  cell: [number, number];
 }
 
+/**
+ * The ringed cluster is the point of the descent: six corporate towers around
+ * the plaza, 200-400 m, one avenue between each pair, so the circle is read as
+ * a court with a wall of architecture around it. The four along the avenue hold
+ * the canyon the descent comes down, and two more stand past the ring so the
+ * cluster keeps depth when the establishing shot looks over it.
+ *
+ * Positions are the towers' own; `cell` is which plan cell they take, so a
+ * tower can stand off the 56-unit lattice without a neighbour growing in it.
+ */
 const TOWERS: Landmark[] = [
-  // On the canyon's own shoulders: at 47 m the camera passes under these and
-  // looks up a flank, and at 380 m they are the two masses either side of the
-  // frame. Everything else is depth behind them.
-  { x: -70, z: -102, h: 66, w: 38, d: 32, kind: "mega", tone: "L3" },
-  { x: 78, z: -136, h: 92, w: 30, d: 28, kind: "spire", tone: "L4" },
-  { x: -108, z: -214, h: 128, w: 30, d: 26, kind: "truss", tone: "L4" },
-  { x: 132, z: -286, h: 78, w: 34, d: 28, kind: "gap", tone: "L3" },
-  { x: -96, z: -392, h: 152, w: 24, d: 22, kind: "needle", tone: "L4" },
-  { x: 96, z: -470, h: 96, w: 36, d: 28, kind: "cantilever", tone: "L3" },
-  { x: 250, z: -560, h: 118, w: 26, d: 22, kind: "spire", tone: "L3" },
-  { x: -232, z: -540, h: 104, w: 32, d: 26, kind: "mega", tone: "L4" }
+  // the ring: 60 degrees apart, 152 units out, the south gap left open
+  { x: 152, z: -900, h: 96, w: 40, d: 34, kind: "spire", tone: "L4", cell: [7, 17] },
+  { x: 76, z: -1032, h: 112, w: 36, d: 30, kind: "mega", tone: "L3", cell: [6, 19] },
+  { x: -76, z: -1032, h: 86, w: 42, d: 34, kind: "gap", tone: "L4", cell: [3, 19] },
+  { x: -152, z: -900, h: 104, w: 34, d: 30, kind: "cantilever", tone: "L3", cell: [2, 17] },
+  { x: -76, z: -768, h: 74, w: 38, d: 32, kind: "truss", tone: "L4", cell: [3, 14] },
+  { x: 76, z: -768, h: 66, w: 36, d: 32, kind: "needle", tone: "L3", cell: [6, 14] },
+  // the avenue's own shoulders
+  { x: 86, z: -260, h: 78, w: 38, d: 32, kind: "spire", tone: "L3", cell: [6, 5] },
+  { x: -92, z: -430, h: 120, w: 32, d: 28, kind: "truss", tone: "L4", cell: [3, 8] },
+  { x: 104, z: -600, h: 88, w: 36, d: 30, kind: "gap", tone: "L3", cell: [6, 11] },
+  { x: -110, z: -180, h: 70, w: 40, d: 34, kind: "mega", tone: "L4", cell: [3, 4] },
+  // depth beyond the ring
+  { x: 120, z: -1200, h: 98, w: 30, d: 26, kind: "needle", tone: "L3", cell: [7, 22] },
+  { x: -130, z: -1300, h: 90, w: 34, d: 28, kind: "cantilever", tone: "L4", cell: [2, 24] }
 ];
 
-const towerCell = (cx: number, cz: number) => {
-  const bx = (cx - 4.5) * SPACING;
-  const bz = 30 - cz * SPACING;
-  for (const t of TOWERS) if (Math.abs(t.x - bx) < SPACING * 0.5 && Math.abs(t.z - bz) < SPACING * 0.5) return t;
-  return undefined;
+/**
+ * Chroma at the canyon's own scale, on the stretch of avenue that leads into
+ * the ring. A board facing down the road is the only orientation a descent can
+ * read: the canyon's side walls are seen edge-on, so the boards that carry the
+ * colour are the cross-street faces, hung at façade scale.
+ */
+const CANYON_BOARDS: Array<{
+  cz: number;
+  cx: number;
+  ink: string;
+  w: number;
+  h: number;
+  wash?: boolean;
+}> = [
+  { cz: 11, cx: 5, ink: NEON.acid, w: 17, h: 10 },
+  { cz: 12, cx: 4, ink: NEON.magenta, w: 22, h: 13 },
+  { cz: 13, cx: 5, ink: NEON.cyan, w: 10, h: 15, wash: true },
+  { cz: 14, cx: 4, ink: NEON.acid, w: 20, h: 11 }
+];
+
+const TOWER_INKS = [NEON.magenta, NEON.acid, NEON.cyan] as const;
+
+const towerCell = (cx: number, cz: number) =>
+  TOWERS.find((t) => t.cell[0] === cx && t.cell[1] === cz);
+
+/** True when a footprint would stand in the plaza or on its apron. */
+const inPlaza = (bx: number, bz: number) => {
+  const dx = bx - PLAZA.x;
+  const dz = bz - PLAZA.z;
+  return dx * dx + dz * dz < (PLAZA.ring + 6) * (PLAZA.ring + 6);
 };
 
 /** True when a footprint would stand in a model's plaza. */
@@ -771,7 +890,7 @@ export function makeCity(detail = true): Building[] {
       const bz = tower ? tower.z : 30 - cz * SPACING + mix(rnd, -3, 3);
       // A model's plaza is kept clear the way a megabuilding's setback clears
       // its neighbours, and a named tower is placed rather than rolled.
-      if (!tower && (inSlot(bx, bz) || nearTower(bx, bz))) continue;
+      if (!tower && (inSlot(bx, bz) || nearTower(bx, bz) || inPlaza(bx, bz))) continue;
       const tone: Tone = tower ? tower.tone : rnd() < 0.42 ? "L3" : "L4";
       const ctx: Ctx = { pieces: [], lights: [], signs: [], shop: [], volumes: [], tone, detail };
       let h: number;
@@ -861,6 +980,48 @@ export function makeCity(detail = true): Building[] {
         // Every mid tower carries one piece of signage as well: a sign ladder
         // on a corner or a banded crown, in one of the three sign inks.
         if (ctx.detail && tier === "mid") signage(ctx, rnd, top, false);
+        // A board at façade scale on the widest volume: the near towers carry
+        // one each, and a fifth of the downtown ones, so chroma appears across
+        // the frame instead of only on the crown.
+        const face = ctx.volumes.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a), ctx.volumes[0]);
+        const wants = tower !== undefined ? true : tier === "tower" && rnd() < 0.4;
+        if (ctx.detail && face && wants) {
+          const bw = Math.min(face.w * 0.84, 30);
+          const bh = Math.min(face.h * 0.44, 24);
+          if (bw > 5 && bh > 4) {
+            mural(ctx, rnd, {
+              x: face.x,
+              y: face.y + Math.min(face.h * 0.1, 8),
+              z: face.z + face.d / 2,
+              w: bw,
+              h: bh,
+              nx: 0,
+              nz: 1,
+              ink: tower ? TOWER_INKS[Math.abs(tower.x + tower.z) % 3] : SIGN_INKS[0],
+              wash: tower ? Math.abs(tower.z) % 4 === 0 : rnd() < 0.4
+            });
+          }
+        }
+      }
+
+      const board = CANYON_BOARDS.find((b) => b.cz === cz && b.cx === cx);
+      if (ctx.detail && board && ctx.volumes[0]) {
+        const bv = ctx.volumes[0];
+        const bw = Math.min(bv.w * 0.82, board.w);
+        const bh = Math.min(bv.h * 0.6, board.h);
+        if (bw > 4 && bh > 3.5) {
+          mural(ctx, rnd, {
+            x: bv.x,
+            y: bv.y + Math.min(bv.h * 0.12, 2.5),
+            z: bv.z + bv.d / 2,
+            w: bw,
+            h: bh,
+            nx: 0,
+            nz: 1,
+            ink: board.ink,
+            wash: board.wash
+          });
+        }
       }
 
       // One figure per building: how lit its walls are. The shader reads it per

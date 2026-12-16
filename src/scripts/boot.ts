@@ -21,9 +21,16 @@ if (root.dataset.mode === "descent") {
   // compositor, so building the city can never be the thing that delays the
   // largest contentful paint — and it cannot be the paint itself either.
   const afterLoad = () => {
-    // Two frames after load: the panels and the poster have painted, and the
-    // city's build starts on a frame the browser has already shown.
-    requestAnimationFrame(() => requestAnimationFrame(start));
+    // The city mounts on an idle callback, not on a frame: one second and a
+    // bit of three.js is 200 KB of module to evaluate plus a WebGL context, and
+    // starting that on the same task as the poster's first paint is what the
+    // page paid its blocking time for. The poster is already the page; the city
+    // can wait for an idle slot, and the timeout keeps it from waiting forever
+    // on a busy machine.
+    const idle = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number })
+      .requestIdleCallback;
+    if (idle) idle(start, { timeout: 2500 });
+    else window.setTimeout(start, 1600);
   };
 
   if (document.readyState === "complete") afterLoad();

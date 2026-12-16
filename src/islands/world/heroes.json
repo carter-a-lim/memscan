@@ -4,20 +4,28 @@
     "name": "MEMS",
     "heightM": 600,
     "file": "/models/hero-mems.glb",
-    "position": [10, 0, -660],
+    "position": [
+      0,
+      0,
+      -900
+    ],
     "rotationY": 0,
     "scale": 1,
     "family": "L4",
     "facade": false,
     "clear": 118,
-    "note": "Megatower. Stands on the flight path at 380 m, so the descent looks up at it; its crown is above the frame's top edge there by design."
+    "note": "Megatower. Stands at the centre of the plaza, so the finale's circle exists to make it monumental; from the rim it is out of frame by design."
   },
   {
     "slug": "hero-vocaview",
     "name": "VOCAVIEW",
     "heightM": 420,
     "file": "/models/hero-vocaview.glb",
-    "position": [-310, 0, -700],
+    "position": [
+      -310,
+      0,
+      -700
+    ],
     "rotationY": 18,
     "scale": 1,
     "family": "L3",
@@ -30,7 +38,11 @@
     "name": "VORA",
     "heightM": 380,
     "file": "/models/hero-vora.glb",
-    "position": [340, 0, -690],
+    "position": [
+      340,
+      0,
+      -690
+    ],
     "rotationY": 0,
     "scale": 1,
     "family": "L4",
@@ -43,7 +55,11 @@
     "name": "OFFMENU",
     "heightM": 300,
     "file": "/models/hero-offmenu.glb",
-    "position": [-540, 0, -770],
+    "position": [
+      -540,
+      0,
+      -770
+    ],
     "rotationY": -14,
     "scale": 1,
     "family": "L3",
@@ -56,7 +72,11 @@
     "name": "CAMPUSCOMPASS",
     "heightM": 240,
     "file": "/models/hero-campuscompass.glb",
-    "position": [540, 0, -780],
+    "position": [
+      540,
+      0,
+      -780
+    ],
     "rotationY": 26,
     "scale": 1,
     "family": "L4",

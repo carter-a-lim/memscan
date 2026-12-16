@@ -48,3 +48,34 @@ export function altitudeAt(k: number) {
 /** Phones get the cheaper pixel ratio; the composition is the same. */
 export const isMobile = () =>
   typeof window !== "undefined" && window.matchMedia("(max-width: 720px)").matches;
+
+/**
+ * The camera's ground track.
+ *
+ * The descent does not fall straight down: it dives *forward* down the avenue
+ * that enters the plaza, so the last stations stand at the circle's rim rather
+ * than a kilometre short of it. Keyed on the same log-altitude axis as the
+ * pitch, so the two curves never disagree about where the camera is.
+ */
+const Z_KEYS: Array<[number, number]> = [
+  [2000, 0],
+  [880, -160],
+  [380, -600],
+  [86, -710],
+  [47, -730],
+  [14, -770],
+  [2.3, -782]
+];
+
+export function travelAt(alt: number): number {
+  const a = Math.max(2.3, Math.min(2000, alt));
+  for (let i = 1; i < Z_KEYS.length; i += 1) {
+    const [hiAlt, hiZ] = Z_KEYS[i - 1];
+    const [loAlt, loZ] = Z_KEYS[i];
+    if (a <= hiAlt && a >= loAlt) {
+      const t = Math.log(a / loAlt) / Math.log(hiAlt / loAlt);
+      return loZ + (hiZ - loZ) * t;
+    }
+  }
+  return Z_KEYS[Z_KEYS.length - 1][1];
+}
