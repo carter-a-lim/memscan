@@ -16,10 +16,10 @@ import { ALLEY, STREET } from "./frame";
 
 const flank = mass("L4", { facade: true });
 const wall = mass("L3");
-const recess = mass("K1");
-const warm = new emitter(NEON.sodium);
-const paper = new emitter(NEON.paper);
-const trim = new emitter(NEON.cyan);
+const recess = mass("L3");
+const warm = emitter(NEON.sodium);
+const paper = emitter(NEON.paper);
+const trim = emitter(NEON.cyan);
 
 /** The slot's floor, and the step up into the shopfront. */
 const FLOOR = (() => {

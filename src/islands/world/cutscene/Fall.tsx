@@ -24,7 +24,7 @@ import { WALL, DECK, STREET } from "./frame";
 
 const block = mass("L4", { facade: true });
 const ledge = mass("L3");
-const cellMat = mass("K1");
+const cellMat = mass("L3");
 
 const z0 = DECK.z1 - 4;
 const z1 = 588;

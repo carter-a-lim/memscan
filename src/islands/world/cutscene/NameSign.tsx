@@ -22,10 +22,10 @@ import { mass, emitter } from "./kit";
 import { SIGN, STREET } from "./frame";
 
 const tower = mass("L4", { facade: false });
-const board = mass("K1");
-const hairline = new emitter(NEON.cyan);
+const board = mass("L3");
+const hairline = emitter(NEON.cyan);
 const face = mass("L3");
-const litSlot = new emitter(NEON.sodium);
+const litSlot = emitter(NEON.sodium);
 
 const URL = withBase("/models/sign-carter-lim.glb");
 
