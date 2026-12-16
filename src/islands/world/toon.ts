@@ -365,6 +365,58 @@ const MASS_FRAGMENT = /* glsl */ `
         vec3 body = mix(uAO, uLitWarm, 0.06 + 0.26 * occ);
         col = mix(col, body, 0.6 + 0.3 * occ);
       }
+      // Every wall, panes or no panes. A face with no openings is not a blank
+      // plane, it is a service wall, and it needs structure at three scales or
+      // the eye has nothing to measure it against. Each term is gated by how
+      // many pixels it covers, so nothing here survives into orbit as noise.
+      if (abs(vWorldN.y) < 0.5) {
+        float pxX = 1.0 / max(max(facFw.x, 1e-6) * uPxScale, 1e-6);
+        float pxY = 1.0 / max(max(facFw.y, 1e-6) * uPxScale, 1e-6);
+        float faceId = abs(vWorldN.x) > abs(vWorldN.z) ? 1.0 : 2.0;
+
+        // Mass scale: a recessed spine every sixth bay, lit on its west edge, so
+        // a hundred-metre plane is three planes and a joint.
+        if (pxX * 6.0 > 2.5) {
+          float spine = fract(facCell.x / 6.0);
+          if (spine < 0.05) col = mix(col, uAO, 0.72);
+          else if (spine < 0.095) col = mix(col, uLight, 0.45);
+        }
+
+        // Block scale: a service reveal every twenty-six metres of height. That
+        // is the seam where one volume meets the next, carried on the wall.
+        if (pxY > 0.09) {
+          float reveal = fract(vWorldPos.y / 26.0);
+          if (reveal < 0.018) col = mix(col, uAO, 0.75);
+          else if (reveal < 0.034) col = mix(col, uLight, 0.4);
+        }
+
+        // Block scale: downpipes and cable runs on some of the bay lines, and
+        // not on their neighbours, because a pipe is a thing someone ran.
+        if (pxX > 1.2) {
+          float pipe = fract(facCell.x / 3.0);
+          if (pipe < 0.06 && hash21(vec2(floor(facCell.x / 3.0), faceId * 7.0)) > 0.5)
+            col = mix(col, uShade, 0.9);
+        }
+
+        // Mass scale: one face of a tall mass carries a board. Not every face,
+        // not every building — a sign is an event on a wall.
+        if (uObjHeight * pxY > 90.0 && hash21(vec2(vSite * 53.0, faceId * 17.0)) > 0.56) {
+          float sy = (vWorldPos.y - uObjMinY) / max(uObjHeight, 1.0);
+          if (sy > 0.55 && sy < 0.70) {
+            float sx = fract(facCell.x / 11.0);
+            if (sx > 0.12 && sx < 0.88) col = vSite > 0.45 ? uLitCool : uLitWarm;
+          }
+        }
+
+        // Street scale: AC banks and standpipes under the plinth line, where a
+        // person walking past actually reads scale.
+        if (pxX > 1.5 && vWorldPos.y < uPlinth + 7.0) {
+          vec2 ac = vec2(fract(facCell.x), fract((vWorldPos.y - uPlinth) / 2.4));
+          float pick = hash21(vec2(floor(facCell.x), floor((vWorldPos.y - uPlinth) / 2.4)) + faceId);
+          if (ac.x < 0.55 && ac.y < 0.62 && pick > 0.45) col = mix(col, uShade, 0.8);
+        }
+      }
+
       // Plinth and parapet belong to the mass, not to the lattice, so they
       // stand outside the bay gate: a wall without them is a slab.
       if (vWorldPos.y < uPlinth) col = band == 2.0 ? uShade : uAO;
