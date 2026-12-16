@@ -10,7 +10,6 @@ import { useEffect, useMemo, useRef } from "react";
 import { CamTrack, addDrift, operatorDrift, type CamKey } from "./camera";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Color, Group, InstancedMesh, Matrix4, MeshBasicMaterial, PerspectiveCamera, Quaternion, Vector3 } from "three";
-import { AnimationMixer, type AnimationClip } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import {
@@ -78,7 +77,6 @@ export interface Stats {
   step?: (t: number | null) => void;
   timeline?: { seconds: number; lead: number; fall: number; crash: number; street: number };
   telemetry?: () => Record<string, unknown>;
-  cuts?: number[];
   frame?: Record<string, unknown>;
 }
 
@@ -262,12 +260,8 @@ function Set() {
       {/* The parapet he goes over, at the authored height: his last stride has
           to be above the lip or the drop happens off-camera behind it. */}
       <mesh position={[(DECK.x0 + DECK.x1) / 2, PARAPET / 2, DECK.z1 - 0.25]}>
-        <boxGeometry args={[deckW, PARAPET - 0.06, 0.4]} />
+        <boxGeometry args={[deckW, PARAPET, 0.4]} />
         <meshBasicMaterial color={GREY.mass} />
-      </mesh>
-      <mesh position={[(DECK.x0 + DECK.x1) / 2, PARAPET - 0.02, DECK.z1 - 0.25]}>
-        <boxGeometry args={[deckW, 0.06, 0.44]} />
-        <meshBasicMaterial color={GREY.ledge} />
       </mesh>
       {/* The lip: without it the deck and the void are the same dark value. */}
       <mesh position={[(DECK.x0 + DECK.x1) / 2, 0.04, DECK.z1 - 0.35]}>
@@ -494,67 +488,6 @@ const DRAWER = bezier(0.32, 0.72, 0, 1);
 const ACROSS = bezier(0.77, 0, 0.175, 1);
 const easeSegment = (id: string) => (id === "settle" ? DRAWER : id === "hand-off" ? ARRIVE : id === "back" ? ACROSS : ACROSS);
 
-/** MEMSCAN-19's character, driven by clip name and local time, never retimed. */
-const character = {
-  mixer: null as AnimationMixer | null,
-  actions: new Map<string, { play: () => void; time: number; enabled: boolean; setEffectiveWeight: (w: number) => void }>(),
-  current: "",
-  ready: false
-};
-
-function playClip(name: string, local: number) {
-  if (!character.mixer) return;
-  if (character.current !== name) {
-    const prev = character.actions.get(character.current);
-    if (prev) prev.setEffectiveWeight(0);
-    const next = character.actions.get(name);
-    if (!next) return;
-    next.enabled = true;
-    next.setEffectiveWeight(1);
-    next.play();
-    character.current = name;
-  }
-  const a = character.actions.get(name);
-  if (a) a.time = local;
-}
-
-function Character({ host }: { host: React.RefObject<Group | null> }) {
-  useEffect(() => {
-    let alive = true;
-    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(
-      "/models/character-carter.glb",
-      (g) => {
-        if (!alive || !host.current) return;
-        const clips = g.animations as AnimationClip[];
-        const mixer = new AnimationMixer(g.scene);
-        for (const c of clips) {
-          const action = mixer.clipAction(c) as unknown as {
-            play: () => void;
-            time: number;
-            enabled: boolean;
-            setEffectiveWeight: (w: number) => void;
-            setLoop: (mode: number, reps: number) => void;
-          };
-          action.setLoop(2201, Infinity);
-          action.enabled = false;
-          action.setEffectiveWeight(0);
-          character.actions.set(c.name, action);
-        }
-        mixer.update(0);
-        character.mixer = mixer;
-        character.ready = true;
-        host.current.add(g.scene);
-      },
-      undefined,
-      (e) => console.error("character model failed to load", e)
-    );
-    return () => {
-      alive = false;
-    };
-  }, [host]);
-  return null;
-}
-
 function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React.RefObject<Group | null> }) {
   const camera = useThree((s) => s.camera) as PerspectiveCamera;
   const gl = useThree((s) => s.gl);
@@ -584,10 +517,6 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
     stats.land = land;
     stats.sample = (tt: number) => leadAtRef.current(tt);
     stats.timeline = { seconds: AT.fallStart + SPAN.fall + AT.crash + SPAN.street, lead: AT.fallStart, fall: SPAN.fall, crash: AT.crash, street: SPAN.street };
-    // Every cut the camera makes, whether or not it crosses a band: the cut to
-    // the watch camera at the parapet is inside the lead and invisible to a
-    // band-change flag, which reads as a camera fault downstream.
-    stats.cuts = [RUN.tEnd, AT.fallStart, AT.fallStart + SPAN.fall, AT.fallStart + SPAN.fall + AT.crash];
     stats.step = (tt: number | null) => {
       forced.current = tt;
     };
@@ -732,7 +661,7 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
         look: chest,
         fov: 50 + RUN.widen * (1 - clamp(stepOff / 0.5)),
         roll: drift.roll * 0.6 + stepOff * 0.05,
-        pose: stepOff > 0.26 ? "fall" : p > c1 ? "leap" : p > 0.02 ? "run" : "stand",
+        pose: stepOff > 0.02 ? "fall" : p > c1 ? "leap" : p > 0.02 ? "run" : "stand",
         body: [bodyX, bodyY, bodyZ]
       };
     }
@@ -882,41 +811,14 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       camera.updateProjectionMatrix();
     }
 
-    // The character, once it is in: clip by beat, local time from the sequence
-    // clock, so a stepped capture and a live run pose identically.
-    if (character.ready) {
-      const clipFor =
-        pose === "hide" ? null
-        : pose === "run" ? "run"
-        : pose === "leap" ? "jump"
-        : pose === "fall" ? "star"
-        : pose === "splat" ? "splat"
-        : pose === "keel" || pose === "sit" || pose === "up" ? "standup"
-        : "stand";
-      if (clipFor && character.mixer) {
-        const seq = forced.current ?? tRef.current;
-        const local =
-          clipFor === "run" ? ((seq - 2.6) * 0.9667) % 0.6667
-          : clipFor === "jump" ? Math.min(0.6666, Math.max(0, seq - (RUN.jump + 0.12)))
-          : clipFor === "splat" ? Math.min(0.3332, Math.max(0, crashT.current - 2.4))
-          : clipFor === "standup" ? Math.min(0.9166, Math.max(0, crashT.current - 3.6))
-          : clipFor === "star" ? seq % 1.1667
-          : seq % 2.4167;
-        playClip(clipFor, local);
-        character.mixer.update(0);
-      }
-    }
-
     // The figure.
     const h = host.current;
     if (h) {
       h.visible = pose !== "hide";
       h.position.set(bodyPos[0], bodyPos[1], bodyPos[2]);
       h.rotation.set(0, YAW[pose] ?? Math.PI, 0);
-      // The clip is the pose. The blockout's tilt and quarter-height squash were
-      // stand-ins for what the clips now deliver, and they only distort the rig.
-      if (!character.ready) h.rotateX(TILT[pose] ?? 0);
-      const sq = character.ready ? [1, 1, 1] : SQUASH[pose] ?? [1, 1, 1];
+      h.rotateX(TILT[pose] ?? 0);
+      const sq = SQUASH[pose] ?? [1, 1, 1];
       // Stepped capture: blend on the frame's own clock, not the wall clock, or
       // a pose change lands as a single-frame swap in the recording.
       const sdt = forced.current !== null ? 1 / 60 : dt;
@@ -926,12 +828,6 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
         h.scale.y + (sq[1] - h.scale.y) * k,
         h.scale.z + (sq[2] - h.scale.z) * k
       );
-      // Once the real rig is in, the blockout boxes are retired, not blended.
-      if (character.ready) {
-        for (const group of Object.values(joints.current)) {
-          if (group) group.visible = false;
-        }
-      }
       const target = POSE(pose);
       for (const [name, group] of Object.entries(joints.current)) {
         if (!group) continue;
@@ -1015,7 +911,6 @@ export default function Greybox() {
       <directionalLight position={[-80, 40, -60]} intensity={0.5} />
       <Set />
       <Figure joints={joints} host={host} />
-      <Character host={host} />
       <Driver joints={joints} host={host} />
     </Canvas>
     <Hud />
