@@ -177,28 +177,11 @@ const addDrift = (p: V3, t: number): V3 => add(p, operatorDrift(t).pos);
 
 /* -------------------------------------------------------------------- beziers */
 
-const bezier = (x1: number, y1: number, x2: number, y2: number) => {
-  const cx = 3 * x1;
-  const bx = 3 * (x2 - x1) - cx;
-  const ax = 1 - cx - bx;
-  const cy = 3 * y1;
-  const by = 3 * (y2 - y1) - cy;
-  const ay = 1 - cy - by;
-  const sx = (u: number) => ((ax * u + bx) * u + cx) * u;
-  const sy = (u: number) => ((ay * u + by) * u + cy) * u;
-  const dx = (u: number) => (3 * ax * u + 2 * bx) * u + cx;
-  return (x: number) => {
-    let u = clamp(x);
-    for (let n = 0; n < 6; n += 1) {
-      const d = dx(u);
-      if (Math.abs(d) < 1e-4) break;
-      u -= (sx(u) - x) / d;
-    }
-    return sy(clamp(u));
-  };
-};
-const ARRIVE = bezier(0.23, 1, 0.32, 1);
-const ACROSS = bezier(0.77, 0, 0.175, 1);
+// The two cubic-bezier easings that used to live here (`ARRIVE`, 0.23/1/0.32/1
+// and `ACROSS`, 0.77/0/0.175/1) are gone with the street band's two splices.
+// ARRIVE's initial slope was 4.35x its own mean — the lurch — and ACROSS put the
+// whole turn at a standstill. `smoother` above has zero first and second
+// derivative at both ends and needs no solver.
 
 /* ------------------------------------------------------------------ the run */
 
@@ -275,6 +258,12 @@ const CRASH: CrashKey[] = [
   { t: 0.0, pos: [-7.5, -58.2, CRASH_Z + 9], look: [-7.5, -131.4, CRASH_Z + 0.5] },
   { t: 0.7, pos: [-3.4, -118.2, CRASH_Z + 9], look: [-3.4, -167.4, CRASH_Z + 0.5] },
   { t: 1.4, pos: [3.4, -166.75, CRASH_Z + 8], look: [3.4, -168.55, CRASH_Z] },
+  // The catch: the lens lands and takes it. It used to be a sine added on top of
+  // these keys, `sin((ct - 1.4) * 180) * 0.06`, which is a second term on an axis
+  // and about 1 944 m/s^2 of vertical acceleration the camera invented for
+  // itself — gate 4.7 in the camera-motion skill. The same 6 cm, keyed.
+  { t: 1.46, pos: [3.44, -166.69, CRASH_Z + 8.38], look: [3.44, -168.6, CRASH_Z + 0.05] },
+  { t: 1.52, pos: [3.46, -166.72, CRASH_Z + 8.45], look: [3.46, -168.62, CRASH_Z + 0.12] },
   { t: 2.4, pos: [3.5, -166.7, CRASH_Z + 8.4], look: [3.5, -168.1, CRASH_Z + 0.6] },
   { t: 3.4, pos: [3.6, -166.7, CRASH_Z + 8.6], look: [3.6, -168.6, CRASH_Z + 1] },
   { t: 3.9, pos: [3.4, -166.65, CRASH_Z + 8.8], look: [3.4, -168.7, CRASH_Z + 1.4] },
@@ -284,15 +273,29 @@ const CRASH: CrashKey[] = [
 /* ----------------------------------------------------------------- the street */
 
 /** The fishbowl and the alley, in street-relative heights: the deck is 170 up. */
-/** The fishbowl: at the tower's foot, the lens on its back, up the face. */
-const FISHBOWL = {
-  pos: [3.2, -STREET + 3.4, CRASH_Z + 9.2] as V3,
-  look: [14, -74, DECK.z1 + 2] as V3,
-  fov: 100
-};
+/**
+ * The reveal: the point on the tower's face the lens lifts its gaze to on the way
+ * out, which is what the turn in this last beat is for. An anchor for the aim,
+ * not a pose — the lens never sits here, and it used to be more than that (a
+ * `pos` that happened to equal the crash band's last key, so the first 1.17 s of
+ * the beat interpolated between two identical positions: a dead hold under a
+ * 187 degree whip at 293 deg/s).
+ */
+const REVEAL: V3 = [14, -74, DECK.z1 + 2];
+/**
+ * The fishbowl's width. Looking up 170 m of face from its foot needs the wide
+ * lens; it used to be held for the whole first 45% of the beat, which is a fov
+ * that arrives at 100 in one frame and leaves in one frame. It is a hump on the
+ * beat's own progress now, so the widen is spent while the lens is travelling.
+ */
+const FISHBOWL_FOV = 100;
+const STREET_FOV0 = 50;
 /** The alley he walks into, 22 m out from the contact. */
 const ALLEY_SHOT = {
-  pos: [ALLEY.x, -STREET + 1.8, ALLEY.z - 7] as V3,
+  // The `creepIn` that used to be added on top of this after u = 0.7 is folded
+  // into the constant: 2.2 * (1 - 0.7) = 0.66 m, so the last frame is the picture
+  // it always was and the beat has one term instead of two.
+  pos: [ALLEY.x, -STREET + 1.8, ALLEY.z - 6.34] as V3,
   look: [ALLEY.x, -STREET + 6, ALLEY.z + 22] as V3,
   fov: 62
 };
@@ -683,6 +686,14 @@ export function shotAt(t: number): Shot {
     // settle over the last 0.4 s of the band, on the same quintic as everything
     // else that has to land without a kink.
     const settle = 1 - smoother((time - (RUN.tEnd - 0.4)) / 0.4);
+    // The widen is the sprint's own widening, and it opens and closes on a curve
+    // INSIDE this band. Read straight off `v / vmax` it is already at full width
+    // on the band's first frame and still full on its last, which is a 6 degree
+    // fov step at both seams — the two pops `seam-c2.mjs` reads as 5.996 and
+    // 6.000 degrees in one sample at frames 157 and 493. Speed has no such step
+    // (the run is at 5.5 m/s across both ends), so the window is what keeps the
+    // framing continuous.
+    const widen = smoother((time - RUN.t0) / 0.6) * (1 - smoother((time - (RUN.tEnd - 0.6)) / 0.6));
     const amp = (v / RUN.vmax) * (1 - (1 - RUN.turnedBob) * turned) * settle;
     const sway = RUN.sway * Math.sin(ph / 2) * amp;
     const arrive = clamp((s - RUN.dist * 0.55) / (RUN.dist * 0.45));
@@ -717,7 +728,7 @@ export function shotAt(t: number): Shot {
     return {
       pos: addDrift(eye, time),
       look: mix3(aheadLook, chest, seen),
-      fov: 50 + RUN.widen * (v / RUN.vmax),
+      fov: 50 + RUN.widen * widen * (v / RUN.vmax),
       roll: drift.roll + rad(RUN.roll) * Math.sin(ph / 2 + 0.6) * amp * (1 - 2 * turned) + headRoll,
       pose: "hide",
       body: [RUN.x, 0, bodyZ],
@@ -740,9 +751,11 @@ export function shotAt(t: number): Shot {
     const b = CRASH[Math.min(i, CRASH.length - 1)];
     const f = b.t === a.t ? 0 : clamp((ct - a.t) / (b.t - a.t));
     const e = 0.5 - 0.5 * Math.cos(Math.PI * f);
+    // No creep and no jolt added on top of the keys. Both were second terms —
+    // gate 1.6 — and the creep is what made the next band's start 2.06 m away
+    // from this one's end: a linear `ct * 0.45` that the street band, which
+    // starts from the key table, never saw.
     const pos = addDrift(mix3(a.pos, b.pos, e), ct);
-    pos[2] += ct * 0.45;
-    if (ct > 1.4 && ct < 1.52) pos[1] += Math.sin((ct - 1.4) * 180) * 0.06 * (1 - (ct - 1.4) / 0.12);
     return {
       pos,
       look: mix3(a.look, b.look, e),
@@ -759,39 +772,47 @@ export function shotAt(t: number): Shot {
     };
   }
 
-  // 6 — the fishbowl, then the alley: one move, no cut. It starts on the
-  // asphalt the crash ended on, tilts up through the crowns, and comes down the
-  // alley to the lit shopfront, still walking in.
+  // 6 — the fishbowl, then the alley: ONE move on ONE progress. It starts on the
+  // asphalt the crash ended on, lifts its gaze up the face he came down, and comes
+  // down the alley to the lit shopfront, still walking in.
+  //
+  // It used to be two splices and a third term: ACROSS over the first 45% (whose
+  // two ends were the same point, so the lens held dead still for 1.17 s while the
+  // aim whipped 187 degrees at a 293 deg/s peak), then ARRIVE, whose initial slope
+  // is 4.35x its own mean — 0 to 16.48 m/s in one frame, about 989 m/s^2 — with a
+  // linear 2.2 m creep added on top after u = 0.7, which is the lurch.
   const u = clamp((time - BAND.crash) / SPAN.street);
-  const TURN = 0.45;
+  const p = smoother(u);
   const last = CRASH[CRASH.length - 1];
-  let pos: V3;
-  let look: V3;
-  let fov: number;
-  if (u < TURN) {
-    const k = ACROSS(u / TURN);
-    pos = mix3(last.pos, FISHBOWL.pos, k);
-    look = mix3(last.look, FISHBOWL.look, k);
-    fov = 50 + (FISHBOWL.fov - 50) * k;
-  } else {
-    const k = ARRIVE((u - TURN) / (1 - TURN));
-    pos = mix3(FISHBOWL.pos, ALLEY_SHOT.pos, k);
-    look = mix3(FISHBOWL.look, ALLEY_SHOT.look, k);
-    fov = FISHBOWL.fov + (ALLEY_SHOT.fov - FISHBOWL.fov) * k;
-  }
-  const creepIn = 2.2 * Math.max(0, u - 0.7);
-  // The cut at 27.8 is a cut: he gets up during the ellipsis and is already inside
-  // the slot when the lens turns into it. Staged where the crash left him he is 17 m
-  // *behind* the lens for the whole street band - no walk can close that in 2.6 s,
-  // and the film ended on an empty alley.
-  const walk = clamp((time - BAND.crash) / SPAN.street);
+  const pos = mix3(last.pos, ALLEY_SHOT.pos, p);
+  // The aim is a quadratic through the reveal anchor, read off the SAME progress:
+  // it starts on the crash's last look, climbs the face, and lands on the
+  // shopfront. The turn is spent across the whole travel rather than at a
+  // standstill, which is why its peak rate is now under half what it was.
+  const k0 = (1 - p) * (1 - p);
+  const k1 = 2 * (1 - p) * p;
+  const k2 = p * p;
+  const look: V3 = [
+    k0 * last.look[0] + k1 * REVEAL[0] + k2 * ALLEY_SHOT.look[0],
+    k0 * last.look[1] + k1 * REVEAL[1] + k2 * ALLEY_SHOT.look[1],
+    k0 * last.look[2] + k1 * REVEAL[2] + k2 * ALLEY_SHOT.look[2]
+  ];
+  // fov on the same progress, never its own window: the fishbowl hump peaks as
+  // the gaze is up the face, and the alley's own width is squared onto the tail
+  // so it arrives at 62 exactly as the beat lands.
+  const fov = STREET_FOV0 + (FISHBOWL_FOV - STREET_FOV0) * Math.sin(Math.PI * p) + (ALLEY_SHOT.fov - STREET_FOV0) * p * p;
+  // The boundary at 27.8 is still a cut, and it earns that: he gets up during the
+  // ellipsis and is already inside the slot when the lens turns into it. Measured,
+  // he is IN FRAME at the boundary — feet (457, 528), head (448, 381) at 1440x900 —
+  // so a continuous camera would expose a 28 m restage instead of covering it, and
+  // no walk closes 28 m in 2.6 s. See the report for the numbers either way.
   return {
-    pos: [pos[0], pos[1], pos[2] + creepIn],
+    pos,
     look,
     fov,
     roll: 0,
     pose: "up",
-    body: [0, -STREET, ALLEY.z + 6 + 2 * walk],
+    body: [0, -STREET, ALLEY.z + 6 + 2 * u],
     cut
   };
 }
