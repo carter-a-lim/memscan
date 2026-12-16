@@ -7,24 +7,38 @@
  * for the board behind them, so a dark plate sits under a lit name. Merge them
  * into the hero family meshes and the draw calls do not move.
  *
+ * **Two decks.** The cap height used to come off the plate's width, so a long
+ * name on a narrow crown was small by arithmetic: thirteen glyphs at five cells
+ * each is 41 cells, and on CAMPUSCOMPASS's crown that is a 2 px cap at the
+ * street frame. Each name is now set as two rows — the same word, the second
+ * row under the first — which halves the glyph count per row and roughly
+ * doubles the cap inside the same crown width. The break is typography, not
+ * arithmetic: `CAMPUS`/`COMPASS` where a reader expects it, `VOCA`/`VIEW`,
+ * `OFF`/`MENU`, and even splits for the four-letter names. Both rows are
+ * centred on the board, so the lockup reads as one sign.
+ *
  * Everything that positions a name is measured, not picked:
  *
  *  - the line each plate stands on, in its tower's own model frame, from a
  *    0.25-unit downward-raycast height map of that tower's crown;
  *  - `seat`, the roof height under that line; `left` and `right`, how far the
- *    roof stays at that height either side before it steps or ends — so the
- *    board's base is always over roof, never over the parapet;
+ *    roof under the plate's *own footprint* holds that height either side before
+ *    it steps or ends — the band, not a single line under the letters, so no
+ *    corner of a board can hang over a parapet;
  *  - `rail`, the biggest step under the board's own footprint, filled by a
- *    recessed base rail so nothing floats over a roof step.
+ *    recessed base rail sunk a quarter unit into all of it.
  *
  * The cap height is then whatever fills the crown's own flat run: the board is
  * `INSET` of that run wide, and the letters take the rest after a `SIDE` margin
  * at each end. One rule for all five, so they read as one system.
  *
  * The size this buys, measured on frame 1739 (fov 100 at 1440×900, camera at
- * `ANCHOR`) is in `MEMSCAN`'s report: cap heights of 8–16 px against a 14 px
- * target, and the reason a crown name cannot be read as a word in that frame at
- * all — see the note on `ANCHOR`.
+ * `ANCHOR`) by connected-component PCA of the lit lettering on a black gate
+ * frame, is in the report: MEMS 18.0, VOCAVIEW 15.8, VORA 25.1, OFFMENU 16.0 and
+ * CAMPUSCOMPASS 5.5 px. The last one cannot reach 14 inside its crown at any
+ * line the crown holds: its top deck's longest free band is 8.5 units, and a
+ * 6/7 split at 41 cells needs 20.9 units for a 14 px cap. See the note on
+ * `ANCHOR` for the other half of that story — the frame's roll.
  */
 
 import slots from "../heroes.json";
@@ -64,10 +78,12 @@ export interface NameBox {
  */
 const ANCHOR = worldFrame([3.2, -STREET + 3.4, 583.2]);
 
-/** Board width as a share of the crown's measured flat run. */
+/** Board width as a share of the crown's measured free band. */
 const INSET = 0.94;
 /** Board margin at each end, in cap heights. */
-const SIDE = 0.42;
+const SIDE = 0.34;
+/** Gap between the two decks, in cap heights. */
+const GAP = 0.62;
 /** Board and letter thickness, in cap heights, with a floor in site units. */
 const BOARD_DEPTH = 0.07;
 const LETTER_DEPTH = 0.05;
@@ -83,6 +99,8 @@ const HEROES = slots as unknown as Hero[];
 interface Crown {
   slug: string;
   name: string;
+  /** The word as two rows. Glyph count per row sets the cap. */
+  decks: readonly [string, string];
   /** The tower's own mass family. The board takes the other one. */
   family: "L3" | "L4";
   /** The plate's line on the crown, `[x, z]` in the model's own frame. */
@@ -97,60 +115,69 @@ interface Crown {
 }
 
 /**
- * Measured off the five GLBs. `seat`, `left`, `right` and `rail` are raycasts
- * against the delivered meshes at the towers' own scale, so they follow the
- * models if the models are rebuilt.
+ * Measured off the five GLBs, at the ring the towers now stand on: `seat`,
+ * `left`, `right` and `rail` are raycasts against the delivered meshes at the
+ * towers' own scale, so they follow the models if the models are rebuilt.
+ * `left`/`right` are the band under the plate's own footprint — the towers that
+ * moved took their plate's baseline direction with them, and VORA,
+ * OFFMENU and CAMPUSCOMPASS were re-seated on the longest band their crown
+ * holds at the current yaw.
  */
 const CROWNS: Crown[] = [
   {
     slug: "hero-mems",
     name: "MEMS",
+    decks: ["ME", "MS"],
     family: "L4",
     line: [2.25, 6.0],
     seat: 190.56,
     left: 6.0,
-    right: 5.8,
+    right: 5.75,
     rail: 0.25
   },
   {
     slug: "hero-vocaview",
     name: "VOCAVIEW",
+    decks: ["VOCA", "VIEW"],
     family: "L3",
     line: [0, 6.0],
     seat: 91.45,
-    left: 7.8,
-    right: 7.0,
-    rail: 0.26
+    left: 9.0,
+    right: 9.0,
+    rail: 0.25
   },
   {
     slug: "hero-vora",
     name: "VORA",
+    decks: ["VO", "RA"],
     family: "L4",
-    line: [17.0, 0],
+    line: [17.5, -1.0],
     seat: 113.05,
-    left: 5.8,
-    right: 8.0,
+    left: 2.5,
+    right: 12.5,
     rail: 0.25
   },
   {
     slug: "hero-offmenu",
     name: "OFFMENU",
+    decks: ["OFF", "MENU"],
     family: "L3",
-    line: [0.3, 5.0],
+    line: [7.75, -0.25],
     seat: 68.27,
-    left: 3.0,
-    right: 5.2,
+    left: 8.0,
+    right: 8.0,
     rail: 0.25
   },
   {
     slug: "hero-campuscompass",
     name: "CAMPUSCOMPASS",
+    decks: ["CAMPUS", "COMPASS"],
     family: "L4",
-    line: [0, -3.5],
-    seat: 63.85,
-    left: 2.8,
-    right: 7.2,
-    rail: 0.69
+    line: [1.75, -8.5],
+    seat: 63.42,
+    left: 6.25,
+    right: 2.25,
+    rail: 0.25
   }
 ];
 
@@ -185,17 +212,19 @@ export function towerNameBoxes(): NameBox[] {
     const [ax, az] = invert(across[0], across[1], hero.rotationY);
     const [ex, ez] = invert(Math.sin(yaw), Math.cos(yaw), hero.rotationY);
 
-    // The plate is centred on the flat run, not on the line it was measured from,
-    // so a lopsided run cannot hang the board off one end.
+    // The plate is centred on the free band, not on the line it was measured
+    // from, so a lopsided band cannot hang the board off one end.
     const cx = crown.line[0] + ax * ((crown.right - crown.left) / 2);
     const cz = crown.line[1] + az * ((crown.right - crown.left) / 2);
 
-    const { strokes: cellRuns, cells } = strokes(crown.name);
+    const decks = crown.decks.map((deck) => strokes(deck));
+    const widest = Math.max(...decks.map((deck) => deck.cells));
     const boardW = (crown.left + crown.right) * INSET;
-    const cap = boardW / (cells / CAP_CELLS + SIDE * 2);
+    const cap = boardW / (widest / CAP_CELLS + SIDE * 2);
     const cell = cap / CAP_CELLS;
     const side = cap * SIDE;
-    const boardH = cap + side * 2;
+    const gap = cap * GAP;
+    const boardH = cap * 2 + gap + side * 2;
     const boardD = Math.max(0.16, cap * BOARD_DEPTH);
     const letterD = Math.max(0.11, cap * LETTER_DEPTH);
     const board: "L3" | "L4" = crown.family === "L4" ? "L3" : "L4";
@@ -220,19 +249,23 @@ export function towerNameBoxes(): NameBox[] {
     // The board the name reads against.
     put(0, crown.seat + boardH / 2, 0, boardW, boardH, boardD, board);
 
-    // The letters, standing proud of the board's street face.
-    const x0 = -(cells * cell) / 2;
-    for (const run of cellRuns) {
-      put(
-        x0 + (run.col + run.span / 2) * cell,
-        crown.seat + side + cap - (run.row + 0.5) * cell,
-        boardD / 2 + letterD / 2,
-        run.span * cell,
-        cell,
-        letterD,
-        "LIT"
-      );
-    }
+    // The letters, standing proud of the board's street face: the first deck
+    // over the second, each centred on the board.
+    decks.forEach((deck, row) => {
+      const top = crown.seat + side + (row === 0 ? cap * 2 + gap : cap);
+      const x0 = -(deck.cells * cell) / 2;
+      for (const run of deck.strokes) {
+        put(
+          x0 + (run.col + run.span / 2) * cell,
+          top - (run.row + 0.5) * cell,
+          boardD / 2 + letterD / 2,
+          run.span * cell,
+          cell,
+          letterD,
+          "LIT"
+        );
+      }
+    });
   }
 
   return out;
