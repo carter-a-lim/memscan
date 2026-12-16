@@ -71,8 +71,9 @@ export const SHOTS: Shot[] = [
   // 1 — the opening descent, arriving on the deck already moving: the last key
   // is four metres past the settle, so there is no still frame between the
   // descent and the run.
-  { id: "drop-in", t: 0.0, pos: [-4, 88, 130], look: [-4, 40, -30], fov: 56 },
-  { id: "drop-in", t: 1.6, pos: [-4, 16, 116], look: [-4, 44, -30], fov: 52 },
+  { id: "drop-in", t: 0.0, pos: [-4, 88, 100], look: [-4, 40, -30], fov: 56 },
+  { id: "drop-in", t: 1.6, pos: [-4, 16, 109], look: [-4, 44, -30], fov: 52 },
+  { id: "settle", t: 2.35, pos: [-4, 2.05, 113.1], look: [-4, 32, 124], fov: 52 },
   { id: "settle", t: 2.6, pos: [-4, EYE, 114.5], look: [-4, 30, 126], fov: 52 },
 
   // 3 — the jump and the hand-off. Beats 2 and 3 between them are the run.
@@ -106,9 +107,9 @@ export const GLANCES: Array<{ t: number; travel: number; hold: number; ret: numb
 export const RUN = {
   t0: 2.6,
   tEnd: 8.2,
-  jump: 8.75,
+  jump: 8.95,
   x: -4,
-  z0: 117,
+  z0: 114.5,
   dist: 26.8,
   vmax: 5.5,
   accelDist: 3,
