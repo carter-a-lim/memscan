@@ -232,3 +232,11 @@ export function pitchAt(alt: number): number {
   }
   return 0;
 }
+
+/**
+ * World scale, derived rather than picked. The tallest block is the yardstick:
+ * at 380 m the camera sits about 1.7x that above the base, so the factor falls
+ * out of the massing and follows it when the massing changes.
+ */
+export const BLOCK_MAX_H = 70;
+export const ALT_SCALE = (1.7 * BLOCK_MAX_H) / 380;

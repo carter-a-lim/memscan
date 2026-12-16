@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import Lenis from "lenis";
 import { altitudeAt, clamp, smoothstep } from "../world/descent";
-import { pitchAt } from "../world/manifest";
+import { ALT_SCALE, pitchAt } from "../world/manifest";
 import { offsetAt } from "../world/cards";
 import { LANDING, LAYERS, RAIN_ALT, TIMING } from "../world/manifest";
 import { world } from "../world/state";
@@ -154,8 +154,8 @@ export function Descent() {
     }
 
     const lateral = 9 * Math.min(1, Math.max(0, (y - 60) / 340));
-    camera.position.set(lateral, y, 0);
-    if (world.rig) world.rig.position.y = y;
+    camera.position.set(lateral, y * ALT_SCALE, 0);
+    
     camera.rotation.x = -pitchAt(y);
     if (world.rig) {
       world.rig.position.y = y;
@@ -224,7 +224,7 @@ export function Descent() {
         el.style.pointerEvents = opacity > 0.9 ? "auto" : "none";
       }
 
-      const alt = Math.max(1, Math.round(camera.position.y));
+      const alt = Math.max(1, Math.round(world.alt));
       if (alt !== lastAlt.current) {
         lastAlt.current = alt;
         if (rig.altValue) rig.altValue.textContent = String(alt);
