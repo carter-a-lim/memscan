@@ -156,13 +156,8 @@ function World() {
       >
         <Layers aspect={aspect} host={layerHost} />
         {stage >= 1 ? <City /> : null}
-        {/* The five Blender landmarks, on their slots. Their own crowns, their
-            own banded walls; the procedural city keeps their plazas clear.
-            Suspended on their own: 700 KB of models may not hold the city's
-            first paint hostage, so the skyline arrives without them. */}
         {stage >= 2 ? (
           <>
-            <Deferred>{<HeroModels />}</Deferred>
             <Overpass />
             <Traffic />
             <Signs />
@@ -170,6 +165,18 @@ function World() {
           </>
         ) : null}
       </group>
+      {/* The five Blender landmarks, on their slots. Their own crowns, their
+          own banded walls; the procedural city keeps their plazas clear.
+          Suspended on their own: 700 KB of models may not hold the city's
+          first paint hostage, so the skyline arrives without them.
+
+          They stand beside `Ground` and `FarCity`, not inside the rig: the rig
+          carries the descent's altitude as a translation in metres (`Descent`
+          sets `rig.position.y = y`), while the site's own geometry is authored
+          in `ALT_SCALE` units. The towers are baked in site coordinates, so the
+          rig's offset is a second, three-times-too-large lift — at orbit it puts
+          them four frame heights above the camera. */}
+      {stage >= 2 ? <Deferred>{<HeroModels />}</Deferred> : null}
       <FogDrive />
       {stage >= 1 ? (
         <>
