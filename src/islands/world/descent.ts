@@ -64,7 +64,7 @@ const Z_KEYS: Array<[number, number]> = [
   [86, -710],
   [47, -730],
   [14, -770],
-  [2.3, -782]
+  [2.3, -775]
 ];
 
 export function travelAt(alt: number): number {
