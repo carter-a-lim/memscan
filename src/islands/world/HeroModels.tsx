@@ -10,6 +10,7 @@ import { NEON } from "./manifest";
 import { massMaterial } from "./toon";
 import slots from "./heroes.json";
 import { CROWNS } from "./skyline";
+import { towerNameBoxes } from "./skyline/letters";
 import { registerTower } from "./skyline/pick";
 
 /**
@@ -95,16 +96,35 @@ function dequantize(geometry: BufferGeometry) {
  * geometry carries: one attribute more and `mergeGeometries` refuses the whole
  * family rather than the box.
  */
-function crownGeometry(box: { x: number; y: number; z: number; w: number; h: number; d: number; rotY?: number }, into: Matrix4) {
+function crownGeometry(
+  box: { x: number; y: number; z: number; w: number; h: number; d: number; rotY?: number },
+  into: Matrix4,
+  radians = false
+) {
   const geometry = new BoxGeometry(box.w, box.h, box.d);
   geometry.deleteAttribute("uv");
   const local = new Matrix4().makeTranslation(box.x, box.y, box.z);
-  if (box.rotY) local.multiply(new Matrix4().makeRotationY((box.rotY * Math.PI) / 180));
+  if (box.rotY) local.multiply(new Matrix4().makeRotationY(radians ? box.rotY : (box.rotY * Math.PI) / 180));
   geometry.applyMatrix4(new Matrix4().multiplyMatrices(into, local));
   return geometry;
 }
 
-function bake(list: HeroSlot[], loaded: GLTF[]) {
+/**
+ * The names are measured in site space and already turned to face the street
+ * shot, so they go in through the identity — the slot matrix would turn them
+ * twice. They are the last thing added to a family, which is why the family's
+ * merged bounding box grows upward onto the crowns.
+ */
+function addNames(buckets: Map<Family, BufferGeometry[]>) {
+  const identity = new Matrix4();
+  for (const box of towerNameBoxes()) {
+    const listFor = buckets.get(box.slot) ?? [];
+    listFor.push(crownGeometry(box, identity, true));
+    buckets.set(box.slot, listFor);
+  }
+}
+
+function bake(list: HeroSlot[], loaded: GLTF[], names: boolean) {
   const buckets = new Map<Family, BufferGeometry[]>();
   const matrix = new Matrix4();
   const position = new Vector3();
@@ -149,6 +169,8 @@ function bake(list: HeroSlot[], loaded: GLTF[]) {
     }
   }
 
+  if (names) addNames(buckets);
+
   return FAMILIES.filter((f) => (buckets.get(f)?.length ?? 0) > 0).map((family) => {
     const merged = mergeGeometries(buckets.get(family)!, false);
     merged.computeBoundingBox();
@@ -186,7 +208,10 @@ export function HeroModels({ slots: list = HERO_SLOTS }: { slots?: HeroSlot[] })
   const loaded = useLoader(GLTFLoader, urls, (loader) => {
     loader.setMeshoptDecoder(MeshoptDecoder);
   });
-  const baked = useMemo(() => (shown.length ? bake(shown, loaded) : []), [shown, loaded]);
+  const baked = useMemo(
+    () => (shown.length ? bake(shown, loaded, shown.length === list.length) : []),
+    [shown, list, loaded]
+  );
 
   useEffect(() => {
     const live = shown.map((slot) => {
@@ -202,6 +227,11 @@ export function HeroModels({ slots: list = HERO_SLOTS }: { slots?: HeroSlot[] })
     });
     return () => live.forEach((off) => off?.());
   }, [shown, list, loaded]);
+
+  useEffect(() => {
+    const host = window as unknown as { __heroes?: { ready: boolean; slots: number; parts: number } };
+    host.__heroes = { ready: true, slots: shown.length, parts: baked.length };
+  }, [shown, baked]);
 
   return (
     <group name="hero-models">
