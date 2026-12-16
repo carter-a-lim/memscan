@@ -233,7 +233,7 @@ export default function Prototype() {
           if (bare) {
             // A flat sky and no haze: the bare frame has to be read as geometry,
             // and a fog ramp is a value ramp nobody asked the camera to produce.
-            gl.setClearColor(0x070911, 1);
+            gl.setClearColor(0xcfd4dc, 1);
             scene.fog = null;
           }
           // The city's components translate themselves by `world.alt`; the film

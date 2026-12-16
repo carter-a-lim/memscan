@@ -29,17 +29,24 @@ import { ALLEY, DECK, PARAPET, STREET } from "./frame";
  * lighting term at all, because a light is a value the camera did not produce.
  */
 const flat = (hex: string) => new MeshBasicMaterial({ color: hex, fog: false });
-const dark = flat(RAMP.L4.base);
-const mid = flat(RAMP.L3.light);
-const floor = flat(RAMP.K0.base);
-const lit = flat(NEON.sodium);
+/**
+ * Grey-box greys, chosen for visibility and nothing else: this scene exists so a
+ * person can see where the camera is pointing. Mid values, flat, no falloff, no
+ * haze, and one rule — the figure is always clearly darker than what is behind
+ * him, and the bands are always clearly lighter than the wall.
+ */
+const dark = flat("#7c8087"); // the parapet's body
+const mid = flat("#a2a6ae"); // the face he falls past: one step above the figure
+const floor = flat("#c3c7cf"); // the street: the lightest large surface
+const flank = flat("#84888f"); // the blocks that make the slot
+const lit = flat("#f8fafc"); // the coping, the ladder marks, the doorway
 
 /** A flat band every storey: the fall's only motion cue, and no pattern in it. */
 const STOREY = 12;
 const BANDS: Box[] = (() => {
   const out: Box[] = [];
   for (let y = -STOREY; y > -STREET; y -= STOREY) {
-    out.push({ x: 0, y, z: DECK.z1 + 0.3, w: DECK.x1 - DECK.x0, h: 0.5, d: 0.6, color: RAMP.L4.base });
+    out.push({ x: 0, y, z: DECK.z1 + 0.3, w: DECK.x1 - DECK.x0, h: 0.5, d: 0.6, color: "#e6e9ef" });
   }
   return out;
 })();
@@ -86,7 +93,7 @@ export function Bare() {
         <planeGeometry args={[400, 400]} />
       </mesh>
       {[-1, 1].map((side) => (
-        <mesh key={side} position={[side * 46, -STREET / 2, ALLEY.z + 14.5]} material={mid}>
+        <mesh key={side} position={[side * 46, -STREET / 2, ALLEY.z + 14.5]} material={flank}>
           <boxGeometry args={[83, STREET, 28]} />
         </mesh>
       ))}
@@ -101,7 +108,7 @@ export function Bare() {
         ))
       )}
       {[-1, 1].map((side) => (
-        <mesh key={side} position={[side * (ALLEY.width / 2 + 1), -STREET + 7, ALLEY.z + 8]} material={dark}>
+        <mesh key={side} position={[side * (ALLEY.width / 2 + 1), -STREET + 7, ALLEY.z + 8]} material={flank}>
           <boxGeometry args={[2, 14, 16]} />
         </mesh>
       ))}

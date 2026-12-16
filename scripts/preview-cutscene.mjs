@@ -47,7 +47,10 @@ const argv = (() => {
   const list = process.argv.slice(2);
   for (let i = 0; i < list.length; i += 1) {
     const arg = list[i].replace(/^--/, "");
-    const [k, v] = arg.split("=");
+    // Keep everything after the first "=", so a query string survives: --route=/cutscene?bare=1
+    const eq = arg.indexOf("=");
+    const k = eq === -1 ? arg : arg.slice(0, eq);
+    const v = eq === -1 ? undefined : arg.slice(eq + 1);
     if (v !== undefined) out[k] = v;
     else if (list[i + 1] && !list[i + 1].startsWith("--")) out[k] = list[++i];
     else out[k] = "1";
