@@ -174,8 +174,8 @@ function Set() {
       ))}
 
       {/* The street, the five crowns, and the alley mouth. */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -STREET, 400]}>
-        <planeGeometry args={[1400, 1400]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -STREET, 1200]}>
+        <planeGeometry args={[9000, 9000]} />
         <meshBasicMaterial color={GREY.far} />
       </mesh>
       {TOWERS.map(([x, z, w, h], i) => (
@@ -211,6 +211,11 @@ const POSE = (pose: Pose): Record<string, [number, number, number]> => {
     case "fall":
       // The star: arms and legs out, and the root lays the body flat.
       return { chest: [-4, 0, 0], armL: [0, 0, 78], foreL: [0, 0, 14], armR: [0, 0, -78], foreR: [0, 0, -14], legL: [0, 0, 30], shinL: [6, 0, 0], legR: [0, 0, -30], shinR: [6, 0, 0] };
+    case "splat":
+      // Nothing here is vertical: arms out to the sides, legs out, and the root
+      // squash in SQUASH flattens the whole rig onto the asphalt. If this
+      // silhouette could be mistaken for a standing man it is not a splat.
+      return { chest: [0, 0, 0], armL: [0, 0, 92], foreL: [0, 0, 6], armR: [0, 0, -92], foreR: [0, 0, -6], legL: [0, 0, 58], shinL: [0, 0, -8], legR: [0, 0, -58], shinR: [0, 0, 8] };
     case "land":
       return { chest: [22, 0, 0], armL: [-40, 0, 30], foreL: [-10, 0, 0], armR: [-10, 0, -46], foreR: [-70, 0, 0], legL: [-90, 0, 10], shinL: [100, 0, 0], legR: [-90, 0, -10], shinR: [100, 0, 0] };
     case "keel":
@@ -229,6 +234,8 @@ const POSE = (pose: Pose): Record<string, [number, number, number]> => {
 // lays his arms along +-z: every limb lies in the picture plane and none of it
 // foreshortens into the view vector. Any root tilt reintroduces exactly that.
 const YAW: Partial<Record<Pose, number>> = { fall: 0 };
+// Squash and stretch, on the ground: wider than tall, at every frame.
+const SQUASH: Partial<Record<Pose, [number, number, number]>> = { splat: [1.55, 0.26, 1.55] };
 const TILT: Partial<Record<Pose, number>> = { keel: -Math.PI / 2 };
 
 function Figure({ joints, host }: { joints: React.RefObject<Joints>; host: React.RefObject<Group | null> }) {
@@ -347,8 +354,10 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       camLook = mix(a.look, b.look);
       // The lens taking the floor, 0.12 s of it.
       if (t > 1.4 && t < 1.52) camPos[1] += Math.sin((t - 1.4) * 180) * 0.06 * (1 - (t - 1.4) / 0.12);
-      pose = t < 2.4 ? "fall" : t < 3.3 ? "land" : t < 3.9 ? "keel" : t < 4.3 ? "sit" : "up";
-      bodyPos = t < 2.4 ? [0, -STREET + 40 * (1 - (t / 2.4) ** 2), 620] : [0, -STREET, 620];
+      pose = t < 2.4 ? "fall" : t < 3.3 ? "splat" : t < 3.9 ? "keel" : t < 4.3 ? "sit" : "up";
+      // He lands in the open stretch of street, not against a tower base: the
+      // crash shot needs asphalt behind him as well as under him.
+      bodyPos = t < 2.4 ? [0, -STREET + 40 * (1 - (t / 2.4) ** 2), 592] : [0, -STREET, 592];
       if (crashT.current >= AT.crash) {
         mode.current = "street";
         stats.scrollTo(BAND.lead + BAND.fall + 2);
@@ -359,7 +368,7 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       const u = (pos - BAND.lead) / BAND.fall + extra.current / vh(BAND.fall);
       // Asymptotic: he never reaches the street on his own.
       const alt = -STREET + 40 + (STREET - 40) * (1 - clamp(u / 0.9));
-      const z = 96 + (620 - 96) * clamp(alt === -STREET + 40 ? 1 : (96 - alt) / 96);
+      const z = 96 + (592 - 96) * clamp(alt === -STREET + 40 ? 1 : (96 - alt) / 96);
       bodyPos = [-10, alt, z];
       pose = "fall";
       const ride = rideFall(bodyPos);
@@ -425,6 +434,13 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       h.position.set(bodyPos[0], bodyPos[1], bodyPos[2]);
       h.rotation.set(0, YAW[pose] ?? Math.PI, 0);
       h.rotateX(TILT[pose] ?? 0);
+      const sq = SQUASH[pose] ?? [1, 1, 1];
+      const k = 1 - Math.exp(-16 * dt);
+      h.scale.set(
+        h.scale.x + (sq[0] - h.scale.x) * k,
+        h.scale.y + (sq[1] - h.scale.y) * k,
+        h.scale.z + (sq[2] - h.scale.z) * k
+      );
       const target = POSE(pose);
       for (const [name, group] of Object.entries(joints.current)) {
         if (!group) continue;
