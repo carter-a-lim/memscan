@@ -578,8 +578,10 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
       // The look follows him only while he is still above the parapet. Past it
       // the frame stays on the roof and the drop, so he leaves through the
       // bottom of the picture instead of dragging it down into flat deck.
-      const creep = Math.min(0.55, Math.max(0, t - RUN.tEnd)) * 1.1;
-      const watch = [RUN.x + creep * 0.2, EYE - creep * 0.18, RUN.z0 + RUN.dist - 5.0 + creep] as [number, number, number];
+      // The roof keeps moving as he goes: a slow lean out over the parapet, so
+      // the cut to the fall is a cut on motion at both ends, not just his.
+      const lean = stepOff;
+      const watch = [RUN.x + lean * 0.5, EYE - lean * 0.5, RUN.z0 + RUN.dist - 5.0 + lean * 2.4] as [number, number, number];
       const chest: [number, number, number] = [bodyX, Math.max(-1.2, bodyY + 1.1 + lift), Math.min(bodyZ, RUN.z0 + RUN.dist + 1.4)];
       return {
         pos: addDrift(watch, t),
