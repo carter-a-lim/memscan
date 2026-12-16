@@ -465,8 +465,7 @@ export function shotAt(t: number): Shot {
   // then it leaves his head as one continuous move (`handoff.ts`). The body is
   // this file's and is handed in, so the camera cannot disagree with what it is
   // riding.
-  return edgePath(time, EDGE_OPTS);
-  /* eslint-disable no-unreachable */
+  if (time < BAND.fall) return edgePath(time, EDGE_OPTS);
   // 5 — the crash: its own key table, on cosine interpolation, with the creep of
   // a held shot and the lens taking the floor.
   if (time < BAND.crash) {
