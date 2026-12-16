@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useLoader } from "@react-three/fiber";
-import { AnimationMixer, Group, Mesh, Object3D } from "three";
+import { AnimationMixer, Mesh, Object3D } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -55,7 +55,7 @@ function dress(root: Object3D): Object3D {
 }
 
 export interface CharacterApi {
-  root: Group;
+  root: Object3D;
   play: (clip: ClipName, opts?: { at?: number; speed?: number; loop?: boolean }) => void;
   /** Seconds into the clip the mixer is holding, for a capture to assert. */
   time: () => number;
@@ -132,7 +132,9 @@ export function Character({ clip = null, time, speed = 1, loop = true, yaw = 0, 
     mixer.update(delta);
   });
 
-  useEffect(() => () => mixer.stopAllAction(), [mixer]);
+  useEffect(() => () => {
+    mixer.stopAllAction();
+  }, [mixer]);
 
   return <primitive object={root} rotation-y={yaw} />;
 }

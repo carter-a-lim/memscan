@@ -29,6 +29,22 @@ import { toRaw } from "../world/toon";
  *     is invisible, and a rim is what holds him.
  */
 
+/**
+ * The same rule the city's materials obey: a value written into the beauty
+ * render target is linear, a value written to the canvas is sRGB. `Post` samples
+ * that target and converts back, so a material that forgets this step is
+ * gamma-corrected twice and comes out pale — the "washed figure" look, which
+ * reads as a lighting problem and is an arithmetic one.
+ */
+const SRGB_GLSL = /* glsl */ `
+  float srgbToLinear1(float c) {
+    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+  }
+  vec3 srgbToLinear(vec3 c) {
+    return vec3(srgbToLinear1(c.r), srgbToLinear1(c.g), srgbToLinear1(c.b));
+  }
+`;
+
 const VERTEX = /* glsl */ `
   #include <common>
   #include <skinning_pars_vertex>
@@ -40,6 +56,12 @@ const VERTEX = /* glsl */ `
   varying vec3 vViewPos;
 
   void main() {
+    // skinbase_vertex is the one that is easy to forget and impossible to see:
+    // without it boneMatX does not exist, skinnormal_vertex has nothing to
+    // multiply by, the program fails to link, and the figure draws as nothing —
+    // the ink pass still draws his silhouette from the depth pass, so the frame
+    // looks like a successful outline over an empty body.
+    #include <skinbase_vertex>
     #include <beginnormal_vertex>
     #include <skinnormal_vertex>
     #include <begin_vertex>
@@ -64,10 +86,13 @@ const FRAGMENT = /* glsl */ `
   uniform float uToneShadow;
   uniform float uCellRef;
   uniform float uPxScale;
+  uniform float uToLinear;
 
   varying vec3 vN;
   varying vec3 vL;
   varying vec3 vViewPos;
+
+  ${SRGB_GLSL}
 
   void main() {
     vec3 n = normalize(vN);
@@ -104,6 +129,7 @@ const FRAGMENT = /* glsl */ `
       col = mix(col, uRim, smoothstep(0.86, 0.995, edge) * 0.9);
     }
 
+    if (uToLinear > 0.5) col = srgbToLinear(col);
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -137,7 +163,8 @@ export function characterMass(family: "L3" | "L4", opts: { rim?: string | null }
       uToneBase: { value: TONE.base },
       uToneShadow: { value: TONE.shadow },
       uCellRef: { value: 2.9 },
-      uPxScale: { value: 1 }
+      uPxScale: { value: 1 },
+      uToLinear: { value: 0 }
     },
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
@@ -149,6 +176,7 @@ export function characterMass(family: "L3" | "L4", opts: { rim?: string | null }
   material.onBeforeRender = (renderer) => {
     const height = renderer?.domElement?.height || 900;
     material.uniforms.uPxScale.value = height / 900;
+    material.uniforms.uToLinear.value = renderer.getRenderTarget() ? 1 : 0;
   };
   return material;
 }
@@ -163,12 +191,14 @@ export function characterEmit(hex: string, opts: { scan?: boolean } = {}) {
     uniforms: {
       uColor: { value: toRaw(hex) },
       uScan: { value: opts.scan ? 1 : 0 },
-      uPxScale: { value: 1 }
+      uPxScale: { value: 1 },
+      uToLinear: { value: 0 }
     },
     vertexShader: /* glsl */ `
       #include <common>
       #include <skinning_pars_vertex>
       void main() {
+        #include <skinbase_vertex>
         #include <begin_vertex>
         #include <skinning_vertex>
         #include <project_vertex>
@@ -178,14 +208,17 @@ export function characterEmit(hex: string, opts: { scan?: boolean } = {}) {
       uniform vec3 uColor;
       uniform float uScan;
       uniform float uPxScale;
+      uniform float uToLinear;
+      ${SRGB_GLSL}
       void main() {
         vec3 col = uColor;
         // A three-pixel horizontal scan on the projection only: a line, not a
         // gradient, and at the same reference period as the halftone.
         if (uScan > 0.5) {
           float line = step(0.5, fract(gl_FragCoord.y / (3.0 * uPxScale)));
-          col *= 0.86 + 0.14 * line;
+            col *= 0.86 + 0.14 * line;
         }
+        if (uToLinear > 0.5) col = srgbToLinear(col);
         gl_FragColor = vec4(col, 1.0);
       }
     `,

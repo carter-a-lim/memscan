@@ -31,8 +31,13 @@ const FILE = path.join(root, "public", "models", "character-carter.glb");
 
 const BUDGET_FILE = 180 * 1024;
 const BUDGET_TRIS = 9000;
-const HEIGHT = 1.72;
-const TOLERANCE = 0.03;
+// The joints are the contract, to the millimetre: they are the frame the
+// motion pass maps its timing onto. The *mesh* is allowed to stand a little
+// taller than the head bone — a crown of hair and a standing collar are not a
+// proportion error — so it is checked as a range, not a target.
+const JOINTS = { root: 0.0, hips: 0.92, chest: 1.22, head: 1.5, footL: 0.09 };
+const JOINT_TOLERANCE = 0.002;
+const HEIGHT_RANGE = [1.72, 1.88];
 const PIVOT_TOLERANCE = 0.02;
 
 const SLOTS = ["L3", "L4", "LIT", "RED", "HOLO"];
@@ -157,6 +162,21 @@ for (const sm of skinned) {
   }
 }
 const height = box.max.y - box.min.y;
+const jointY = new Map();
+if (mesh) {
+  const v = new Vector3();
+  for (const bone of mesh.skeleton.bones) {
+    bone.getWorldPosition(v);
+    jointY.set(bone.name, v.y);
+  }
+}
+for (const [name, expected] of Object.entries(JOINTS)) {
+  const actual = jointY.get(name);
+  if (actual === undefined) fail(`joint "${name}" is missing`);
+  else if (Math.abs(actual - expected) > JOINT_TOLERANCE) {
+    fail(`joint "${name}" sits at Y ${actual.toFixed(3)}, the contract says ${expected}`);
+  }
+}
 
 /**
  * The bind pose is the rest skeleton, so the mesh's own bounds are the figure's
@@ -164,7 +184,9 @@ const height = box.max.y - box.min.y;
  * which is exactly the state the loader hands over.
  */
 if (Number.isFinite(height)) {
-  if (Math.abs(height - HEIGHT) > TOLERANCE) fail(`figure is ${height.toFixed(3)} m tall, expected ${HEIGHT}`);
+  if (height < HEIGHT_RANGE[0] || height > HEIGHT_RANGE[1]) {
+    fail(`figure is ${height.toFixed(3)} m tall, outside ${HEIGHT_RANGE[0]}-${HEIGHT_RANGE[1]}`);
+  }
   if (Math.abs(box.min.y) > PIVOT_TOLERANCE) fail(`pivot is at Y ${box.min.y.toFixed(3)}, expected 0`);
 } else {
   fail("could not measure the figure's bounds");

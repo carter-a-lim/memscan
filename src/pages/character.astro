@@ -1,0 +1,62 @@
+---
+import Base from "../layouts/Base.astro";
+import Preview from "../islands/character/Preview";
+---
+
+<Base
+  title="MEMSCAN — the figure"
+  description="The character on a grey set, with the site's ink and halftone running over it."
+>
+  <div id="character"><Preview client:only="react" /></div>
+</Base>
+
+<!-- `is:global` because everything inside the island is React's DOM: an Astro
+     scoped rule never matches it, and a canvas with no height is a canvas at
+     150 px in the corner of the page. -->
+<style is:global>
+  :root {
+    --set-grey: #4a4d55;
+  }
+  html,
+  body {
+    margin: 0;
+    background: var(--set-grey);
+    overflow: hidden;
+  }
+  #character,
+  .character-preview {
+    position: fixed;
+    inset: 0;
+  }
+  .character-preview canvas {
+    display: block;
+  }
+  .character-hud {
+    position: fixed;
+    left: 18px;
+    bottom: 18px;
+    z-index: 2;
+    display: flex;
+    gap: 8px;
+    font: 500 12px/1 ui-monospace, monospace;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .character-hud button {
+    appearance: none;
+    background: #23262b;
+    border: 1px solid #7b828b;
+    color: #d8dade;
+    font: inherit;
+    padding: 8px 12px;
+    cursor: pointer;
+  }
+  .character-hud button[aria-pressed="true"] {
+    background: #d8dade;
+    color: #16181c;
+  }
+  .character-hud button:focus-visible {
+    outline: 2px solid #e2e4e8;
+    outline-offset: 3px;
+  }
+</style>

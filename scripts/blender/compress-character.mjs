@@ -92,20 +92,31 @@ if (bytes.length >= before) {
 
 writeFileSync(absolute, bytes);
 
-const clips = doc.getRoot().listAnimations().map((a) => {
-  const times = a.listSamplers().map((s) => {
-    const input = s.getInput();
-    if (!input) return 0;
-    const max = input.getMax();
-    return Array.isArray(max) && typeof max[0] === "number" ? max[0] : 0;
-  });
-  const keys = a.listSamplers().reduce((n, s) => n + (s.getInput()?.getCount() ?? 0), 0);
-  return `${a.getName()} ${Math.max(0, ...times).toFixed(2)}s/${keys}k`;
-});
+let clipLine = "";
+try {
+  clipLine = doc
+    .getRoot()
+    .listAnimations()
+    .map((anim) => {
+      let seconds = 0;
+      let keys = 0;
+      for (const sampler of anim.listSamplers()) {
+        const input = sampler.getInput();
+        if (!input) continue;
+        keys += input.getCount();
+        const max = input.getMax();
+        if (Array.isArray(max) && typeof max[0] === "number") seconds = Math.max(seconds, max[0]);
+      }
+      return `${anim.getName()} ${seconds.toFixed(2)}s/${keys}k`;
+    })
+    .join(" · ");
+} catch (error) {
+  clipLine = `(clip report skipped: ${error.message})`;
+}
 
 console.log(
   `character-carter.glb ${(before / 1024).toFixed(1)} -> ${(bytes.length / 1024).toFixed(1)} KiB ` +
     `(${Math.round((1 - bytes.length / before) * 100)}% smaller, ${(bytes.length / trisAfter).toFixed(1)} B/tri)`
 );
 console.log(`  channels ${channelsBefore} -> ${channelsAfter} (${daggerDropped} scale dropped)`);
-console.log(`  clips ${clips.join(" · ")}`);
+console.log(`  clips ${clipLine}`);
