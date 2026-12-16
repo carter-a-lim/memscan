@@ -20,7 +20,7 @@ import {
 } from "three";
 import { NEON, RAMP } from "./manifest";
 import { world } from "./state";
-import { BARREL, BARREL_GLSL, LIGHT_WORLD, barrelForFov, isMassMaterial } from "./toon";
+import { BARREL, LIGHT_WORLD, barrelForFov, isMassMaterial, warpStockMaterial } from "./toon";
 
 const INK = (() => {
   const hex = RAMP.INK.base;
@@ -274,18 +274,11 @@ export function Post({ dpr = 1 }: { dpr?: number }) {
       stencilBuffer: false
     });
 
-    const normal = new MeshNormalMaterial();
-    normal.toneMapped = false;
     // The prepass has to bend with the beauty pass or the ink traces the
     // straight silhouette and detaches from the body it is supposed to hold.
     // Same snippet, same uniform object — the two stages cannot disagree.
-    normal.onBeforeCompile = (shader) => {
-      shader.uniforms.uBarrel = BARREL;
-      shader.vertexShader = `${BARREL_GLSL}\n${shader.vertexShader}`.replace(
-        "#include <project_vertex>",
-        "#include <project_vertex>\n  gl_Position = barrelProject(gl_Position);"
-      );
-    };
+    const normal = warpStockMaterial(new MeshNormalMaterial());
+    normal.toneMapped = false;
 
     const material = new ShaderMaterial({
       uniforms: {

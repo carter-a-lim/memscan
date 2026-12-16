@@ -17,6 +17,7 @@ import {
   Vector3,
   WebGLRenderer
 } from "three";
+import type { WebGLProgramParametersWithUniforms } from "three";
 import { ALT_SCALE, NEON, RAMP, SKY, VALUES } from "./manifest";
 
 /** Metres to world units, the one yardstick the whole city is measured in. */
@@ -90,6 +91,24 @@ export const BARREL = { value: 0 };
  * descent's 50° and the ceiling only through the fishbowl's 100°.
  */
 export const barrelForFov = (fov: number) => Math.max(0, Math.min(0.16, ((fov - 50) / 24) * 0.16));
+
+/**
+ * The same warp for a stock three program — `MeshBasicMaterial` on a hero's
+ * emissive slot, `MeshNormalMaterial` on the ink prepass. Those are not ours to
+ * write, so the snippet is spliced into three's own vertex stage after
+ * `<project_vertex>` and the uniform is bound by reference: one number, one
+ * object, and no bright element or outline left on the other side of the lens.
+ */
+export function warpStockMaterial<T extends Material>(material: T): T {
+  material.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
+    shader.uniforms.uBarrel = BARREL;
+    shader.vertexShader = `${BARREL_GLSL}\n${shader.vertexShader}`.replace(
+      "#include <project_vertex>",
+      "#include <project_vertex>\n  gl_Position = barrelProject(gl_Position);"
+    );
+  };
+  return material;
+}
 
 const raw = (hex: string) => {
   const r = parseInt(hex.slice(1, 3), 16) / 255;
