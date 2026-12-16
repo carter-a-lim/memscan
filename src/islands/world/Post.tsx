@@ -1,0 +1,373 @@
+import { useEffect, useMemo } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import {
+  DepthTexture,
+  HalfFloatType,
+  LinearFilter,
+  Matrix4,
+  Mesh,
+  MeshNormalMaterial,
+  NearestFilter,
+  Object3D,
+  OrthographicCamera,
+  PlaneGeometry,
+  RGBAFormat,
+  Scene,
+  ShaderMaterial,
+  Vector2,
+  Vector3,
+  WebGLRenderTarget
+} from "three";
+import { RAMP } from "./manifest";
+import { world } from "./state";
+import { LIGHT_WORLD, isMassMaterial } from "./toon";
+
+const INK = (() => {
+  const hex = RAMP.INK.base;
+  return new Vector3(
+    parseInt(hex.slice(1, 3), 16) / 255,
+    parseInt(hex.slice(3, 5), 16) / 255,
+    parseInt(hex.slice(5, 7), 16) / 255
+  );
+})();
+
+const VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+
+const FRAGMENT = /* glsl */ `
+  uniform sampler2D tBeauty;
+  uniform sampler2D tNormal;
+  uniform sampler2D tDepth;
+  uniform vec2 uRes;
+  uniform mat4 uInvProj;
+  uniform vec3 uLightView;
+  uniform float uDNear;
+  uniform float uDFar;
+  uniform vec3 uInk;
+  uniform float uInkBase;
+  uniform float uChromaPx;
+  uniform float uGrain;
+  varying vec2 vUv;
+
+  float linearToSrgb1(float c) {
+    c = clamp(c, 0.0, 1.0);
+    return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+  }
+  vec3 linearToSrgb(vec3 c) {
+    return vec3(linearToSrgb1(c.r), linearToSrgb1(c.g), linearToSrgb1(c.b));
+  }
+  float hash21(vec2 p) {
+    return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+  }
+  float rawDepth(ivec2 p) {
+    return texelFetch(tDepth, p, 0).x;
+  }
+  float linDepth(ivec2 p) {
+    float z = rawDepth(p);
+    if (z >= 0.99995) return -1.0;
+    vec2 uv = (vec2(p) + 0.5) / uRes;
+    vec4 view = uInvProj * vec4(uv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
+    return -view.z / view.w;
+  }
+  vec3 normalAt(ivec2 p) {
+    if (rawDepth(p) >= 0.99995) return vec3(0.0, 0.0, 1.0);
+    vec3 n = texelFetch(tNormal, p, 0).rgb * 2.0 - 1.0;
+    float l = length(n);
+    return l > 1e-4 ? n / l : vec3(0.0, 0.0, 1.0);
+  }
+  float bandOf(vec3 n) {
+    float d = dot(n, normalize(uLightView));
+    return d >= 0.42 ? 2.0 : (d >= 0.04 ? 1.0 : 0.0);
+  }
+
+  // Screen-space edge width: the neighbour radius is in 1440-reference pixels
+  // converted to buffer pixels, and the depth jump is normalised by the edge's
+  // own fwidth() gradient. This keeps the stroke 1.5-2.5 px at 1440 under a
+  // perspective lens at any distance or pitch.
+  float depthEdge(ivec2 p, int rp, float dc, float grad) {
+    ivec2 maxP = ivec2(uRes) - 1;
+    vec3 nc = normalAt(p);
+    float e = 0.0;
+    for (int i = 0; i < 4; i++) {
+      ivec2 o = i == 0 ? ivec2(rp, 0) : (i == 1 ? ivec2(-rp, 0) : (i == 2 ? ivec2(0, rp) : ivec2(0, -rp)));
+      ivec2 np = clamp(p + o, ivec2(0), maxP);
+      float dn = linDepth(np);
+      if (dn < 0.0) {
+        e = 1.0;
+      } else {
+        float jump = abs(dc - dn);
+        // Two coplanar masses with the same facing are a geometry seam, not a
+        // drawn break. Suppress its hairline; real silhouettes still cross a
+        // depth jump or a normal turn.
+        float same = dot(nc, normalAt(np));
+        if (same > 0.995 && jump < max(dc * 0.02, grad * float(rp) * 2.5)) continue;
+        float norm = jump / max(grad * float(rp) * 2.5, 1e-5);
+        float rel = jump / max(dc, 1e-4) / 0.06;
+        e = max(e, smoothstep(0.5, 1.0, max(norm, rel)));
+      }
+    }
+    return e;
+  }
+
+  float normalEdge(ivec2 p, int rp) {
+    ivec2 maxP = ivec2(uRes) - 1;
+    if (rawDepth(p) >= 0.99995) return 0.0;
+    vec3 nc = normalAt(p);
+    float bc = bandOf(nc);
+    float e = 0.0;
+    for (int i = 0; i < 4; i++) {
+      ivec2 o = i == 0 ? ivec2(rp, 0) : (i == 1 ? ivec2(-rp, 0) : (i == 2 ? ivec2(0, rp) : ivec2(0, -rp)));
+      ivec2 np = clamp(p + o, ivec2(0), maxP);
+      if (rawDepth(np) >= 0.99995) continue;
+      vec3 nn = normalAt(np);
+      float nd = 1.0 - dot(nc, nn);
+      float turn = smoothstep(0.35, 0.6, nd);
+      float bd = abs(bc - bandOf(nn));
+      float major = max(turn, bd > 0.5 ? 0.85 : 0.0);
+      e = max(e, major);
+    }
+    return e;
+  }
+
+  void main() {
+    ivec2 ip = clamp(ivec2(floor(gl_FragCoord.xy)), ivec2(0), ivec2(uRes) - 1);
+    vec4 beauty = texelFetch(tBeauty, ip, 0);
+    vec3 col = linearToSrgb(beauty.rgb);
+    float alpha = beauty.a;
+
+    float raw = rawDepth(ip);
+    bool geo = raw < 0.99995;
+    float dc = linDepth(ip);
+    // Unconditional derivative before any branch, so fwidth is well-defined.
+    float grad = max(fwidth(dc), max(dc, 0.0) * 0.0006);
+
+    if (geo) {
+      float refBuf = uRes.y / 900.0;
+      float maxPx = uRes.x - 1.0;
+      float t = clamp((dc - uDNear) / max(uDFar - uDNear, 1e-4), 0.0, 1.0);
+      // Explicit near > mid > far weight multiplier: 2.5 -> 2.0 -> 1.5 px.
+      float weight = t < 0.5 ? mix(1.25, 1.0, t * 2.0) : mix(1.0, 0.75, (t - 0.5) * 2.0);
+      // A low-frequency wobble keeps the stroke from reading as a ruled
+      // vector outline; the depth/normal edge still sets where the line sits.
+      float wobble =
+        sin(gl_FragCoord.x * 0.11 + gl_FragCoord.y * 0.047 + dc * 0.013) * 0.45 +
+        sin(gl_FragCoord.x * 0.031 - gl_FragCoord.y * 0.083) * 0.25;
+      float inkPx = max(1.4, uInkBase * weight + wobble);
+      int rInk = max(1, int(floor(inkPx * refBuf + 0.5)));
+      int rNorm = max(1, int(floor(inkPx * 0.5 * refBuf + 0.5)));
+      int rInkReach = max(1, int(floor((inkPx + uChromaPx) * refBuf + 0.5)));
+      int rNormReach = max(1, int(floor((inkPx * 0.5 + uChromaPx) * refBuf + 0.5)));
+      float ink = max(depthEdge(ip, rInk, dc, grad), normalEdge(ip, rNorm));
+      float reach = max(ink, max(depthEdge(ip, rInkReach, dc, grad), normalEdge(ip, rNormReach)));
+
+      // Chroma split: 2 px R/B shift on strong edge shoulders only; zero on
+      // flats and zero on the sky (geo is false there).
+      if (reach > 0.001) {
+        int shift = max(1, int(floor(uChromaPx * refBuf + 0.5)));
+        ivec2 lp = ivec2(int(clamp(float(ip.x - shift), 0.0, maxPx)), ip.y);
+        ivec2 rp = ivec2(int(clamp(float(ip.x + shift), 0.0, maxPx)), ip.y);
+        float rr = linearToSrgb1(texelFetch(tBeauty, lp, 0).r);
+        float bb = linearToSrgb1(texelFetch(tBeauty, rp, 0).b);
+        col = mix(col, vec3(rr, col.g, bb), reach);
+      }
+      col = mix(col, uInk, ink);
+    }
+
+    // Grain: +-3 levels, uniform across the frame; ink stays within 6/255.
+    float g = (hash21(floor(gl_FragCoord.xy)) - 0.5) * 2.0 * uGrain;
+    col = clamp(col + vec3(g), 0.0, 1.0);
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+function isMeshMass(mesh: Mesh): boolean {
+  const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  return mats.some((m) => isMassMaterial(m));
+}
+
+function under(obj: Object3D, root: Object3D | null): boolean {
+  if (!root) return false;
+  let p: Object3D | null = obj;
+  while (p) {
+    if (p === root) return true;
+    p = p.parent;
+  }
+  return false;
+}
+
+/**
+ * Depth-edge ink outline, chroma split and grain — one post pass for the world.
+ * Mass meshes alone are rendered into the normal/depth target, so ink lands on
+ * mass silhouettes and major interior breaks, never on sky, windows, signage or
+ * props, and never as a uniform sticker outline. All widths are in 1440-
+ * reference pixels (fwidth-normalised edges), so perspective and distance
+ * cannot distort them.
+ */
+export function Post({ dpr = 1 }: { dpr?: number }) {
+  const gl = useThree((state) => state.gl);
+  const scene = useThree((state) => state.scene);
+  const camera = useThree((state) => state.camera);
+  const size = useThree((state) => state.size);
+
+  const built = useMemo(() => {
+    const w = Math.max(1, Math.round(size.width * dpr));
+    const h = Math.max(1, Math.round(size.height * dpr));
+
+    const rtND = new WebGLRenderTarget(w, h, {
+      minFilter: NearestFilter,
+      magFilter: NearestFilter,
+      format: RGBAFormat,
+      depthBuffer: true,
+      stencilBuffer: false
+    });
+    rtND.depthTexture = new DepthTexture(w, h);
+    rtND.depthTexture.minFilter = NearestFilter;
+    rtND.depthTexture.magFilter = NearestFilter;
+
+    const rtBeauty = new WebGLRenderTarget(w, h, {
+      minFilter: LinearFilter,
+      magFilter: LinearFilter,
+      format: RGBAFormat,
+      type: HalfFloatType,
+      depthBuffer: true,
+      stencilBuffer: false
+    });
+
+    const normal = new MeshNormalMaterial();
+    normal.toneMapped = false;
+
+    const material = new ShaderMaterial({
+      uniforms: {
+        tBeauty: { value: rtBeauty.texture },
+        tNormal: { value: rtND.texture },
+        tDepth: { value: rtND.depthTexture },
+        uRes: { value: new Vector2(w, h) },
+        uInvProj: { value: new Matrix4() },
+        uLightView: { value: new Vector3() },
+        uDNear: { value: 1 },
+        uDFar: { value: 100 },
+        uInk: { value: INK.clone() },
+        uInkBase: { value: 2.0 },
+        uChromaPx: { value: 2.0 },
+        uGrain: { value: 3 / 255 }
+      },
+      vertexShader: VERTEX,
+      fragmentShader: FRAGMENT,
+      transparent: false,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false
+    });
+
+    const quad = new Mesh(new PlaneGeometry(2, 2), material);
+    quad.frustumCulled = false;
+    const quadScene = new Scene();
+    quadScene.add(quad);
+    const quadCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+    return { rtND, rtBeauty, normal, material, quad, quadScene, quadCam, w, h };
+  }, [size.width, size.height, dpr]);
+
+  useEffect(
+    () => () => {
+      built.rtND.dispose();
+      built.rtBeauty.dispose();
+      built.normal.dispose();
+      built.material.dispose();
+      built.quad.geometry.dispose();
+    },
+    [built]
+  );
+
+  useFrame(() => {
+    const meshes: Mesh[] = [];
+    scene.traverse((o) => {
+      if ((o as Mesh).isMesh) meshes.push(o as Mesh);
+    });
+    const masses = meshes.filter(isMeshMass);
+    const anyMass = masses.length > 0;
+
+    // Distance range drives the explicit near>mid>far ink weight falloff,
+    // not the projection's own scaling.
+    camera.updateMatrixWorld();
+    camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+    const v = new Vector3();
+    let dMin = Infinity;
+    let dMax = -Infinity;
+    if (anyMass) {
+      for (const mesh of masses) {
+        if (!mesh.visible) continue;
+        v.setFromMatrixPosition(mesh.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+        const d = -v.z;
+        if (d > 0) {
+          dMin = Math.min(dMin, d);
+          dMax = Math.max(dMax, d);
+        }
+      }
+    }
+    if (!Number.isFinite(dMin)) {
+      dMin = camera.near;
+      dMax = camera.far;
+    }
+    if (dMax - dMin < 1e-3) dMax = dMin + 1e-3;
+
+    const u = built.material.uniforms;
+    u.uInvProj.value.copy(camera.projectionMatrixInverse);
+    u.uLightView.value.copy(LIGHT_WORLD).transformDirection(camera.matrixWorldInverse);
+    u.uDNear.value = dMin;
+    u.uDFar.value = dMax;
+
+    // Normal/depth pass: masses only — plates, sky, heroes, windows, sign,
+    // rain and props are hidden for this pass.
+    const hidden: Mesh[] = [];
+    for (const mesh of meshes) {
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      let keep: boolean;
+      if (anyMass) {
+        keep = mats.some((m) => isMassMaterial(m));
+      } else {
+        keep =
+          !under(mesh, world.layerRoot) &&
+          !under(mesh, world.heroRoot) &&
+          mats.every((m) => m && !m.transparent && !(m as { map?: unknown }).map);
+      }
+      if (!keep && mesh.visible) {
+        mesh.visible = false;
+        hidden.push(mesh);
+      }
+    }
+    const layerVisible = world.layerRoot?.visible ?? true;
+    if (world.layerRoot) world.layerRoot.visible = false;
+
+    scene.overrideMaterial = built.normal;
+    gl.setRenderTarget(built.rtND);
+    gl.clear();
+    gl.render(scene, camera);
+    scene.overrideMaterial = null;
+    if (world.layerRoot) world.layerRoot.visible = layerVisible;
+    for (const mesh of hidden) mesh.visible = true;
+
+    // Beauty into a half-float linear target; the composite encodes sRGB once,
+    // after posterise-equivalent flat values, so ladder hexes stay exact.
+    gl.setRenderTarget(built.rtBeauty);
+    gl.clear();
+    gl.render(scene, camera);
+
+    gl.setRenderTarget(null);
+    gl.clear();
+    gl.autoClear = false;
+    gl.render(built.quadScene, built.quadCam);
+    gl.autoClear = true;
+  }, 1);
+
+  return null;
+}
+
+export const PostPass = Post;
+export const PostEdge = Post;
+export default Post;
