@@ -15,6 +15,7 @@ import { stackFallback } from "../../lib/mode";
 import { isMobile } from "./descent";
 import { ORBIT_ALT } from "./descent";
 import { Layers } from "./Layers";
+import { Blocks } from "./Blocks";
 import { Heroes, hullWidth } from "./Heroes";
 import { Rain } from "./Rain";
 import { Descent } from "../city/Descent";
@@ -40,18 +41,15 @@ class StageGuard extends Component<{ children: ReactNode }, { failed: boolean }>
 /** The world is a multiplane: an orthographic lens, cards measured in screens. */
 function OrthoLens() {
   const aspect = useThree((state) => state.size.width / state.size.height);
-  const set = useThree((state) => state.set);
+  const get = useThree((state) => state.get);
 
   useLayoutEffect(() => {
-    const camera = new OrthographicCamera(-aspect, aspect, 1, -1, 0.01, 100);
-    camera.position.set(0, ORBIT_ALT, 0);
-    camera.lookAt(0, ORBIT_ALT, -1);
-    camera.updateProjectionMatrix();
-    set({ camera });
-    world.camera = camera;
+    // The renderer own camera, configured by the canvas camera prop, so the
+    // descent drives the lens the frame is actually drawn with.
+    world.camera = get().camera;
     (window as unknown as { __world: unknown }).__world = world;
     hullWidth.value = 1.5 * (2 / window.innerHeight);
-  }, [aspect, set]);
+  }, [aspect, get]);
 
   return null;
 }
@@ -169,6 +167,7 @@ function World() {
         }}
       >
         <Layers aspect={aspect} host={layerHost} />
+        <Blocks />
         <Heroes host={heroHost} />
         <Rain aspect={aspect} />
       </group>

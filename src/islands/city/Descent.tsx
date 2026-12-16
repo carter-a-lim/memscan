@@ -153,7 +153,9 @@ export function Descent() {
       world.lagAlt[i] += (y - world.lagAlt[i]) * alpha;
     }
 
-    camera.position.set(0, y, 0);
+    const lateral = 9 * Math.min(1, Math.max(0, (y - 60) / 340));
+    camera.position.set(lateral, y, 0);
+    if (world.rig) world.rig.position.y = y;
     camera.rotation.x = -pitchAt(y);
     if (world.rig) {
       world.rig.position.y = y;

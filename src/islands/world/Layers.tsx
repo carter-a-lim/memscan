@@ -92,7 +92,9 @@ export function Layers({ aspect, host }: { aspect: number; host: RefObject<Group
       tex.anisotropy = 4;
     }
 
-    return LAYERS.map((layer, layerIndex) => {
+    const KEPT = new Set(["sky", "far"]);
+    return LAYERS.map((layer, layerIndex): Built | null => {
+      if (!KEPT.has(layer.id)) return null;
       const card = CARDS.get(layer.id)!;
       const group = new Group();
       group.position.set(0, 0, -0.1 * (LAYERS.length - layer.order));
@@ -119,7 +121,7 @@ export function Layers({ aspect, host }: { aspect: number; host: RefObject<Group
       }
 
       return { layerIndex, group, meshes, materials };
-    });
+    }).filter((item): item is Built => item !== null);
   }, [textures, geometry, aspect]);
 
   useFrame(() => {
