@@ -1,0 +1,41 @@
+---
+/**
+ * The skin gate. A capture route, not a page: the real character, drawn three
+ * ways from the fall's camera, to answer whether `figure/skin.ts` links and
+ * skins.
+ *
+ *   /skin-gate?pass=skin|plain|normal
+ */
+import SkinGate from "../islands/world/cutscene/figure/SkinGate";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MEMSCAN — skin gate</title>
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="dark" />
+  </head>
+  <body>
+    <div id="skingate"><SkinGate client:only="react" /></div>
+  </body>
+</html>
+
+<style>
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    background: #05060f;
+    overflow: hidden;
+  }
+  #skingate {
+    position: fixed;
+    inset: 0;
+  }
+  #skingate canvas {
+    display: block;
+  }
+</style>
