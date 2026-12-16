@@ -1,18 +1,23 @@
 /**
- * The avenue the fall runs down: its two frontages, and the window field on the
- * east one.
+ * The street at the foot of the tower: the windowed face he falls past, and the
+ * two blocks that make the street a slot.
  *
- * Authored in cutscene metres. The east block's west face is WALL.x — the wall
- * the camera aims 25–30° along, which is what gives the drop its speed. The
- * block is deck-high (170 m) and runs from the roof's own line down the avenue,
- * so he falls down the side of the building he jumped off, and the crash lands
- * in the street between the two frontages.
+ * The fall used to run down an avenue 451 m long, which is why it read as
+ * sideways: 89.6 m of drop against 451 m of drift is 78.7 deg off vertical. It
+ * now drops past MEMS's own south face -- the podium under the deck, 120 m wide
+ * and the full 170 m tall, already authored with `facade: true` -- and lands in
+ * the street 20 m south of it. So the wall in these frames is the tower's face at
+ * `DECK.z1`, and what this file adds is the scale that face needs at 6 m.
  *
- * The shader's own lattice is the city's (3.1 bay / 3.4 floor units, ten metres
- * a floor); a fall frame at 30 m needs the reference's cell scale to streak, so
- * the wall carries a second, finer field of window cells at 3.2 × 3.4 m in one
- * instanced call. Ledges every four cells, because a grid of flat cells reads as
- * wallpaper and a ledge passing diagonally is what a fall looks like.
+ * The shader's own lattice draws ten-metre floors, which at this distance reads
+ * as three slabs, so the face carries a second, finer field of window cells at
+ * 3.2 x 3.4 m in one instanced call, with sodium belts every four cells. Those
+ * belts are the whole read: falling past a lit grid, the cells streak upward and
+ * the belts come at him like rungs. They are horizontal for exactly that reason,
+ * where the avenue's were ledges seen edge-on and read diagonal.
+ *
+ * Two cells in nine emit, not five: with most of the face lit it read as confetti
+ * at 30 m and the figure stopped reading against it.
  */
 
 import { useLayoutEffect, useMemo, useRef } from "react";
@@ -28,10 +33,15 @@ const cellMat = mass("L3", { screen: false });
 const litA = emitter(NEON.sodium);
 const litC = emitter(NEON.cyan);
 
-const z0 = DECK.z1 - 4;
-const z1 = 588;
+/** The face's own plane, and how much of the tower it covers. */
+const FACE_Z = DECK.z1;
+const x0 = DECK.x0;
+const x1 = DECK.x1;
 const y0 = -STREET + 4;
 const y1 = -6;
+/** The two blocks flanking the street he lands in, ending at the cross-block. */
+const z0 = DECK.z1 - 4;
+const z1 = 158;
 
 /**
  * Window cells on the west face, at the reference's 3.2 × 3.4 m, in two calls:
@@ -45,13 +55,13 @@ const y1 = -6;
  * accents emit — the plum field was drawn as light and read as neither.
  */
 const CELLS = (() => {
-  const cols = Math.floor((z1 - z0) / WALL.cell.w);
+  const cols = Math.floor((x1 - x0) / WALL.cell.w);
   const rows = Math.floor((y1 - y0) / WALL.cell.h);
-  const out: Array<{ z: number; y: number; lit: number }> = [];
+  const out: Array<{ x: number; y: number; lit: number }> = [];
   for (let r = 0; r < rows; r += 1) {
     for (let c = 0; c < cols; c += 1) {
       out.push({
-        z: z0 + c * WALL.cell.w + WALL.cell.w / 2,
+        x: x0 + c * WALL.cell.w + WALL.cell.w / 2,
         y: y0 + r * WALL.cell.h + WALL.cell.h / 2,
         lit: (c * 7 + r * 13) % 9
       });
@@ -65,7 +75,7 @@ const litA_cells = CELLS.filter((c) => c.lit === 1);
 const litC_cells = CELLS.filter((c) => c.lit === 4);
 
 function Cells() {
-  const geo = useMemo(() => new BoxGeometry(0.12, WALL.cell.h * 0.62, WALL.cell.w * 0.74), []);
+  const geo = useMemo(() => new BoxGeometry(WALL.cell.w * 0.74, WALL.cell.h * 0.62, 0.12), []);
   const dark = useRef<InstancedMesh | null>(null);
   const litA_r = useRef<InstancedMesh | null>(null);
   const litC_r = useRef<InstancedMesh | null>(null);
@@ -74,7 +84,7 @@ function Cells() {
     const place = (mesh: InstancedMesh | null, items: typeof CELLS) => {
       if (!mesh) return;
       items.forEach((cell, i) => {
-        dummy.position.set(WALL.x - 0.06, cell.y, cell.z);
+        dummy.position.set(cell.x, cell.y, FACE_Z + 0.06);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
       });
@@ -103,19 +113,19 @@ const LEDGES = (() => {
   const out: Box[] = [];
   for (let y = y0 + WALL.cell.h * 4; y < y1; y += WALL.cell.h * 4) {
     out.push({
-      x: WALL.x - 0.5,
+      x: (x0 + x1) / 2,
       y,
-      z: (z0 + z1) / 2,
-      w: 1.0,
+      z: FACE_Z + 0.55,
+      w: x1 - x0,
       h: 0.34,
-      d: z1 - z0,
+      d: 1.0,
       color: NEON.sodium
     });
   }
-  // The avenue's kerb lines, so the crash has a street under it and not just a
-  // plane: the east kerb at WALL.x in metres, and the west one opposite.
+  // The street's kerb lines, so the crash has a street under it and not just a
+  // plane.
   for (const x of [WALL.x - 0.9, -WALL.x + 0.9]) {
-    out.push({ x, y: 0.09, z: 560, w: 0.5, h: 0.18, d: 120, color: VALUES.K1 });
+    out.push({ x, y: 0.09, z: 150, w: 0.5, h: 0.18, d: 40, color: VALUES.K1 });
   }
   return out;
 })();
@@ -124,17 +134,18 @@ export function Fall() {
   const items = useMemo(() => LEDGES, []);
   return (
     <group name="cutscene-fall">
-      {/* East frontage: the wall he falls beside. */}
+      {/* The street's two flanks, so the crash and the fishbowl have walls
+          either side of a 20 m slot rather than open ground. */}
       <mesh position={[WALL.x + 30, -STREET / 2, (z0 + z1) / 2]} material={block}>
         <boxGeometry args={[60, STREET, z1 - z0]} />
       </mesh>
-      <Cells />
-      <Batched items={items} />
-      {/* West frontage: the other side of the avenue, so the fall is in a canyon
-          and the street band has architecture on both flanks. */}
       <mesh position={[-50, -STREET / 2, (z0 + z1) / 2]} material={block}>
         <boxGeometry args={[60, STREET, z1 - z0]} />
       </mesh>
+      {/* The face he falls past: MEMS's own south wall, at the scale a 6 m lens
+          needs it, and its belts. */}
+      <Cells />
+      <Batched items={items} />
 
     </group>
   );

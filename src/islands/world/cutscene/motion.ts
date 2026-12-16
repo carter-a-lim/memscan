@@ -215,39 +215,93 @@ export interface CrashKey {
   look: V3;
 }
 
+/**
+ * Where the contact is, in the arena's own terms: the fall is vertical now, so
+ * this is the street at the tower's foot rather than 430 m down an avenue. Every
+ * key below is an offset from it, so if the alley moves again the beat moves with
+ * it instead of being retyped.
+ */
+const CRASH_Z = ALLEY.z - 8;
+
 /** The crash camera: it lands first, catches itself, and only then looks up. */
 const CRASH: CrashKey[] = [
-  { t: 0.0, pos: [-26, -58.2, 540], look: [0, -131.4, 600] },
-  { t: 0.7, pos: [-12, -118.2, 590], look: [0, -167.4, 614] },
-  { t: 1.4, pos: [3.4, -166.75, 582], look: [-0.4, -168.55, 592] },
-  { t: 2.4, pos: [3.5, -166.7, 582.4], look: [-0.2, -168.1, 592.6] },
-  { t: 3.4, pos: [3.6, -166.7, 582.6], look: [0, -168.6, 593] },
-  { t: 3.9, pos: [3.4, -166.65, 582.8], look: [0.4, -168.7, 593.4] },
-  { t: 4.6, pos: [3.2, -166.6, 583.2], look: [0, -168.6, 594] }
+  { t: 0.0, pos: [-26, -58.2, CRASH_Z - 52], look: [0, -131.4, CRASH_Z + 8] },
+  { t: 0.7, pos: [-12, -118.2, CRASH_Z - 2], look: [0, -167.4, CRASH_Z + 22] },
+  { t: 1.4, pos: [3.4, -166.75, CRASH_Z - 10], look: [-0.4, -168.55, CRASH_Z] },
+  { t: 2.4, pos: [3.5, -166.7, CRASH_Z - 9.6], look: [-0.2, -168.1, CRASH_Z + 0.6] },
+  { t: 3.4, pos: [3.6, -166.7, CRASH_Z - 9.4], look: [0, -168.6, CRASH_Z + 1] },
+  { t: 3.9, pos: [3.4, -166.65, CRASH_Z - 9.2], look: [0.4, -168.7, CRASH_Z + 1.4] },
+  { t: 4.6, pos: [3.2, -166.6, CRASH_Z - 8.8], look: [0, -168.6, CRASH_Z + 2] }
 ];
 
 /* ----------------------------------------------------------------- the street */
 
 /** The fishbowl and the alley, in street-relative heights: the deck is 170 up. */
-const FISHBOWL = { pos: [3.2, -STREET + 3.4, 583.2] as V3, look: [40, -74, 600] as V3, fov: 100 };
-const ALLEY_SHOT = { pos: [ALLEY.x, -STREET + 1.8, 588] as V3, look: [ALLEY.x, -STREET + 6, ALLEY.z + 22] as V3, fov: 62 };
+const FISHBOWL = { pos: [3.2, -STREET + 3.4, CRASH_Z - 8.8] as V3, look: [40, -74, CRASH_Z + 8] as V3, fov: 100 };
+const ALLEY_SHOT = {
+  pos: [ALLEY.x, -STREET + 1.8, CRASH_Z - 4] as V3,
+  look: [ALLEY.x, -STREET + 6, ALLEY.z + 22] as V3,
+  fov: 62
+};
 
 /* --------------------------------------------------------------- the fall rig */
 
-/** The fall rides him: under him and to his side, looking up at his chest. */
+/**
+ * The fall rides him: out in the street air, below and to his side, looking back
+ * at him with the face behind.
+ *
+ * The rig used to sit under and behind him in the avenue, which is why the drop
+ * read sideways: the only motion cue it had was a wall 25 m off the lens streaked
+ * diagonally by 33 m/s of drift. Now the wall is 3 m behind him and the camera
+ * looks at it, so as he drops the cells and belts streak upward past him — the
+ * fall's own direction, not a diagonal. The camera descends with him, so the
+ * figure holds his place in frame and the wall carries the motion.
+ *
+ * Height matters here as much as direction: looking slightly up from below him
+ * keeps the street out of the bottom of the frame for the whole band, and that is
+ * the shot — there is nothing to land on until he lands.
+ */
 function ride(body: V3): { pos: V3; look: V3 } {
-  return { pos: [body[0] - 5.2, body[1] - 1.7, body[2] - 2.4], look: [body[0] + 0.3, body[1] + 0.15, body[2] + 1.1] };
+  return {
+    pos: [body[0] - 4.6, body[1] - 1.8, body[2] + 5.6],
+    look: [body[0] + 0.2, body[1] + 0.15, body[2] - 0.4]
+  };
 }
 
-/** The fall's staging: from y −16.4 with drift and wobble, so it never hangs. */
+/**
+ * Where the drop starts and ends, in the arena's own terms.
+ *
+ * It ends exactly where the crash band picks him up — 40 m above the street, on
+ * the contact's own line — so the cut to the crash is a cut of angle only and
+ * never a body that jumps. The whole drop is 118 m of the wall's 170, because the
+ * crash beat owns the last 40 and always did.
+ */
+export const FALL = { y0: -11.7, y1: -STREET + 40, x0: -4.39, x1: 0, z0: 143.4, z1: CRASH_Z };
+
+/**
+ * The fall's staging: a drop past the tower's own face.
+ *
+ * The old path went 451 m down the avenue while descending 89.6 m, which is
+ * 78.7 deg off vertical — the whole reason it read as flying sideways. This one
+ * descends 140 m and travels 11 m, so its own axis is 4.5 deg off vertical, and
+ * the little that is left is the forward carry he had when he left the lip
+ * rather than an arbitrary drift. It accelerates (a drop that does not is a
+ * hover), and the wobble is a decimetre, not a metre, because a metre of lateral
+ * wobble at this speed is what a fall looks like when it is not falling.
+ */
 export function fallBody(u: number): V3 {
   const k = clamp(u);
-  const down = -16.4 - (STREET - 64 - 16.4) * Math.pow(k, 0.92);
-  const drift = k < 0.86 ? 451 * Math.pow(k / 0.86, 0.9) : 451 + (k - 0.86) * 30;
+  const down = FALL.y0 + (FALL.y1 - FALL.y0) * Math.pow(k, 1.22);
+  // The drift across to the landing line is back-loaded, so he falls beside the
+  // face rather than away from it: 1.9 m off the wall at the lip, 5.7 m at the
+  // halfway mark, 12.5 m at the contact. A fall that leaves the wall immediately
+  // has nothing to streak past it.
+  const along = FALL.z0 + (FALL.z1 - FALL.z0) * Math.pow(k, 1.5);
+  const wob = (v: number, phase: number) => Math.sin(v * 21.7 + phase) - Math.sin(phase);
   return [
-    -4.6 - drift * 0.012 + 1.05 * Math.sin(k * 19.4),
-    down + 0.34 * Math.sin(k * 21.7 + 1.1),
-    141.3 + Math.min(drift, 451)
+    FALL.x0 + (FALL.x1 - FALL.x0) * k + 0.16 * (Math.sin(k * 17.2) - 0),
+    down + 0.22 * wob(k, 1.1),
+    along
   ];
 }
 
@@ -384,7 +438,7 @@ export function shotAt(t: number): Shot {
       fov: 50,
       roll: operatorDrift(ct).roll,
       pose: ct < 2.4 ? "fall" : ct < 3.3 ? "splat" : ct < 3.9 ? "keel" : ct < 4.3 ? "sit" : "up",
-      body: ct < 2.4 ? [0, -STREET + 40 * (1 - (ct / 2.4) ** 2), 592] : [0, -STREET, 592],
+      body: ct < 2.4 ? [0, -STREET + 40 * (1 - (ct / 2.4) ** 2), CRASH_Z] : [0, -STREET, CRASH_Z],
       cut
     };
   }
@@ -410,5 +464,5 @@ export function shotAt(t: number): Shot {
     fov = FISHBOWL.fov + (ALLEY_SHOT.fov - FISHBOWL.fov) * k;
   }
   const creepIn = 2.2 * Math.max(0, u - 0.7);
-  return { pos: [pos[0], pos[1], pos[2] + creepIn], look, fov, roll: 0, pose: "up", body: [0, -STREET, 592], cut };
+  return { pos: [pos[0], pos[1], pos[2] + creepIn], look, fov, roll: 0, pose: "up", body: [0, -STREET, CRASH_Z], cut };
 }

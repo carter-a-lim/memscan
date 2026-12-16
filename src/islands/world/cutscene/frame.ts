@@ -48,8 +48,17 @@ export const SIGN = {
 /** The facade the fall runs beside: east of the avenue, deck-high and long. */
 export const WALL = { x: 20, z0: -60, z1: 760, cell: { w: 3.2, h: 3.4 } };
 
-/** The alley mouth he lands in front of, and the lit shopfront inside it. */
-export const ALLEY = { x: 0, z: 596, width: 9, depth: 60 };
+/**
+ * The alley mouth he lands in front of, and the lit shopfront inside it.
+ *
+ * It sits at the foot of the tower he jumped off, 20 m south of that face: the
+ * fall is vertical now (the Captain's call, and the measurements' — the old
+ * arena put the crash 451 m down the avenue so that the fall read sideways), so
+ * the street the crash lands in is the one at MEMS's own base and the alley
+ * comes with it. The street is a 20 m slot between the tower and the cross-block
+ * the alley is cut through, which is a canyon the fishbowl can still look up.
+ */
+export const ALLEY = { x: 0, z: 162, width: 9, depth: 60 };
 
 /**
  * Where cutscene z = 0 sits in the city: MEMS's south face, on the avenue the
