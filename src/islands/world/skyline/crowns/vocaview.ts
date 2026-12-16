@@ -91,9 +91,9 @@ export const CROWN_BOXES: CrownBox[] = [
   // The parapet, standing on the roof's own edge.
   ...edge("LIT", ROOF.hx, ROOF.hz, ROOF.top, LINE),
 
-  // The slab: its mouth (the edge a camera in front of the tower reads) and the
-  // cantilever's tip (the edge the plaza reads). Nothing else in the crown is
-  // magenta.
+  // The slab: the mouth a camera in front of the tower reads, the cantilever's
+  // tip the plaza reads, and the two flanks that give the plate its depth.
+  // Nothing else in the crown is magenta.
   bar("RED", 0, (CANOPY.y0 + CANOPY.y1) / 2, CANOPY.z0, 2 * CANOPY.hx + LIP, CANOPY.y1 - CANOPY.y0, LIP),
   bar("RED", 0, (CANOPY.y0 + CANOPY.y1) / 2, CANOPY.z1, 2 * CANOPY.hx + LIP, CANOPY.y1 - CANOPY.y0, LIP),
   bar("RED", -CANOPY.hx, (CANOPY.y0 + CANOPY.y1) / 2, (CANOPY.z0 + CANOPY.z1) / 2, LIP, CANOPY.y1 - CANOPY.y0, CANOPY.z1 - CANOPY.z0),
