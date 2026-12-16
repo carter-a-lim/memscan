@@ -212,6 +212,17 @@ const MASS_FRAGMENT = /* glsl */ `
         float lw = 1.5 * max(facFw.y, 1e-5);
         if (f.y < lw) col = band == 2.0 ? uShade : uAO;
         else if (f.y < 1.9 * lw) col = band == 2.0 ? uLight : uShade;
+      } else if (uFacadeOn > 0.5 && abs(vWorldN.y) < 0.5 && bayPxY > 0.4) {
+        // Long range. A window bay is under a pixel here, so the lattice is
+        // gone — but a far tower is not unlit, it is lit cells too small to
+        // resolve. Aggregate four bays and three floors into one cell and light
+        // it on the same fraction: the skyline still reads as thousands of
+        // lamps instead of as a silhouette.
+        vec2 coarseId = floor(facCell / vec2(4.0, 3.0));
+        float lit = hash21(coarseId);
+        if (lit > 0.74) col = uLitWarm;
+        else if (lit > 0.68) col = uLitPaper;
+        else if (lit > 0.34) col = uAO;
       }
       // Plinth and parapet belong to the mass, not to the lattice, so they
       // stand outside the bay gate: a wall without them is a slab.
@@ -349,8 +360,8 @@ export function massMaterial(family: MassFamily | "L3" | "L4" | TriBand, opts: M
       uRim: { value: opts.rim ? raw(opts.rim) : new Vector3() },
       uRimOn: { value: opts.rim ? 1 : 0 },
       uScreenOn: { value: opts.screen === false ? 0 : 1 },
-      uToneBase: { value: opts.toneBase ?? 0.9 },
-      uToneShadow: { value: opts.toneShadow ?? 0.76 },
+      uToneBase: { value: opts.toneBase ?? 0.96 },
+      uToneShadow: { value: opts.toneShadow ?? 0.9 },
       uCellRef: { value: opts.cell ?? 2.9 },
       uPxScale: { value: 1 },
       uToLinear: { value: 0 },

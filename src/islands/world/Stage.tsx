@@ -122,7 +122,7 @@ export default function WorldStage() {
           // dissolve into the night the way it dissolves into haze by day, and
           // that band is what closes the gap between the city's far edge and
           // the top of a downward-pitched frame, where nothing in view is sky.
-          scene.fog = new Fog(RAMP.S1.shade, 320, 1200);
+          scene.fog = new Fog(RAMP.S1.light, 320, 1200);
           if (gl.extensions.has("KHR_parallel_shader_compile")) {
             void gl.compileAsync(scene, camera).catch(() => undefined);
           }

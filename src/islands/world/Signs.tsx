@@ -34,7 +34,12 @@ const BOARDS: Board[] = [
   { name: "VORA", x: -11.2, y: 15.0, z: -78, w: 2.2, h: 6.4, ink: NEON.cyan, side: -1 },
   { name: "OFFMENU", x: 11.4, y: 9.4, z: -128, w: 2.4, h: 8.4, ink: NEON.acid, side: 1 },
   { name: "MUSTANG", x: -11.4, y: 11.8, z: -186, w: 2.6, h: 8.0, ink: NEON.paper, side: -1 },
-  { name: "COMPASS", x: 11.6, y: 13.4, z: -244, w: 2.4, h: 8.0, ink: NEON.cyan, side: 1 }
+  { name: "COMPASS", x: 11.6, y: 13.4, z: -244, w: 2.4, h: 8.0, ink: NEON.cyan, side: 1 },
+  // Mid-altitude boards: at 380 m the street signs are specks, and without one
+  // warm and one cool panel up here the city is one indigo field.
+  { name: "MEMS", x: 15.0, y: 26.0, z: -320, w: 9.0, h: 15.0, ink: NEON.paper, side: 1 },
+  { name: "MUSTANG MACROS", x: -17.0, y: 30.0, z: -430, w: 8.0, h: 20.0, ink: NEON.sodium, side: -1 },
+  { name: "CAMPUSCOMPASS", x: 20.0, y: 34.0, z: -560, w: 10.0, h: 22.0, ink: NEON.magenta, side: 1 }
 ];
 
 function boardTexture(name: string, ink: string): CanvasTexture {

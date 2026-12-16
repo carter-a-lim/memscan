@@ -66,7 +66,19 @@ function posterise(texture: Texture) {
   texture.needsUpdate = true;
 }
 
-const URLS = [...new Set(LAYERS.flatMap((layer) => layer.parts.map((part) => artUrl(part.plate))))];
+const KEPT_PLATES = new Set<string>([]);
+const BLANK =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+/** Only a kept layer's plates are fetched: an unmounted plate is bytes on
+ *  first load and nothing else. */
+const URLS = [
+  ...new Set(
+    LAYERS.filter((layer) => KEPT_PLATES.has(layer.id)).flatMap((layer) =>
+      layer.parts.map((part) => artUrl(part.plate))
+    )
+  )
+];
+const LOAD = URLS.length ? URLS : [BLANK];
 
 interface Built {
   layerIndex: number;
@@ -81,7 +93,7 @@ interface Built {
  * only ever move as one, so a layer cannot tear against itself.
  */
 export function Layers({ aspect, host }: { aspect: number; host: RefObject<Group | null> }) {
-  const textures = useLoader(TextureLoader, URLS);
+  const textures = useLoader(TextureLoader, LOAD);
   const geometry = useMemo(() => new PlaneGeometry(1, 1), []);
 
   const built = useMemo<Built[]>(() => {
