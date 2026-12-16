@@ -248,13 +248,18 @@ const CRASH_FALL = { y0: -STREET + 40, v0: 13.4, a: 1.36 };
 
 /** The crash camera: it lands first, catches itself, and only then looks up. */
 const CRASH: CrashKey[] = [
-  { t: 0.0, pos: [-7.5, -58.2, CRASH_Z + 9], look: [0, -131.4, CRASH_Z + 0.5] },
-  { t: 0.7, pos: [-3.4, -118.2, CRASH_Z + 9], look: [0, -167.4, CRASH_Z + 0.5] },
-  { t: 1.4, pos: [3.4, -166.75, CRASH_Z + 8], look: [-0.4, -168.55, CRASH_Z] },
-  { t: 2.4, pos: [3.5, -166.7, CRASH_Z + 8.4], look: [-0.2, -168.1, CRASH_Z + 0.6] },
-  { t: 3.4, pos: [3.6, -166.7, CRASH_Z + 8.6], look: [0, -168.6, CRASH_Z + 1] },
-  { t: 3.9, pos: [3.4, -166.65, CRASH_Z + 8.8], look: [0.4, -168.7, CRASH_Z + 1.4] },
-  { t: 4.6, pos: [3.2, -166.6, CRASH_Z + 9.2], look: [0, -168.6, CRASH_Z + 2] }
+  // Every key aims on its own x, which is the whole of the level-crash fix: a
+  // world-horizontal line - the foot of the face, the belts on it - projects
+  // horizontally only when the aim carries nothing across the wall. Yawed 23 deg
+  // off it, as these keys were, the ground line under him sat 3-5 deg off level
+  // for the whole band, and nothing in the design wants a dutch angle there.
+  { t: 0.0, pos: [-7.5, -58.2, CRASH_Z + 9], look: [-7.5, -131.4, CRASH_Z + 0.5] },
+  { t: 0.7, pos: [-3.4, -118.2, CRASH_Z + 9], look: [-3.4, -167.4, CRASH_Z + 0.5] },
+  { t: 1.4, pos: [3.4, -166.75, CRASH_Z + 8], look: [3.4, -168.55, CRASH_Z] },
+  { t: 2.4, pos: [3.5, -166.7, CRASH_Z + 8.4], look: [3.5, -168.1, CRASH_Z + 0.6] },
+  { t: 3.4, pos: [3.6, -166.7, CRASH_Z + 8.6], look: [3.6, -168.6, CRASH_Z + 1] },
+  { t: 3.9, pos: [3.4, -166.65, CRASH_Z + 8.8], look: [3.4, -168.7, CRASH_Z + 1.4] },
+  { t: 4.6, pos: [3.2, -166.6, CRASH_Z + 9.2], look: [3.2, -168.6, CRASH_Z + 2] }
 ];
 
 /* ----------------------------------------------------------------- the street */
@@ -276,17 +281,41 @@ const ALLEY_SHOT = {
 /* --------------------------------------------------------------- the fall rig */
 
 /**
- * His own eyes: at his stance, looking along the deck and tipping down as he
- * goes over the lip. The hand-off starts here, so this is a function rather than
+ * The edge: half a second of actually looking over the coping before he goes.
+ *
+ * The lip used to hold for 1.15 s with the lens looking *along* the deck 12 m
+ * ahead, and the picture said nothing about what was under him — a parapet 0.8 m
+ * below the eye and 0.2 m in front of his stance hides a 170 m drop completely.
+ * The eye has to clear the coping and tip far enough to clear it: from inside the
+ * parapet's own footprint, every ray steep enough to see down is stopped by the
+ * coping, and every ray that clears the coping is level enough to miss the drop.
+ *
+ * So the lens leans out over the edge — 0.85 m forward, 0.45 m down, which is a
+ * body leaning on a parapet — and tips to 62 deg. The coping then sits across the
+ * bottom of the frame and the drop is a wall descending out of the bottom edge.
+ * It holds there for the rest of the beat, so the look lands before he leaves.
+ *
+ * The azimuth stays on his own line: a coping and a street are world-horizontal,
+ * and anything level in this frame has to be level on screen.
+ */
+const EDGE = { t0: 8.34, t1: 8.86, lean: 0.06, drop: 0.12, pitch: 62 };
+
+/**
+ * His own eyes: at his stance along the deck, then over the coping, and with him
+ * once he is past it. The hand-off starts here, so this is a function rather than
  * a block — the camera's first frame outside his head has to be the last frame
  * inside it.
  */
-function gazeAt(body: V3, launch: number): { pos: V3; look: V3 } {
-  const eye: V3 = [body[0], body[1] + EYE, body[2]];
-  return {
-    pos: eye,
-    look: [eye[0], eye[1] - 0.35 - 1.1 * launch, eye[2] + 12]
-  };
+function gazeAt(body: V3, t: number): { pos: V3; look: V3 } {
+  const s = clamp((t - EDGE.t0) / (EDGE.t1 - EDGE.t0));
+  const e = s * s * (3 - 2 * s);
+  const eye: V3 = [body[0], body[1] + EYE - EDGE.drop * e, body[2] + EDGE.lean * e];
+  const pitch = (EDGE.pitch * Math.PI) / 180;
+  // Level until he reaches the parapet, then the drop: 1.7 deg along the deck,
+  // 62 deg over the edge, one curve with no point where the view snaps.
+  const down = 0.35 * (1 - e) + 10 * Math.sin(pitch) * e;
+  const ahead = 12 * (1 - e) + 10 * Math.cos(pitch) * e;
+  return { pos: eye, look: [eye[0], eye[1] - down, eye[2] + ahead] };
 }
 
 /**
@@ -421,7 +450,7 @@ function slerp3(a: V3, b: V3, s: number): V3 {
 
 function handShot(time: number, cut: boolean, drift: { roll: number }): Shot {
   const body = filmBody(time);
-  const eye = gazeAt(body, clamp((time - RUN.tEnd - 1.15) / 0.35));
+  const eye = gazeAt(body, time);
   if (time < RELEASE) {
     // The drift moves the whole rig, look point included. Adding it to the eye
     // alone re-aims the camera by a hundredth of a degree, which is nothing until
@@ -588,5 +617,18 @@ export function shotAt(t: number): Shot {
     fov = FISHBOWL.fov + (ALLEY_SHOT.fov - FISHBOWL.fov) * k;
   }
   const creepIn = 2.2 * Math.max(0, u - 0.7);
-  return { pos: [pos[0], pos[1], pos[2] + creepIn], look, fov, roll: 0, pose: "up", body: [0, -STREET, CRASH_Z], cut };
+  // The cut at 27.8 is a cut: he gets up during the ellipsis and is already inside
+  // the slot when the lens turns into it. Staged where the crash left him he is 17 m
+  // *behind* the lens for the whole street band - no walk can close that in 2.6 s,
+  // and the film ended on an empty alley.
+  const walk = clamp((time - BAND.crash) / SPAN.street);
+  return {
+    pos: [pos[0], pos[1], pos[2] + creepIn],
+    look,
+    fov,
+    roll: 0,
+    pose: "up",
+    body: [0, -STREET, ALLEY.z + 6 + 2 * walk],
+    cut
+  };
 }

@@ -190,6 +190,64 @@ window.__fit = async function (b64, meta) {
   }
   belts.sort((a, b) => a.yMid - b.yMid);
 
+  // Every near-horizontal edge in the frame, found as a line rather than a belt:
+  // the bare tier's level references are flat tone steps (a storey band, the foot
+  // of the face where it meets the street) and they are not sodium. A coarse
+  // Hough over slopes of +/-20 deg, then one least-squares refit on the inliers.
+  const lum = new Float32Array(W * H);
+  for (let p = 0; p < W * H; p += 1) {
+    const i = p * 4;
+    lum[p] = 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+  }
+  const pts = [];
+  for (let x = 0; x < W; x += 3) {
+    for (let y = 6; y < H - 6; y += 1) {
+      const g = Math.abs(lum[(y + 3) * W + x] - lum[(y - 3) * W + x]);
+      if (g > 6) pts.push([x, y, g]);
+    }
+  }
+  const buckets = new Map();
+  for (const [x, y, g] of pts) {
+    for (let d = -20; d <= 20; d += 0.5) {
+      const m = Math.tan((d * Math.PI) / 180);
+      const b = y - m * x;
+      const key = d + ":" + Math.round(b / 4);
+      const cur = buckets.get(key);
+      if (cur) {
+        cur.n += 1;
+        cur.w += g;
+        cur.d = d;
+        cur.b = Math.round(b / 4) * 4;
+      } else {
+        buckets.set(key, { n: 1, w: g, d, b: Math.round(b / 12) * 12 });
+      }
+    }
+  }
+  const edges = [...buckets.values()]
+    .sort((a, b) => b.w - a.w)
+    .slice(0, 6)
+    .map((c) => {
+      const m = Math.tan((c.d * Math.PI) / 180);
+      const near = pts.filter(([x, y]) => Math.abs(y - (c.b + m * x)) < 6);
+      if (near.length < 0.3 * (W / 3)) return null;
+      // Least squares on the inliers, weighted by nothing: a flat band is a step.
+      let sx = 0, sy = 0;
+      for (const [x, y] of near) { sx += x; sy += y; }
+      const mx = sx / near.length, my = sy / near.length;
+      let sxx = 0, sxy = 0, rms = 0;
+      for (const [x, y] of near) { sxx += (x - mx) ** 2; sxy += (x - mx) * (y - my); }
+      const slope = sxy / sxx;
+      for (const [x, y] of near) rms += (y - (my + slope * (x - mx))) ** 2;
+      return {
+        deg: Math.atan(-slope) * 180 / Math.PI,
+        support: near.length,
+        w: c.w,
+        rms: Math.sqrt(rms / near.length),
+        yMid: my
+      };
+    })
+    .filter(Boolean);
+
   // Where the world +x axis vanishes for this camera: every world-horizontal line
   // passes through it, so the angle a belt *must* have on screen is the angle
   // between the belt's own screen point and that point. The basis comes from the
@@ -238,7 +296,7 @@ window.__fit = async function (b64, meta) {
   const pitch = Math.asin(Math.max(-1, Math.min(1, fw[1]))) * 180 / Math.PI;
 
   return {
-    W, H, litPct: (100 * litCount) / (W * H), belts, vp, yaw, pitch, infinite,
+    W, H, litPct: (100 * litCount) / (W * H), belts, edges, vp, yaw, pitch, infinite,
     vertDeg: { centre: vertTilt(W / 2), left: vertTilt(0), right: vertTilt(W) }
   };
 };
@@ -317,6 +375,7 @@ for (const frame of [...frames].sort((a, b) => a - b)) {
       vpInfinite: res.infinite,
       vertDeg: res.vertDeg,
       belts: res.belts,
+      edges: res.edges,
       beltCount: res.belts.length,
       medianDeg: median(degs),
       minDeg: degs[0] ?? null,
@@ -327,13 +386,16 @@ for (const frame of [...frames].sort((a, b) => a - b)) {
 
   rows.push(row);
   const angles = row.belts ? row.belts.map((b) => b.deg.toFixed(2)).join(" ") : "";
+  const ed = row.edges && row.edges.length
+    ? row.edges.slice(0, 3).map((e) => `${e.deg.toFixed(2)}/${e.support}`).join(" ")
+    : "";
   console.log(
     `${String(frame).padStart(4)}  ${(row.band ?? "?")}/${row.pose ?? "?"}  ` +
       (row.measured && row.beltCount
         ? `${String(row.beltCount).padStart(2)} belts ${angles}  median ${row.medianDeg.toFixed(2)} deg  ` +
           `aim predicts ${(row.medianDeg - row.medianResidual).toFixed(2)}${row.vpInfinite ? " (vp at infinity)" : ""}  ` +
-          `yaw ${row.yawDeg.toFixed(1)}  pitch ${row.pitchDeg.toFixed(1)}`
-        : row.measured ? "no belts" : "still")
+          `yaw ${row.yawDeg.toFixed(1)}  pitch ${row.pitchDeg.toFixed(1)}  edges ${ed}`
+        : row.measured ? `no belts  edges ${ed}` : "still")
   );
 }
 
