@@ -94,8 +94,8 @@ export const SHOTS: Shot[] = [
 /** The fall rides him: parallel, level, six and a half metres out. */
 export function rideFall(body: [number, number, number]): { pos: [number, number, number]; look: [number, number, number] } {
   return {
-    pos: [body[0] - 15, body[1] + 2.5, body[2] + 6],
-    look: [body[0] + 1, body[1] + 4, body[2] + 2]
+    pos: [body[0] - 8, body[1] + 1.2, body[2] + 3],
+    look: [body[0] + 14, body[1] + 1.6, body[2] + 8]
   };
 }
 
