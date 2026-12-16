@@ -1,7 +1,8 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
-import { PlaneGeometry, ShaderMaterial } from "three";
-import { TIMING } from "./manifest";
+import { Mesh, PlaneGeometry, ShaderMaterial } from "three";
+import { ALT_SCALE, TIMING } from "./manifest";
+import { travelAt } from "./descent";
 import { world } from "./state";
 
 /**
@@ -46,7 +47,7 @@ const fragment = /* glsl */ `
       float w = 0.0010 + bi * 0.0006;
       float inX = 1.0 - smoothstep(0.0, w, abs(f - x - dx));
       float inY = step(head - len, vUv.y) * step(vUv.y, head);
-      a = max(a, inX * inY * (0.46 - bi * 0.1));
+      a = max(a, inX * inY * (0.56 - bi * 0.12));
     }
 
     float splash = 0.0;
@@ -81,20 +82,35 @@ export function Rain({ aspect }: { aspect: number }) {
     []
   );
   const geometry = useMemo(() => new PlaneGeometry(1, 1), []);
+  const plane = useRef<Mesh | null>(null);
 
   useFrame((state) => {
     const t = Math.floor(state.clock.elapsedTime * TIMING.rainFps) / TIMING.rainFps;
     material.uniforms.uT.value = t;
     material.uniforms.uRain.value = world.rain;
     material.uniforms.uSplash.value = world.alt < 40 ? 1 : 0;
+    // The quad is screen-space and it rides with the camera: the descent's
+    // ground track runs 782 units down the avenue, and a rain pane parked at the
+    // old landing is behind the camera for the whole finale.
+    // The rig rides at the camera's altitude in metres; the camera sits at that
+    // altitude in world units, so the pane has to be dropped the difference or
+    // it hangs 1.6 units over the lens and never covers a frame.
+    if (plane.current) {
+      const alt = world.alt || 2.3;
+      plane.current.position.set(0, alt * (ALT_SCALE - 1), travelAt(alt) - 0.9);
+    }
   });
 
   return (
     <mesh
+      ref={plane}
       geometry={geometry}
       material={material}
       position={[0, 0, -0.9]}
-      scale={[2 * aspect * 1.02, 2.04, 1]}
+      // Exactly the frame, at the pane's own distance: a pane 2.4x wider than
+      // the frame throws away half its columns outside the lens and the rain
+      // reads as three streaks on a dark road.
+      scale={[0.84 * aspect * 1.04, 0.88, 1]}
       renderOrder={9}
       frustumCulled={false}
     />

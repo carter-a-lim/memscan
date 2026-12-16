@@ -362,8 +362,11 @@ function holo(): Box[] {
     const a = (deg * Math.PI) / 180;
     const x = CX + Math.cos(a) * r;
     const z = CZ + Math.sin(a) * r;
-    out.push({ ...plate(x, y, z, w + 1, h + 1, VALUES.K0), ry: -a + Math.PI / 2 });
-    out.push(plate(x, y, z, w, h, ink));
+    // Both plates turn to the same bearing: a panel whose frame faces the rim
+    // and whose picture faces the plaza is a black rectangle at eye level.
+    const ry = -a + Math.PI / 2;
+    out.push({ ...plate(x, y, z, w + 1, h + 1, VALUES.K0), ry });
+    out.push({ ...plate(x, y, z, w, h, ink), ry });
   }
   return out;
 }
