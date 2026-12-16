@@ -16,6 +16,7 @@ import { isMobile } from "./descent";
 import { ORBIT_ALT } from "./descent";
 import { Layers } from "./Layers";
 import { Blocks } from "./Blocks";
+import { Sky } from "./Sky";
 import { Heroes, hullWidth } from "./Heroes";
 import { Rain } from "./Rain";
 import { Descent } from "../city/Descent";
@@ -167,6 +168,7 @@ function World() {
         }}
       >
         <Layers aspect={aspect} host={layerHost} />
+        <Sky />
         <Blocks />
         <Heroes host={heroHost} />
         <Rain aspect={aspect} />
