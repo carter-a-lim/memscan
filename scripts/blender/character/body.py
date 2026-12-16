@@ -5,6 +5,13 @@ rig's own joints, a flat coat, a flat head with no face. It exists so the six
 clips can be judged against a body of the right mass before a single fold is
 modelled, which is the order the brief asks for.
 
+A limb here is **one continuous tapered form**, not a stack of plates. An arm
+runs from the shoulder to the wrist as a single tube of many rings, and a leg
+from hip to ankle the same way; the elbow and the knee are a break in that one
+form — three rings close together with a small pinch — rather than a cap and a
+step. A joint that reads as a plate ending reads as armour. The sharp edges in
+the figure belong to the silhouette, the hair and the coat.
+
 `detail.py` adds the silhouette over this; nothing here is final except the
 proportions, which the detail pass also measures from.
 """
@@ -22,11 +29,15 @@ A = {name: {name: 1.0} for name in (
     "hairA", "hairB", "coatTail", "watch", "holo",
 )}
 
-SIDES = 8
+SIDES = 12
 # A quarter-turn phase puts a flat face to +Z (his front) and another to -Z, so
 # his silhouette is a plane and not a facet edge.
 PHASE = math.pi / SIDES
 
+# Limbs carry more sides than the torso: a limb is a single long taper, and the
+# hand-over of one flat facet to the next is what stops it reading as a pipe.
+LIMB_SIDES = 16
+LIMB_PHASE = math.pi / LIMB_SIDES
 
 def build(m: Skin) -> None:
     _torso(m)
@@ -60,10 +71,9 @@ def _torso(m: Skin) -> None:
         (1.44, 0.150, 0.086, A["chest"], (0.0, -0.006)),
     ], "L3", SIDES, PHASE)
 
-    # Deltoid caps: the shoulder is the widest thing on him and the one place a
-    # coat visibly hangs, so it gets its own wedge rather than a rounded tube.
-    for side, sx in (("L", 1.0), ("R", -1.0)):
-        m.box((sx * 0.178, 1.395, 0.0), (0.078, 0.085, 0.115), A[f"arm{side}U"], "L3", taper=0.72)
+    # The deltoid is the arm's own top rings now, not a wedge bolted on: the
+    # shoulder is where the arm tube meets the chest, so a separate block there
+    # read as a pauldron ending rather than a shoulder turning.
 
     # The sternum line: one flat plate proud of the chest, which is what the
     # halftone screen lands on and what reads at thirty metres.
@@ -75,6 +85,63 @@ def _torso(m: Skin) -> None:
 
 # -- neck and head -----------------------------------------------------------
 
+# The skull's cross-section at unit radius, as (x, z) per vertex, wound the way
+# `skin.ring` winds. Four things are baked into the table:
+#
+#   * vertices 2, 3 and 4 sit at the same depth, so the brow is one flat plane
+#     across 45% of the head's half-width. A plane, not a curve: that edge is
+#     the one the ink pass draws and the one the eye reads as a face.
+#   * 0 and 6 are the widest points and they sit just behind the cheek, which
+#     is where a skull is widest.
+#   * 7 to 13 fall away faster than an ellipse, so the occiput tapers instead of
+#     running straight back into a dome.
+HEAD_PROFILE = (
+    (0.98, 0.26), (0.80, 0.62), (0.45, 1.00), (0.00, 1.00),
+    (-0.45, 1.00), (-0.80, 0.62), (-0.98, 0.26), (-0.94, -0.34),
+    (-0.66, -0.72), (-0.32, -0.95), (0.00, -1.00), (0.32, -0.95),
+    (0.66, -0.72), (0.94, -0.34),
+)
+
+# The jaw line, per vertex: high at the gonial corner behind the ear (0 and 6)
+# and at the back of the jaw, dropping to the chin at 3. That diagonal is the
+# whole jaw read — a stack of level rings has no jaw at all.
+JAW_LINE = (1.545, 1.512, 1.497, 1.492, 1.497, 1.512, 1.545, 1.542,
+            1.532, 1.518, 1.512, 1.518, 1.532, 1.542)
+
+# The hairline: high across the forehead at 3, dropping at the temples and
+# lower again around the back, which is where a hair shell has to stop.
+HAIRLINE = (1.648, 1.653, 1.660, 1.666, 1.660, 1.653, 1.648, 1.641,
+            1.634, 1.628, 1.626, 1.628, 1.634, 1.641)
+
+# The forehead, kept between the brow and the hairline at every vertex so no
+# band ever folds over on itself at the back of the skull.
+FOREHEAD = tuple(1.620 + 0.6 * (y - 1.620) for y in HAIRLINE)
+
+
+def _head_ring(m: Skin, y, rx: float, rz: float, cz: float):
+    ys = y if isinstance(y, (list, tuple)) else [y] * len(HEAD_PROFILE)
+    return [
+        m.add((rx * ux, ys[k], cz + rz * uz), A["head"])
+        for k, (ux, uz) in enumerate(HEAD_PROFILE)
+    ]
+
+
+def _shell(m: Skin, rings, mat: str = "L3") -> None:
+    """Loft horizontal-ish rings around the skull, capped top and bottom.
+
+    Each ring is (y, rx, rz, cz) and `y` may be one height per vertex, which is
+    what lets the jaw and the hairline be lines rather than levels.
+    """
+    loops = [_head_ring(m, *ring) for ring in rings]
+    n = len(HEAD_PROFILE)
+    for a, b in zip(loops, loops[1:]):
+        for i in range(n):
+            j = (i + 1) % n
+            m.quad(a[i], a[j], b[j], b[i], mat)
+    m.face(tuple(reversed(loops[0])), mat)
+    m.face(tuple(loops[-1]), mat)
+
+
 def _neck_head(m: Skin) -> None:
     m.tube(0.0, 0.0, [
         (1.395, 0.050, 0.048, mix(A["chest"], A["neck"], 0.5)),
@@ -82,77 +149,87 @@ def _neck_head(m: Skin) -> None:
         (1.500, 0.046, 0.045, mix(A["neck"], A["head"], 0.6)),
     ], "L3", 6, PHASE)
 
-    # The skull: pointed chin, wide cheek, square crown. Anime heads read from
-    # the chin corner and the jaw plane, so the lower rings do the work and the
-    # crown only has to be broad enough to hold hair.
-    m.tube(0.0, 0.004, [
-        (1.470, 0.030, 0.036, A["head"]),
-        (1.500, 0.052, 0.056, A["head"]),
-        (1.545, 0.066, 0.070, A["head"]),
-        (1.600, 0.072, 0.076, A["head"]),
-        (1.655, 0.070, 0.074, A["head"]),
-        (1.700, 0.054, 0.058, A["head"]),
-        (1.720, 0.026, 0.030, A["head"]),
-    ], "L3", SIDES, PHASE)
-
-    # The face plane: one blank plate, no features. Carter's likeness is his,
-    # and the brief marks every identifiable feature TODO(carter) rather than
-    # inventing one; a face here would be a guess drawn in geometry.
-    m.plate([
-        (0.058, 1.605, 0.078), (-0.058, 1.605, 0.078),
-        (-0.052, 1.500, 0.070), (0.052, 1.500, 0.070),
-    ], (0.0, 0.0, 1.0), 0.008, A["head"], "L3")
+    # The head. A chin that comes to a point, a jaw line running up to the ear,
+    # a flat brow, a tapered occiput and a squared crown: the silhouette of a
+    # person's head under hair rather than a shell with a face plate on it.
+    #
+    # The face between the chin and the brow is a plane and stays blank:
+    # TODO(carter). His likeness is his to give, so no eyes, mouth or nose are
+    # invented here in geometry, and none are drawn anywhere in this file.
+    _shell(m, [
+        (1.484, 0.016, 0.015, 0.057),   # chin: a point, proud of the face plane
+        (JAW_LINE, 0.058, 0.052, 0.024),
+        (1.556, 0.063, 0.060, 0.010),   # mouth, set back under the brow so the
+        (1.594, 0.069, 0.066, 0.011),   # profile is not one flat slab
+        (1.620, 0.074, 0.072, 0.006),   # brow, and the face plane above it
+        (FOREHEAD, 0.073, 0.071, 0.006),
+        (HAIRLINE, 0.068, 0.066, 0.006),  # inset 6 mm: the hairline edge
+        (1.694, 0.060, 0.062, 0.002),   # crown, pulled back
+        (1.722, 0.032, 0.038, -0.004),  # flat top, behind the hairline
+    ])
 
 
 # -- arms --------------------------------------------------------------------
 
 def _arms(m: Skin) -> None:
+    """One tube per arm, shoulder to wrist.
+
+    The shoulder sweep widens the second ring into the deltoid and then the
+    form tapers all the way to the wrist without a single step. The elbow is
+    three rings 3 cm apart with a 2.5 mm pinch in the middle: the form narrows
+    as it turns, which reads as a joint flexing rather than as a plate ending.
+    """
     for side, sx in (("L", 1.0), ("R", -1.0)):
         u, f, h = A[f"arm{side}U"], A[f"arm{side}F"], A[f"hand{side}"]
-        x0, x1, x2 = sx * 0.19, sx * 0.202, sx * 0.208
 
-        m.tube(x0, 0.0, [
-            (1.420, 0.048, 0.048, mix(A["chest"], u, 0.5), (sx * 0.010, 0.0)),
-            (1.330, 0.044, 0.044, u, (sx * 0.010, 0.0)),
-            (1.230, 0.039, 0.039, u, (sx * 0.010, 0.0)),
-            (1.140, 0.036, 0.036, mix(u, f, 0.5), (sx * 0.010, 0.0)),
-        ], "L3", 6, PHASE)
-
-        m.tube(x1, 0.0, [
-            (1.130, 0.037, 0.037, mix(u, f, 0.5)),
-            (1.030, 0.033, 0.033, f),
-            (0.930, 0.028, 0.028, f),
-            (0.880, 0.026, 0.026, mix(f, h, 0.55)),
-        ], "L3", 6, PHASE)
+        m.tube(sx * 0.19, 0.0, [
+            (1.432, 0.046, 0.046, mix(A["chest"], u, 0.35), (sx * 0.000, 0.0)),
+            (1.380, 0.052, 0.052, mix(A["chest"], u, 0.75), (sx * 0.002, 0.0)),
+            (1.340, 0.0495, 0.0495, u, (sx * 0.003, 0.0)),
+            (1.300, 0.047, 0.047, u, (sx * 0.005, 0.0)),
+            (1.220, 0.043, 0.043, u, (sx * 0.009, 0.0)),
+            (1.160, 0.0405, 0.0405, mix(u, f, 0.30), (sx * 0.011, 0.0)),
+            (1.130, 0.0375, 0.0375, mix(u, f, 0.50), (sx * 0.012, 0.0)),
+            (1.100, 0.0395, 0.0395, mix(u, f, 0.70), (sx * 0.013, 0.0)),
+            (1.040, 0.0372, 0.0372, mix(u, f, 0.9), (sx * 0.0145, 0.0)),
+            (0.980, 0.0350, 0.0350, f, (sx * 0.016, 0.0)),
+            (0.912, 0.0318, 0.0318, f, (sx * 0.017, 0.0)),
+            (0.848, 0.0285, 0.0285, mix(f, h, 0.45), (sx * 0.018, 0.0)),
+        ], "L3", LIMB_SIDES, LIMB_PHASE, bottom=False, top=False)
 
         # Hand: a mitt, not fingers. At a third of frame height a finger is two
         # pixels and a folded mitt is a readable shape; fingers would cost
         # triangles the silhouette never returns.
-        m.box((x2, 0.800, 0.004), (0.052, 0.108, 0.062), h, "L4", taper=0.82)
+        m.box((sx * 0.208, 0.800, 0.004), (0.052, 0.108, 0.062), h, "L4", taper=0.82)
 
 
 # -- legs --------------------------------------------------------------------
 
 def _legs(m: Skin) -> None:
+    """One tube per leg, hip to ankle, with the knee as a break in the taper.
+
+    The thigh narrows into the knee, the knee pinches 2.5 mm and is nudged 2 mm
+    forward as a kneecap, and the shin carries on — one form with a crease in
+    it, no cap and no step at the joint.
+    """
     for side, sx in (("L", 1.0), ("R", -1.0)):
         t, s = A[f"leg{side}U"], A[f"leg{side}F"]
-        x = sx * 0.096
 
-        m.tube(x, 0.0, [
+        m.tube(sx * 0.096, 0.0, [
             (0.940, 0.080, 0.082, mix(A["hips"], t, 0.45)),
-            (0.840, 0.078, 0.080, t),
-            (0.700, 0.068, 0.070, t),
-            (0.560, 0.058, 0.060, t),
-            (0.510, 0.055, 0.057, mix(t, s, 0.5)),
-        ], "L3", SIDES, PHASE)
-
-        m.tube(x, 0.0, [
-            (0.500, 0.056, 0.058, mix(t, s, 0.5)),
-            (0.400, 0.050, 0.052, s, (0.0, -0.004)),
-            (0.280, 0.042, 0.044, s),
-            (0.160, 0.034, 0.036, s),
-            (0.100, 0.032, 0.034, mix(s, A[f"foot{side}"], 0.5)),
-        ], "L3", SIDES, PHASE)
+            (0.862, 0.078, 0.080, t),
+            (0.816, 0.0755, 0.0775, t),
+            (0.770, 0.073, 0.075, t),
+            (0.672, 0.066, 0.068, t),
+            (0.580, 0.060, 0.062, t),
+            (0.532, 0.0565, 0.0585, mix(t, s, 0.28)),
+            (0.500, 0.0540, 0.0560, mix(t, s, 0.50), (0.0, 0.002)),
+            (0.468, 0.0565, 0.0585, mix(t, s, 0.72), (0.0, 0.002)),
+            (0.380, 0.0530, 0.0550, s, (0.0, -0.004)),
+            (0.318, 0.0482, 0.0502, s, (0.0, -0.002)),
+            (0.260, 0.0435, 0.0455, s),
+            (0.100, 0.0335, 0.0355, mix(s, A[f"foot{side}"], 0.5)),
+        ], "L3", LIMB_SIDES, LIMB_PHASE, bottom=False, top=False)
 
 
 def _boots(m: Skin) -> None:
@@ -226,23 +303,29 @@ def _coat(m: Skin) -> None:
 # -- hair --------------------------------------------------------------------
 
 def _hair(m: Skin) -> None:
-    """A blunt cap and four locks. Flat planes with hard ends, never strands:
-    the anime read is one flat tone per lock and one line per edge."""
-    m.tube(0.0, 0.004, [
-        (1.600, 0.078, 0.082, A["head"]),
-        (1.660, 0.078, 0.082, A["head"]),
-        (1.706, 0.062, 0.066, A["head"]),
-        (1.734, 0.030, 0.034, A["head"]),
-    ], "L4", SIDES, PHASE, bottom=False)
+    """Hair that starts on the hairline, and four locks.
 
-    # Fringe: one plane across the brow with three points cut into it, tilted
-    # forward so it catches the light differently from the cap behind it.
+    The cap's bottom rim *is* the hairline ring of the skull: same curve, 8 mm
+    proud of it, so there is a hard edge where the hair ends and the forehead
+    begins instead of a blunt cap sitting on the top of a dome. Flat planes with
+    hard ends, never strands: the anime read is one flat tone per lock and one
+    line per edge.
+    """
+    _shell(m, [
+        (HAIRLINE, 0.076, 0.074, 0.004),  # rim on the hairline, proud of it
+        (1.706, 0.080, 0.080, 0.002),
+        (1.744, 0.062, 0.064, 0.000),   # still wide this high: a crown with a
+        (1.762, 0.030, 0.040, -0.004),  # corner on it, not a dome closing over
+    ], "L4")
+
+    # Fringe: one plane across the brow with three points cut into it, sitting
+    # on the face plane rather than standing off it.
     a = A["head"]
     m.plate([
-        (0.074, 1.648, 0.052), (0.074, 1.648, 0.086),
-        (0.030, 1.610, 0.096), (0.000, 1.592, 0.100),
-        (-0.030, 1.610, 0.096), (-0.074, 1.648, 0.086),
-        (-0.074, 1.648, 0.052),
+        (0.074, 1.664, 0.048), (0.074, 1.664, 0.082),
+        (0.030, 1.628, 0.090), (0.000, 1.612, 0.094),
+        (-0.030, 1.628, 0.090), (-0.074, 1.664, 0.082),
+        (-0.074, 1.664, 0.048),
     ], (0.0, 0.0, 1.0), 0.012, a, "L4")
 
     # Two long locks at the temples, on hairA so they swing with the head.

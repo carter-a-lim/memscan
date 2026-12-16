@@ -75,9 +75,32 @@ def build_mesh(m: skinmod.Skin, name: str):
         poly.use_smooth = False
     mesh.update()
     mesh.validate()
+
     ob = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(ob)
+    bpy.context.view_layer.objects.active = ob
+    ob.select_set(True)
+    orient_outward(ob)
     return ob
+
+
+def orient_outward(ob) -> None:
+    """Wind every island so its faces point out.
+
+    Four primitives in `skin.py` and one in `detail.py` each decided their own
+    winding, and they did not agree: a third of the delivered mesh faced inward.
+    Nothing errors — three culls back faces, so those surfaces simply vanish and
+    you see the inside of the far side of the body instead, which at a glance
+    looks like a solid figure with odd shading.
+
+    One pass at assembly settles it for every primitive that exists now and any
+    added later, which is cheaper than five winding conventions that have to stay
+    in agreement forever.
+    """
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.normals_make_consistent(inside=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
 
 
 def bind(m, ob, arm) -> None:

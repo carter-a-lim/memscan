@@ -211,6 +211,84 @@ def _coat(m: Skin) -> None:
         (-0.038, 0.470, -0.198), (0.038, 0.470, -0.198),
     ], (0.0, 0.0, -1.0), 0.014, mix(A["hips"], A["coatTail"], 0.75), "L4")
 
+    _hem(m)
+    _folds(m)
+
+
+# The hem's cut edge, point by point. The loft ends on one polygon; a band of
+# fabric with its own thickness, ending at a different height at every point, is
+# what gives the ink pass an edge to draw all the way round and keeps the hem
+# from being one clean polyline.
+HEM_GATE = (-0.016, 0.008, -0.022, 0.012, 0.005, -0.010, 0.018, -0.020, 0.009, -0.012, 0.014)
+
+
+def _hem_point(az: float, rx: float, rz: float, y: float, out: float) -> tuple:
+    a = math.radians(az)
+    return (math.sin(a) * (rx + out), y, math.cos(a) * (rz + out))
+
+
+def _hem(m: Skin) -> None:
+    """A band along the hem with real thickness, gated per point so the cut
+    falls at a different height at every point."""
+    weights = mix(A["hips"], A["coatTail"], 0.85)
+    count = len(COAT_ANGLES)
+    top_out, bot_out, bot_in, top_in = [], [], [], []
+    for k, az in enumerate(COAT_ANGLES):
+        rx, rz, y = COAT_HEM_RX[k], COAT_HEM_RZ[k], COAT_HEM[k]
+        top, bot = y + 0.070, y + HEM_GATE[k]
+        top_out.append(m.add(_hem_point(az, rx, rz, top, 0.006), weights))
+        bot_out.append(m.add(_hem_point(az, rx, rz, bot, 0.007), weights))
+        bot_in.append(m.add(_hem_point(az, rx, rz, bot, -0.014), weights))
+        top_in.append(m.add(_hem_point(az, rx, rz, top, -0.013), weights))
+
+    for k in range(count - 1):
+        j = k + 1
+        a = math.radians((COAT_ANGLES[k] + COAT_ANGLES[j]) * 0.5)
+        out = Vector((math.sin(a), 0.0, math.cos(a)))
+        _face(m, (top_out[k], top_out[j], bot_out[j], bot_out[k]), "L4", out)
+        _face(m, (bot_out[k], bot_out[j], bot_in[j], bot_in[k]), "L4", DOWN)
+        _face(m, (top_out[k], top_out[j], top_in[j], top_in[k]), "L4", UP)
+    for k, other in ((0, 1), (count - 1, count - 2)):
+        a0, a1 = math.radians(COAT_ANGLES[k]), math.radians(COAT_ANGLES[other])
+        tangent = Vector((math.sin(a0) - math.sin(a1), 0.0, math.cos(a0) - math.cos(a1)))
+        _face(m, (top_out[k], bot_out[k], bot_in[k], top_in[k]), "L4", tangent)
+
+
+def _skirt(i: int, t: float, u: float, out: float = 0.0) -> Vector:
+    """A point on the coat's skirt: between hem points `i` and `i+1` (`t`), and
+    between the 0.740 loop (`u` 0) and the hem (`u` 1). That is the loft's own
+    wall, so a fold can be laid on it rather than near it."""
+    az = COAT_ANGLES[i] + (COAT_ANGLES[i + 1] - COAT_ANGLES[i]) * t
+    rx = COAT_HEM_RX[i] + (COAT_HEM_RX[i + 1] - COAT_HEM_RX[i]) * t
+    rz = COAT_HEM_RZ[i] + (COAT_HEM_RZ[i + 1] - COAT_HEM_RZ[i]) * t
+    y = COAT_HEM[i] + (COAT_HEM[i + 1] - COAT_HEM[i]) * t
+    a = math.radians(az)
+    return Vector((
+        math.sin(a) * (rx + (rx - 0.218) * (u - 1.0) + out),
+        y + (y - 0.740) * (u - 1.0),
+        math.cos(a) * (rz + (rz - 0.156) * (u - 1.0) + out),
+    ))
+
+
+def _folds(m: Skin) -> None:
+    """Three shallow wedges where the fabric turns: each stands a centimetre and
+    a half proud at the hem and dies flush at the top, so it catches a different
+    tone from the skirt behind it and puts a second edge on the hem line."""
+    folds = (
+        (2, 0.28, 0.60, 0.014, 0.70),
+        (4, 0.18, 0.56, 0.017, 0.85),
+        (6, 0.40, 0.70, 0.015, 0.90),
+    )
+    for i, t0, t1, depth, tail in folds:
+        mid, span = (t0 + t1) * 0.5, (t1 - t0) * 0.5
+        a = math.radians(COAT_ANGLES[i] + (COAT_ANGLES[i + 1] - COAT_ANGLES[i]) * mid)
+        _panel(m, [
+            _skirt(i, mid - span * 0.45, 0.26, 0.002),
+            _skirt(i, mid + span * 0.45, 0.30, 0.002),
+            _skirt(i, mid + span * 1.30, 0.98, depth),
+            _skirt(i, mid - span * 1.30, 0.98, depth),
+        ], (math.sin(a), 0.0, math.cos(a)), 0.008, mix(A["hips"], A["coatTail"], tail), "L4")
+
 
 def _collar(m: Skin) -> None:
     """A standing collar: low at the throat, rising to a point behind the head.
@@ -284,74 +362,243 @@ def _chest(m: Skin) -> None:
 
 
 def _jaw(m: Skin) -> None:
-    """The jaw as two planes meeting at the chin, not an octagon that rounds off
-    the one corner an anime head is read by.
+    """The jaw as a cheek line over the skull, from the cheekbone to the chin
+    corner — an edge the ink pass can score, not an octagon that rounds off the
+    one corner an anime head is read by.
 
-    The face itself stays a blank flat plane: TODO(carter). No eye, mouth or
-    nose geometry is invented anywhere in this file.
+    The points are taken off the skull's own profile at four millimetres of
+    clearance, so this reads as a plane on the head rather than a plate floating
+    beside it. The face itself stays a blank flat plane: TODO(carter). No eye,
+    mouth or nose geometry is invented anywhere in this file.
     """
     for side, sx in (("L", 1.0), ("R", -1.0)):
         _panel(m, [
-            (sx * 0.070, 1.560, 0.020), (sx * 0.072, 1.552, -0.046),
-            (sx * 0.030, 1.472, -0.024), (sx * 0.026, 1.474, 0.038),
-        ], (sx * 0.92, -0.10, 0.18), 0.010, A["head"], "L3")
+            _skull_pt(sx * 112, 1.598, 0.003), _skull_pt(sx * 100, 1.540, 0.004),
+            _skull_pt(sx * 74, 1.492, 0.004), _skull_pt(sx * 48, 1.472, 0.004),
+        ], (sx * 0.90, -0.12, 0.26), 0.007, A["head"], "L3")
+
+
+# -- hair -------------------------------------------------------------------
+#
+# The hair is a mass of clumps, not a cap. A lock is a ribbon of flat facets
+# that lies on the skull, ends in a hard point, and is a different width, length
+# and stand-off from every other lock — so the head's silhouette is ragged and
+# the ink pass has an edge to draw on both sides of every lock.
+#
+# The skull profile here is body.py's, copied at its ring heights. body.py owns
+# the head: this table moves with it, and nothing in the hair moves the head to
+# suit itself.
+
+SKULL_RINGS = (
+    (1.470, 0.030, 0.036),
+    (1.500, 0.052, 0.056),
+    (1.545, 0.066, 0.070),
+    (1.600, 0.072, 0.076),
+    (1.655, 0.070, 0.074),
+    (1.700, 0.054, 0.058),
+    (1.720, 0.026, 0.030),
+    (1.734, 0.002, 0.002),
+)
+
+SKULL_Z = 0.004                        # the skull tubes' own forward offset
+HEAD_C = Vector((0.0, 1.575, SKULL_Z))  # what every hair facet faces away from
+CREST = 172.0                          # the whorl's azimuth, at the back of the crown
+CROWN = 1.722                          # the whorl's height
+
+
+def _skull_r(y: float) -> tuple[float, float]:
+    """The skull's radius in x and z at height `y`."""
+    for (y0, x0, z0), (y1, x1, z1) in zip(SKULL_RINGS, SKULL_RINGS[1:]):
+        if y <= y1:
+            t = 0.0 if y1 <= y0 else min(max((y - y0) / (y1 - y0), 0.0), 1.0)
+            return x0 + (x1 - x0) * t, z0 + (z1 - z0) * t
+    return SKULL_RINGS[-1][1], SKULL_RINGS[-1][2]
+
+
+def _skull_pt(az: float, y: float, lift: float = 0.0) -> Vector:
+    """A point `lift` metres off the skull at height `y`, azimuth `az` measured
+    from his front toward his left."""
+    rx, rz = _skull_r(y)
+    a = math.radians(az)
+    return Vector((math.sin(a) * (rx + lift), y, SKULL_Z + math.cos(a) * (rz + lift)))
+
+
+def _clump(m: Skin, spine, widths, thickness: float, weights, mat: str = "L4") -> None:
+    """One lock: a ribbon of flat facets over the skull that ends in a point.
+
+    The spine is the lock's centre line and `widths` its half width at each
+    station, the last zero so the lock closes to a tip. Every facet faces away
+    from the head's centre, so a lock turning over the crown breaks into facets
+    the ink pass can score, and the two long edges are a hard fold from root to
+    tip. `weights` is one dict for the whole lock, or one per station so the
+    tip can swing while the root stays on the skull.
+    """
+    pts = [Vector(p) for p in spine]
+    count = len(pts)
+    per_vert = [weights] * count if isinstance(weights, dict) else list(weights)
+
+    frames = []
+    for i, p in enumerate(pts):
+        before = pts[max(i - 1, 0)]
+        after = pts[min(i + 1, count - 1)]
+        radial = p - HEAD_C
+        normal = radial.normalized() if radial.length > 1e-6 else Vector((0.0, 1.0, 0.0))
+        side = (after - before).cross(normal)
+        if side.length < 1e-6:
+            side = normal.cross(Vector((0.0, 0.0, 1.0)))
+        frames.append((normal, side.normalized()))
+
+    half_t = thickness * 0.5
+    outer, inner = [], []
+    for i, p in enumerate(pts):
+        normal, side = frames[i]
+        w = per_vert[i]
+        if widths[i] <= 1e-5:
+            apex = m.add(p + normal * (half_t * 0.4), w)
+            outer.append([apex])
+            inner.append([apex])
+            continue
+        outer.append([
+            m.add(p + side * widths[i] + normal * half_t, w),
+            m.add(p - side * widths[i] + normal * half_t, w),
+        ])
+        inner.append([
+            m.add(p + side * widths[i] - normal * half_t, w),
+            m.add(p - side * widths[i] - normal * half_t, w),
+        ])
+
+    for i in range(count - 1):
+        side = frames[i][1]
+        mid = (frames[i][0] + frames[i + 1][0]).normalized()
+        a, c = outer[i], inner[i]
+        b, d = outer[i + 1], inner[i + 1]
+        if len(b) == 1:
+            _face(m, (a[0], a[1], b[0]), mat, mid)
+            _face(m, (c[1], c[0], d[0]), mat, -mid)
+            _face(m, (a[0], b[0], c[0]), mat, side)
+            _face(m, (a[1], c[1], b[0]), mat, -side)
+            continue
+        _face(m, (a[0], a[1], b[1], b[0]), mat, mid)
+        _face(m, (c[1], c[0], d[0], d[1]), mat, -mid)
+        _face(m, (a[0], b[0], d[0], c[0]), mat, side)
+        _face(m, (a[1], c[1], d[1], b[1]), mat, -side)
+
+    root = (pts[0] - pts[1]) if count > 1 else Vector((0.0, 1.0, 0.0))
+    _face(m, (outer[0][0], outer[0][1], inner[0][1], inner[0][0]), mat, root)
+
+
+def _fall(az: float, y: float, lift=(0.010, 0.016), steps: int = 5) -> list[Vector]:
+    """A spine from the whorl down to (`az`, `y`), standing further off the
+    skull as it goes.
+
+    The azimuth is spent inside the first third of the path, while the crown is
+    still narrow enough for that to be a twist at the whorl; the rest of the
+    lock falls at its own azimuth, which is what keeps it a lock rather than a
+    band around the head. The stand-off ramps in only toward the tip, so the
+    lock lies on the skull where it starts and lifts away where it ends.
+    """
+    out = []
+    for i in range(steps + 1):
+        t = i / steps
+        reach = min(1.0, t / 0.35)
+        out.append(_skull_pt(
+            CREST + (az - CREST) * reach,
+            CROWN + (y - CROWN) * (t ** 0.85),
+            lift[0] + (lift[1] - lift[0]) * (t ** 1.8),
+        ))
+    return out
 
 
 def _hair(m: Skin) -> None:
-    """The hair is what makes the head read. At 180 px the skull alone is
-    smaller than an open hand on the sheet, and the widest thing on him is the
-    arm line, so the hair mass is grown out past the cranium until the head is
-    a fifth of his width. Every lock ends in a corner: one flat tone, one line
-    per edge, no strands."""
+    """The hair as a mass of locks: eleven off the whorl, five across the brow
+    and two at the nape, over a scalp that only shows where a lock ends.
+
+    At 180 px the skull alone is smaller than an open hand on the sheet and the
+    widest thing on him is the arm line, so the hair is the head's mass. It is a
+    mass with points in it — every lock a different width, length and stand-off,
+    each ending in its own hard tip — rather than a shell around the skull.
+    """
     head = A["head"]
 
-    # A shell over the cap, wider than the skull in both axes and cut off hard
-    # at the top. This is the mass the halftone screen lands on at the head.
-    m.tube(0.0, 0.004, [
-        (1.548, 0.088, 0.090, head),
-        (1.612, 0.098, 0.100, head),
-        (1.686, 0.092, 0.094, head),
-        (1.742, 0.068, 0.074, head),
-        (1.786, 0.028, 0.040, head),
+    # The scalp, fifteen millimetres proud of the skull: it takes the tone
+    # between the locks so no gap in the hair is a hole through to the head, and
+    # the hairline at the brow is where the locks stop, not where a tube does.
+    m.tube(0.0, SKULL_Z, [
+        (y, _skull_r(y)[0] + lift, _skull_r(y)[1] + lift, head)
+        for y, lift in ((1.560, 0.022), (1.610, 0.028), (1.660, 0.030),
+                        (1.702, 0.026), (1.724, 0.014), (1.736, 0.0))
     ], "L4", 8, math.pi / 8, bottom=False)
 
-    # One spike swept off the back of the crown: the second hard point, and the
-    # one that gives the head a direction even when he is standing still.
-    _panel(m, [
-        (0.0, 1.714, -0.028), (0.0, 1.646, -0.088),
-        (0.0, 1.664, -0.198),
-    ], (1.0, 0.0, 0.0), 0.052, A["hairA"], "L4")
+    # (tip azimuth, tip height, half width, root lift, tip lift, thickness, bone)
+    # The lifts are the hair's volume: each lock hugs the skull at the whorl and
+    # stands two to three and a half centimetres off it by its tip, and no two
+    # neighbours stand off by the same amount — that is where the mass is read,
+    # in silhouette and along the hairline.
+    # Six locks, not eleven. Eleven narrow ones at 460 px read as a band of
+    # shards around a bare dome — the mass was in the count and not in the
+    # shape. Hair at this size is three or four big planes with points cut into
+    # their ends; the small ones only made noise.
+    locks = (
+        (66, 1.536, 0.064, 0.012, 0.030, 0.022, "hairA"),
+        (-68, 1.522, 0.060, 0.010, 0.026, 0.022, "hairA"),
+        (122, 1.474, 0.066, 0.016, 0.030, 0.024, "hairB"),
+        (-124, 1.466, 0.062, 0.014, 0.026, 0.024, "hairB"),
+    )
+    shape = (0.62, 0.95, 1.00, 0.85, 0.58, 0.0)
+    for az, tip_y, half, lift0, lift1, thick, bone in locks:
+        weights = [head if bone == "head" else mix(head, A[bone], min(1.0, (i / 5) * 2.2))
+                   for i in range(len(shape))]
+        _clump(m, _fall(az, tip_y, (lift0, lift1)),
+               [half * s for s in shape], thick, weights)
 
-    # A second, shorter point under the first: a jagged nape instead of one
-    # blade, so the hair reads as a mass with corners rather than a fin.
-    _panel(m, [
-        (0.0, 1.652, -0.078), (0.0, 1.584, -0.104),
-        (0.0, 1.596, -0.186),
-    ], (1.0, 0.0, 0.0), 0.046, A["hairB"], "L4")
+    # Two points off the crown, different heights and leanings: the top of the
+    # silhouette breaks instead of doming.
+    _clump(m, [
+        _skull_pt(160, 1.706, 0.016), Vector((0.030, 1.748, -0.062)),
+        Vector((0.044, 1.772, -0.126)),
+    ], [0.062, 0.040, 0.0], 0.022, head)
+    _clump(m, [
+        _skull_pt(-162, 1.700, 0.014), Vector((-0.026, 1.738, -0.078)),
+        Vector((-0.040, 1.752, -0.140)),
+    ], [0.056, 0.034, 0.0], 0.020, head)
 
-    # Fringe: one plane with three points cut into it, over the blank brow.
-    _panel(m, [
-        (0.094, 1.678, 0.104), (0.094, 1.600, 0.104),
-        (0.050, 1.548, 0.104), (0.020, 1.606, 0.104),
-        (-0.010, 1.566, 0.104), (-0.046, 1.612, 0.104),
-        (-0.074, 1.572, 0.104), (-0.094, 1.600, 0.104),
-        (-0.094, 1.678, 0.104),
-    ], (0.0, 0.0, 1.0), 0.014, head, "L4")
+    # The fringe is CUT INTO the shell, not hung in front of it. Five plates
+    # standing off the brow read as a crown of thorns around a bare dome; what
+    # says "hair" at any size is a mass with points taken out of its lower
+    # edge, so each point starts at the shell's own radius and only the tip
+    # comes away from it.
+    for tip_x, half, drop, out in (
+        (-0.058, 0.026, 0.030, 0.004),
+        (-0.020, 0.024, 0.044, 0.006),
+        (0.014, 0.022, 0.036, 0.004),
+        (0.046, 0.025, 0.048, 0.006),
+        (0.072, 0.020, 0.026, 0.002),
+    ):
+        root = Vector((tip_x * 0.80, 1.678, 0.010))
+        rr = _skull_r(1.678)[1] + 0.026
+        _clump(m, [
+            Vector((root.x, 1.678, rr - 0.004)),
+            Vector((tip_x * 0.94, 1.678 - drop * 0.55, rr + out)),
+            Vector((tip_x, 1.678 - drop, rr + out + 0.002)),
+        ], [half, half * 0.74, 0.0], 0.014, head)
 
-    # Sideburn locks hanging off the shell past the jaw, tapering to a point on
-    # the cheek. They widen the head where the sheet reads it, at the cheek.
-    for side, sx in (("L", 1.0), ("R", -1.0)):
-        _panel(m, [
-            (sx * 0.098, 1.660, 0.052), (sx * 0.100, 1.654, -0.052),
-            (sx * 0.076, 1.542, -0.068), (sx * 0.044, 1.462, -0.012),
-            (sx * 0.070, 1.548, 0.056),
-        ], (sx, 0.0, 0.0), 0.013, A["hairA"], "L4")
-
-    # The nape, on hairB, so the back of the head is a plane of its own.
-    _panel(m, [
-        (0.068, 1.640, -0.086), (-0.068, 1.640, -0.086),
-        (-0.044, 1.428, -0.122), (0.042, 1.428, -0.122),
-    ], (0.0, 0.06, -1.0), 0.016, A["hairB"], "L4")
+    # Two longer locks at the nape, over the collar and past it. They leave the
+    # skull, so their weight walks from head to hairB as they fall: they swing
+    # with the head in the fall instead of staying pinned to the crown.
+    _clump(m, [
+        _skull_pt(166, 1.700, 0.014), _skull_pt(172, 1.640, 0.020),
+        Vector((0.054, 1.588, -0.088)), Vector((0.046, 1.520, -0.104)),
+        Vector((0.038, 1.462, -0.112)),
+    ], [0.024, 0.030, 0.028, 0.018, 0.0], 0.018, [
+        mix(head, A["hairB"], 0.25), mix(A["hairA"], A["hairB"], 0.5),
+        A["hairB"], A["hairB"], A["hairB"],
+    ])
+    _clump(m, [
+        _skull_pt(-166, 1.696, 0.014), _skull_pt(-172, 1.636, 0.020),
+        Vector((-0.058, 1.590, -0.082)), Vector((-0.050, 1.534, -0.098)),
+    ], [0.022, 0.026, 0.022, 0.0], 0.017, [
+        mix(head, A["hairB"], 0.2), A["hairB"], A["hairB"], A["hairB"],
+    ])
 
 
 def _sleeves(m: Skin) -> None:
@@ -366,7 +613,7 @@ def _sleeves(m: Skin) -> None:
             (1.160, 0.052, 0.050, mix(upper, fore, 0.5), (sx * 0.008, 0.0)),
             (1.060, 0.048, 0.046, fore, (sx * 0.006, 0.0)),
             (0.948, 0.044, 0.042, fore, (sx * 0.004, 0.0)),
-        ], "L4", 6, math.pi / 6)
+        ], "L4", 12, math.pi / 12, bottom=False, top=False)
 
 
 def _gauntlet(m: Skin) -> None:
@@ -389,7 +636,7 @@ def _legs(m: Skin) -> None:
             (0.480, 0.066, 0.068, lower),
             (0.340, 0.060, 0.062, lower),
             (0.226, 0.056, 0.058, lower),
-        ], "L4", 8, math.pi / 8, bottom=False, top=False)
+        ], "L4", 14, math.pi / 14, bottom=False, top=False)
 
 
 def _boots(m: Skin) -> None:
@@ -403,7 +650,7 @@ def _boots(m: Skin) -> None:
             (0.120, 0.060, 0.062, mix(shin, foot, 0.3), (0.0, 0.002)),
             (0.200, 0.056, 0.058, shin),
             (0.238, 0.074, 0.076, shin),
-        ], "L4", 8, math.pi / 8)
+        ], "L4", 14, math.pi / 14)
 
         # A longer foot: heel to toe in one plane, flat on the floor.
         m.box((x, 0.026, 0.106), (0.100, 0.052, 0.220), foot, "L4", taper=0.92)
