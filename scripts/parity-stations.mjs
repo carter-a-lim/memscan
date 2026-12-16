@@ -52,6 +52,8 @@ if (!outDir) {
 }
 const label = argv.label || "capture";
 const reps = Number(argv.reps || 2);
+/** `--size WxH`; the pixel-diff region is only defined at 1440x900. */
+const [vw, vh] = (argv.size || "1440x900").split("x").map(Number);
 const STEP = 16;
 const WARM_FRAMES = 30;
 const SETTLE_FRAMES = 125;
@@ -102,7 +104,7 @@ const browser = await chromium.launch({
 const ruler = await openRuler(browser);
 
 async function capture(rep) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1 });
   const errors = [];
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
   page.on("console", (m) => {
@@ -225,7 +227,7 @@ const summary = {
   capturedAt: new Date().toISOString(),
   commit,
   url,
-  viewport: { width: 1440, height: 900, deviceScaleFactor: 1 },
+  viewport: { width: vw, height: vh, deviceScaleFactor: 1 },
   renderer: runs[0].gpu,
   clock: { pinned: "performance.now patched before boot", stepMs: STEP, warmFrames: WARM_FRAMES, settleFrames: SETTLE_FRAMES },
   region: { ...region, source: "scripts/gates.mjs (x >= round(W*0.46), 57 <= y <= H-64)" },
