@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useLoader } from "@react-three/fiber";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { BufferGeometry, Color, Euler, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -110,7 +111,12 @@ function bake(list: HeroSlot[], loaded: GLTF[]) {
 
 export function HeroModels({ slots: list = HERO_SLOTS }: { slots?: HeroSlot[] }) {
   const urls = useMemo(() => list.map((slot) => withBase(slot.file)), [list]);
-  const loaded = useLoader(GLTFLoader, urls);
+  // The compressed heroes carry EXT_meshopt_compression; the loader needs the
+  // decoder before it parses the first buffer. This is the only Meshopt wiring
+  // in the site.
+  const loaded = useLoader(GLTFLoader, urls, (loader) => {
+    loader.setMeshoptDecoder(MeshoptDecoder);
+  });
   const baked = useMemo(() => bake(list, loaded), [list, loaded]);
 
   return (
