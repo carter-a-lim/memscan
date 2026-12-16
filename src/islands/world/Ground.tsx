@@ -15,7 +15,7 @@ export function Ground() {
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -1800]}>
       <planeGeometry args={[18000, 18000]} />
-      <meshBasicMaterial color={RAMP.K1.base} toneMapped={false} side={DoubleSide} fog />
+      <meshBasicMaterial color={RAMP.K0.base} toneMapped={false} side={DoubleSide} fog />
     </mesh>
   );
 }

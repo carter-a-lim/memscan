@@ -92,7 +92,9 @@ export function Layers({ aspect, host }: { aspect: number; host: RefObject<Group
       tex.anisotropy = 4;
     }
 
-    const KEPT = new Set(["sky", "far"]);
+    // The painted plates were a sunset sky and a daylight skyline: the night
+    // register is geometry, so no plate ships in front of it.
+    const KEPT = new Set<string>([]);
     return LAYERS.map((layer, layerIndex): Built | null => {
       if (!KEPT.has(layer.id)) return null;
       const card = CARDS.get(layer.id)!;

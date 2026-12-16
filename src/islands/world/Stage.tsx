@@ -62,8 +62,12 @@ function FogDrive() {
     if (!fog) return;
     const alt = Math.max(2, world.alt || 2);
     const t = Math.min(1, Math.max(0, Math.log(alt / 380) / Math.log(2000 / 380)));
-    fog.near = 300 + 100 * t;
-    fog.far = 800 + 900 * t;
+    // The haze is city glow, not daylight: it stays close at the altitude the
+    // city is read from, and lifts off further down so a canyon recedes into
+    // silhouettes instead of ending in a flat wall of colour.
+    const low = 1 - Math.min(1, Math.max(0, Math.log(alt / 30) / Math.log(300 / 30)));
+    fog.near = 320 + 80 * t;
+    fog.far = (800 + 900 * t) + 700 * low;
   });
   return null;
 }
@@ -106,10 +110,11 @@ export default function WorldStage() {
         gl={{ antialias: true, alpha: true, stencil: false, depth: true, powerPreference: "high-performance" }}
         onCreated={({ gl, scene, camera }) => {
           gl.setClearColor(0x000000, 0);
-          // Magenta aerial perspective from the palette's own mid rung: it is
-          // what closes the gap between the city's far edge and the top of a
-          // downward-pitched frame, where nothing in view is sky.
-          scene.fog = new Fog(RAMP.S1.base, 300, 1200);
+          // Aerial perspective in the sky's own mid field: the far city has to
+          // dissolve into the night the way it dissolves into haze by day, and
+          // that band is what closes the gap between the city's far edge and
+          // the top of a downward-pitched frame, where nothing in view is sky.
+          scene.fog = new Fog(RAMP.S1.shade, 320, 1200);
           if (gl.extensions.has("KHR_parallel_shader_compile")) {
             void gl.compileAsync(scene, camera).catch(() => undefined);
           }

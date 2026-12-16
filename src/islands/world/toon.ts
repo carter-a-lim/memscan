@@ -13,10 +13,15 @@ import {
   RGBAFormat,
   Scene,
   ShaderMaterial,
+  Vector2,
   Vector3,
   WebGLRenderer
 } from "three";
-import { NEON, RAMP, VALUES } from "./manifest";
+import { ALT_SCALE, NEON, RAMP, VALUES } from "./manifest";
+
+/** Metres to world units, the one yardstick the whole city is measured in. */
+const BAY_UNITS = 4.2 * ALT_SCALE;
+const FLOOR_UNITS = 3.8 * ALT_SCALE;
 
 export type TriBand = [string, string, string];
 export type MassFamily = "rust" | "violet";
@@ -58,12 +63,16 @@ const MASS_VERTEX = /* glsl */ `
   varying vec3 vN;
   varying vec3 vL;
   varying float vWorldY;
+  varying vec3 vWorldPos;
+  varying vec3 vWorldN;
   varying float vFogDepth;
   void main() {
     vN = normalize(normalMatrix * normal);
     vL = normalize((viewMatrix * vec4(uLightWorld, 0.0)).xyz);
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldY = wp.y;
+    vWorldPos = wp.xyz;
+    vWorldN = normalize(mat3(modelMatrix) * normal);
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vFogDepth = -mv.z;
     gl_Position = projectionMatrix * mv;
@@ -76,6 +85,8 @@ const MASS_FRAGMENT = /* glsl */ `
   uniform vec3 uLight;
   uniform vec3 uAO;
   uniform vec3 uInk;
+  uniform vec3 uScreen;
+  uniform vec3 uOff;
   uniform vec3 uRim;
   uniform float uRimOn;
   uniform float uScreenOn;
@@ -92,15 +103,36 @@ const MASS_FRAGMENT = /* glsl */ `
   uniform float uFogNear;
   uniform float uFogFar;
   uniform float uFogOn;
+  uniform float uFacadeOn;
+  uniform vec2 uBay;
+  uniform vec3 uPane;
+  uniform float uPlinth;
+  uniform float uParapet;
+  uniform vec3 uLitWarm;
+  uniform vec3 uLitPaper;
+  uniform float uWinTone;
   varying vec3 vN;
   varying vec3 vL;
   varying float vWorldY;
+  varying vec3 vWorldPos;
+  varying vec3 vWorldN;
   varying float vFogDepth;
   ${SRGB_GLSL}
+
+  float hash21(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+  }
   void main() {
     vec3 n = normalize(vN);
     vec3 L = normalize(vL);
     float d = dot(n, L);
+
+    // Facade lattice coordinates, computed for every pixel before any branch:
+    // a derivative taken inside one is undefined, and the whole grid depends
+    // on knowing how big a bay is in pixels.
+    float uAx = abs(vWorldN.x) > abs(vWorldN.z) ? vWorldPos.z : vWorldPos.x;
+    vec2 facCell = vec2(uAx, vWorldPos.y) / uBay;
+    vec2 facFw = max(fwidth(facCell), vec2(1e-5));
 
     // Hard terminator: three flat steps of the RAMP triple, never smoothed.
     // Art direction beats physics here. The roof is the light step, the
@@ -116,7 +148,9 @@ const MASS_FRAGMENT = /* glsl */ `
     vec3 col = band == 2.0 ? uLight : (band == 1.0 ? uBase : uShade);
 
     // Screen-space Ben-Day: cell fixed in 1440-reference pixels so distance
-    // cannot change the period. Shadow heavy, base light, lit face clean.
+    // cannot change the period. At night a face is nearly black, so a screen
+    // mixed toward ink would be invisible: the dots are the mound's own light
+    // step instead, the bounce of the city glow, and the lit face stays clean.
     float dotMask = 0.0;
     if (uScreenOn > 0.5 && band < 1.5) {
       float tone = band == 1.0 ? uToneBase : uToneShadow;
@@ -129,7 +163,56 @@ const MASS_FRAGMENT = /* glsl */ `
       float aa = 0.3 / cell;
       dotMask = 1.0 - smoothstep(r - aa, r + aa, dist);
     }
-    col = mix(col, uInk, dotMask);
+    col = mix(col, uScreen, dotMask);
+
+    // Facade lattice — the buildings are inhabited.
+    //
+    // Windows sit on a 3.1 m bay / 3.4 m floor lattice in world space, so every
+    // mass in the city agrees on where a floor is and the grid foreshortens
+    // with the wall instead of swimming with the camera. A bay has to be three
+    // reference pixels before the lattice draws at all: below that it is noise,
+    // not detail, and a wall of noise at 1440 is worse than a bare wall.
+    if (uFacadeOn > 0.5 && abs(vWorldN.y) < 0.5) {
+      float bayPxX = 1.0 / max(facFw.x * uPxScale, 1e-6);
+      float bayPxY = 1.0 / max(facFw.y * uPxScale, 1e-6);
+      if (bayPxY >= 3.0) {
+        vec2 f = fract(facCell);
+        vec2 id = floor(facCell);
+        float r = hash21(id);
+        // A wall seen down its own length compresses horizontally until a bay
+        // is under three pixels; the columns then merge into one opening per
+        // floor, and the lamp is dropped, because a lit band across a facade is
+        // a wash. The bands and slabs alone still read as a receding wall.
+        bool columns = bayPxX >= 3.0;
+        float inX = columns
+          ? step(uPane.x, f.x) * step(f.x, 1.0 - uPane.x)
+          : 1.0;
+        float inY = step(uPane.y, f.y) * step(f.y, 1.0 - uPane.z);
+        float win = inX * inY;
+        // Night: an opening is black until something in the room is on. A
+        // third of them are, mostly warm sodium with a few paper-white, which
+        // makes the window grid the frame's light source instead of its
+        // texture.
+        vec3 glass = r < 0.60 ? uOff : uAO;
+        if (columns) {
+          if (r > 0.90) glass = uLitPaper;
+          else if (r > 0.62) glass = uLitWarm;
+        } else if (hash21(vec2(id.y, 7.0)) < 0.6) {
+          glass = uOff;
+        }
+        col = mix(col, glass, win);
+
+        // The floor slab: 1.5 reference pixels of shade, with the slab's lit
+        // edge under it. Two hard steps, no blend.
+        float lw = 1.5 * max(facFw.y, 1e-5);
+        if (f.y < lw) col = band == 2.0 ? uShade : uAO;
+        else if (f.y < 1.9 * lw) col = band == 2.0 ? uLight : uShade;
+      }
+      // Plinth and parapet belong to the mass, not to the lattice, so they
+      // stand outside the bay gate: a wall without them is a slab.
+      if (vWorldPos.y < uPlinth) col = band == 2.0 ? uShade : uAO;
+      if (band > 0.5 && vWorldPos.y > uObjMinY + uObjHeight - uParapet) col = uLight;
+    }
 
     // Flat AO at the object's contact plane: a hard screen-space band at the
     // bottom of the mass, independent of world units or distance.
@@ -171,6 +254,8 @@ export interface MassOptions {
   aoPx?: number;
   rim?: string | null;
   cell?: number;
+  /** Windows, floor slabs, plinth and parapet. Off for deliberate slabs. */
+  facade?: boolean;
 }
 
 /** Resolve a family name or RAMP triple to its authoritative ladder steps. */
@@ -254,6 +339,8 @@ export function massMaterial(family: MassFamily | "L3" | "L4" | TriBand, opts: M
       uLight: { value: raw(steps.light) },
       uAO: { value: raw(steps.ao) },
       uInk: { value: raw(RAMP.INK.base) },
+      uScreen: { value: raw(steps.light) },
+      uOff: { value: raw(VALUES.K0) },
       uRim: { value: opts.rim ? raw(opts.rim) : new Vector3() },
       uRimOn: { value: opts.rim ? 1 : 0 },
       uScreenOn: { value: opts.screen === false ? 0 : 1 },
@@ -269,7 +356,14 @@ export function massMaterial(family: MassFamily | "L3" | "L4" | TriBand, opts: M
       uFogColor: { value: raw(RAMP.S1.base) },
       uFogNear: { value: 400 },
       uFogFar: { value: 1700 },
-      uFogOn: { value: 0 }
+      uFogOn: { value: 0 },
+      uFacadeOn: { value: opts.facade === false ? 0 : 1 },
+      uBay: { value: new Vector2(BAY_UNITS, FLOOR_UNITS) },
+      uPane: { value: new Vector3(0.28, 0.22, 0.26) },
+      uPlinth: { value: 3.9 * ALT_SCALE },
+      uParapet: { value: 0.55 },
+      uLitWarm: { value: raw(NEON.sodium) },
+      uLitPaper: { value: raw(NEON.paper) }
     },
     vertexShader: MASS_VERTEX,
     fragmentShader: MASS_FRAGMENT,

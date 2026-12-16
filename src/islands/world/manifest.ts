@@ -14,37 +14,43 @@
 
 export const PLATE_ASPECT = 1.6;
 
-/** The eight values from the spec §1. Nothing else is allowed in the render. */
+/**
+ * The night ladder. Eight bases, nothing else in the render: a sun-down city
+ * where the darkest thing is the sky and the brightest thing is a lamp.
+ */
 export const VALUES = {
-  /** The three nearest planes share this and are separated by rims and overlap. */
-  K0: "#05020A",
-  /** The half-step a near mass sits on, so black has somewhere to sit. */
-  K1: "#0B0714",
-  L3: "#8A3A1C",
-  L4: "#3B3A6E",
-  S0: "#2A2470",
-  S1: "#C0368A",
-  S2: "#F2A23C"
+  /** Night void: the sky's zenith, the street, the gap behind a mass. */
+  K0: "#05060F",
+  /** One step up, so near black has somewhere to sit. */
+  K1: "#0B0A16",
+  /** Plum mass family. */
+  L3: "#241733",
+  /** Indigo mass family. */
+  L4: "#1A1F3C",
+  /** Sky, zenith. */
+  S0: "#05060F",
+  /** Sky, the mid field the fog uses and the far city dissolves into. */
+  S1: "#1A1233",
+  /** Sky, the smog band sitting on the horizon. */
+  S2: "#3B1B3F"
 } as const;
 
-
 /**
- * The cel ramp. The eight VALUES are bases, not the whole palette: each base
- * carries a light step and a shadow step, derived at a fixed ratio and written
- * out here so the gates can be checked against an explicit ladder. The
- * terminator is hard — a face is one step or another, never in between.
- *
- * Key: upper-left, 35 deg above the horizon, held across every station.
+ * The cel ramp. Eight bases, each carrying a light step for faces that catch
+ * the city's own glow and a shade step for those that do not. The terminator
+ * is hard — a face is one step or another, never in between. Nothing on this
+ * ladder is brighter than a lit window: the lightest mass face is L* 21,
+ * against a sodium window at L* 82.
  */
 export const RAMP = {
-  K0: { light: "#0A0612", base: "#05020A", shade: "#020106", ao: "#000000" },
-  K1: { light: "#120C1F", base: "#0B0714", shade: "#06040A", ao: "#030108" },
-  L3: { light: "#C25A2E", base: "#8A3A1C", shade: "#4E1F0E", ao: "#2A1007" },
-  L4: { light: "#5A58A0", base: "#3B3A6E", shade: "#22213F", ao: "#131228" },
-  S0: { light: "#3A3395", base: "#2A2470", shade: "#1C184C", ao: "#120F33" },
-  S1: { light: "#D9549F", base: "#C0368A", shade: "#8C2663", ao: "#5E1942" },
-  S2: { light: "#FFBE62", base: "#F2A23C", shade: "#C07A28", ao: "#8A561C" },
-  INK: { light: "#120712", base: "#120712", shade: "#120712", ao: "#120712" }
+  K0: { light: "#0C0E1C", base: "#05060F", shade: "#020308", ao: "#000000" },
+  K1: { light: "#141327", base: "#0B0A16", shade: "#060510", ao: "#030208" },
+  L3: { light: "#46305A", base: "#241733", shade: "#140C1E", ao: "#0A0610" },
+  L4: { light: "#354272", base: "#1A1F3C", shade: "#0E1124", ao: "#070916" },
+  S0: { light: "#0A0C1C", base: "#05060F", shade: "#020309", ao: "#000000" },
+  S1: { light: "#2A1D4C", base: "#1A1233", shade: "#100B20", ao: "#080514" },
+  S2: { light: "#54275A", base: "#3B1B3F", shade: "#2A1230", ao: "#1A0B1E" },
+  INK: { light: "#06050C", base: "#06050C", shade: "#06050C", ao: "#06050C" }
 } as const;
 
 export const NEON = {

@@ -18,7 +18,7 @@ import {
   Vector3,
   WebGLRenderTarget
 } from "three";
-import { RAMP } from "./manifest";
+import { NEON, RAMP } from "./manifest";
 import { world } from "./state";
 import { LIGHT_WORLD, isMassMaterial } from "./toon";
 
@@ -30,6 +30,12 @@ const INK = (() => {
     parseInt(hex.slice(5, 7), 16) / 255
   );
 })();
+
+const SRGB = (hex: string) => [
+  parseInt(hex.slice(1, 3), 16) / 255,
+  parseInt(hex.slice(3, 5), 16) / 255,
+  parseInt(hex.slice(5, 7), 16) / 255
+];
 
 const VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -52,6 +58,8 @@ const FRAGMENT = /* glsl */ `
   uniform float uInkBase;
   uniform float uChromaPx;
   uniform float uGrain;
+  uniform vec3 uRim;
+  uniform float uHaze;
   varying vec2 vUv;
 
   float linearToSrgb1(float c) {
@@ -148,6 +156,19 @@ const FRAGMENT = /* glsl */ `
 
     if (geo) {
       float refBuf = uRes.y / 900.0;
+
+      // Neon rim. A black outline on a black mass is nothing, so a silhouette
+      // against the night is held by a line of the city's own glow: every mass
+      // edge with sky, or the haze the far city dissolves into, above it gets a
+      // two-pixel rim. It is a line, never a wash.
+      int rimReach = max(1, int(floor(2.0 * refBuf + 0.5)));
+      float skyAbove = 0.0;
+      for (int k = 1; k <= 3; k++) {
+        ivec2 q = ip + ivec2(0, k);
+        float dq = rawDepth(q) >= 0.99995 ? uHaze + 1.0 : linDepth(q);
+        if (dq > uHaze && k <= rimReach) skyAbove = 1.0;
+      }
+
       float maxPx = uRes.x - 1.0;
       float t = clamp((dc - uDNear) / max(uDFar - uDNear, 1e-4), 0.0, 1.0);
       // Explicit near > mid > far weight multiplier: 2.5 -> 2.0 -> 1.5 px.
@@ -175,6 +196,8 @@ const FRAGMENT = /* glsl */ `
         float bb = linearToSrgb1(texelFetch(tBeauty, rp, 0).b);
         col = mix(col, vec3(rr, col.g, bb), reach);
       }
+      // The rim sits under the ink so an edge still reads as a drawn line.
+      col = mix(col, uRim, skyAbove);
       col = mix(col, uInk, ink);
     }
 
@@ -251,10 +274,12 @@ export function Post({ dpr = 1 }: { dpr?: number }) {
         uLightView: { value: new Vector3() },
         uDNear: { value: 1 },
         uDFar: { value: 100 },
+        uHaze: { value: 1400 },
         uInk: { value: INK.clone() },
         uInkBase: { value: 2.0 },
         uChromaPx: { value: 2.0 },
-        uGrain: { value: 3 / 255 }
+        uGrain: { value: 3 / 255 },
+        uRim: { value: new Vector3(...SRGB(NEON.cyan)) }
       },
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
@@ -321,6 +346,8 @@ export function Post({ dpr = 1 }: { dpr?: number }) {
     u.uLightView.value.copy(LIGHT_WORLD).transformDirection(camera.matrixWorldInverse);
     u.uDNear.value = dMin;
     u.uDFar.value = dMax;
+    const fog = scene.fog as { far?: number } | null;
+    u.uHaze.value = typeof fog?.far === "number" ? fog.far * 0.88 : 1e9;
 
     // Normal/depth pass: masses only — plates, sky, heroes, windows, sign,
     // rain and props are hidden for this pass.
