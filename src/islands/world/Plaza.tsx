@@ -14,6 +14,7 @@ import {
   Vector3
 } from "three";
 import { Batched, type Box } from "./batch";
+import { Avs } from "./Avs";
 import { Halos, Landmark, Splash, WallWash } from "./Halos";
 import { massMaterial } from "./toon";
 import { NEON, PLAZA, RAMP, VALUES, mixHex } from "./manifest";
@@ -159,7 +160,8 @@ function glow(): Box[] {
     const x = CX + Math.cos(a) * (ROAD_OUT - 0.6);
     const z = CZ + Math.sin(a) * (ROAD_OUT - 0.6);
     out.push({ x, y: DECK + 1.3, z, w: 0.18, h: 2.4, d: 0.18, color: RAMP.L4.light });
-    out.push({ x, y: DECK + 2.6, z, w: 0.55, h: 0.22, d: 0.55, color: NEON.sodium });
+    out.push({ x, y: DECK + 2.6, z, w: 0.62, h: 0.12, d: 0.62, color: RAMP.L4.shade });
+    out.push({ x, y: DECK + 2.52, z, w: 0.48, h: 0.1, d: 0.48, color: NEON.sodium });
   }
   // Avenue lamps: one every twenty metres down the approach, sodium heads on
   // paper stems, so the eye has a rhythm to travel on into the ring.
@@ -174,7 +176,14 @@ function glow(): Box[] {
         d: 0.1,
         color: mixHex(NEON.paper, RAMP.L3.base, 0.4)
       });
-      out.push({ x: CX + side * (BLVD + 0.7), y: DECK + 3.25, z: CZ + r, w: 0.34, h: 0.16, d: 0.34, color: NEON.sodium });
+      // The standard ends in a fixture, not in nothing: an arm over the road, a
+      // hood under it, and the sodium lens on the hood's underside — the
+      // downward face is what a person reads as "lamp" from below.
+      const px = CX + side * (BLVD + 0.7);
+      out.push({ x: px - side * 0.42, y: DECK + 3.34, z: CZ + r, w: 0.95, h: 0.1, d: 0.13, color: mixHex(NEON.paper, RAMP.L4.base, 0.5) });
+      out.push({ x: px - side * 0.86, y: DECK + 3.26, z: CZ + r, w: 0.68, h: 0.1, d: 0.38, color: RAMP.L4.shade });
+      out.push({ x: px - side * 0.86, y: DECK + 3.18, z: CZ + r, w: 0.56, h: 0.09, d: 0.3, color: NEON.sodium });
+      out.push({ x: px, y: DECK + 3.4, z: CZ + r, w: 0.16, h: 0.12, d: 0.16, color: RAMP.L4.base });
     }
   }
   // The boulevards' own light, running out of the plaza.
@@ -412,7 +421,7 @@ export function Plaza() {
       <Batched items={paint(pave, NEON.magenta)} />
       <Batched items={paint(lights, NEON.cyan)} fog={false} />
       <Batched items={paint(hard, NEON.acid)} />
-      <AvLanes />
+      <Avs />
       <Splash />
       <WallWash />
       <Halos />
