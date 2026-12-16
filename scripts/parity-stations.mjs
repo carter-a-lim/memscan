@@ -30,7 +30,7 @@ import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { assertRegionMatchesGates, diffPair, openRuler } from "./parity/measure.mjs";
+import { assertRegionMatchesGates, diffPair, openRuler, regionFor } from "./parity/measure.mjs";
 
 const argv = (() => {
   const out = {};
@@ -52,6 +52,10 @@ if (!outDir) {
 }
 const label = argv.label || "capture";
 const reps = Number(argv.reps || 2);
+/** `--size WxH`; the region scales with the frame the same way `gates.mjs` does. */
+const [vw, vh] = (argv.size || "1440x900").split("x").map(Number);
+/** `--probe uBarrel`: report the value the page actually uploads for a float uniform. */
+const probe = argv.probe || null;
 const STEP = 16;
 const WARM_FRAMES = 30;
 const SETTLE_FRAMES = 125;
@@ -80,6 +84,40 @@ const INIT = `
   })();
 `;
 
+/**
+ * Reads a named float uniform out of the live program without touching product
+ * source: tag every location with the name it was asked for, then record what
+ * `uniform1f` is actually handed. three caches uploads, so a value that never
+ * changes is seen once per program — enough to say what the frame was drawn with.
+ */
+const probeInit = (name) => `
+  (() => {
+    const want = ${JSON.stringify(name)};
+    const names = new WeakMap();
+    const seen = { last: null, count: 0, values: [] };
+    Object.defineProperty(window, "__uniform", { value: seen, configurable: false });
+    const patch = (proto) => {
+      const gl = proto.getUniformLocation;
+      proto.getUniformLocation = function (program, n) {
+        const loc = gl.call(this, program, n);
+        if (loc) names.set(loc, String(n));
+        return loc;
+      };
+      const u1 = proto.uniform1f;
+      proto.uniform1f = function (loc, v) {
+        if (names.get(loc) === want) {
+          seen.last = v;
+          seen.count += 1;
+          if (!seen.values.includes(v)) seen.values.push(v);
+        }
+        return u1.call(this, loc, v);
+      };
+    };
+    patch(WebGL2RenderingContext.prototype);
+    if (typeof WebGLRenderingContext !== "undefined") patch(WebGLRenderingContext.prototype);
+  })();
+`;
+
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 const readB64 = async (path) => (await readFile(path)).toString("base64");
 
@@ -91,7 +129,8 @@ const commit = argv.commit || (() => {
   }
 })();
 
-const region = await assertRegionMatchesGates();
+await assertRegionMatchesGates();
+const region = regionFor(vw, vh);
 await mkdir(outDir, { recursive: true });
 
 const browser = await chromium.launch({
@@ -102,7 +141,7 @@ const browser = await chromium.launch({
 const ruler = await openRuler(browser);
 
 async function capture(rep) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1 });
   const errors = [];
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
   page.on("console", (m) => {
@@ -110,6 +149,7 @@ async function capture(rep) {
   });
 
   await page.addInitScript(INIT);
+  if (probe) await page.addInitScript(probeInit(probe));
   await page.goto(url, { waitUntil: "load" });
 
   // `src/pages/ink-gate.astro` carries an unscoped `html, body { height: 100%;
@@ -163,6 +203,7 @@ async function capture(rep) {
       scrollY: window.scrollY,
       maxScroll: document.documentElement.scrollHeight - innerHeight
     }));
+    const uniform = probe ? await page.evaluate(() => window.__uniform ?? null) : null;
     const buf = await page.screenshot();
     const file = `${station.id}-r${rep}.png`;
     await writeFile(join(outDir, file), buf);
@@ -178,13 +219,15 @@ async function capture(rep) {
       maxScroll: state.maxScroll,
       framesAtCapture: state.frames,
       virtualMs: state.virtualMs,
+      ...(probe ? { uniform: { name: probe, ...uniform } } : {}),
       file,
       bytes: buf.length,
       sha256: sha256(buf)
     });
     console.log(
       `${label} rep${rep} ${station.id}: k=${station.k} alt=${state.altHud} m (${state.altM?.toFixed(2)}), calls=${state.calls}, ` +
-        `frames=${state.frames}, vt=${state.virtualMs}ms, ${(buf.length / 1e3).toFixed(0)} KB`
+        `frames=${state.frames}, vt=${state.virtualMs}ms, ${(buf.length / 1e3).toFixed(0)} KB` +
+        (probe ? `, ${probe}=${uniform?.last}` : "")
     );
   }
 
@@ -238,7 +281,7 @@ const summary = {
   capturedAt: new Date().toISOString(),
   commit,
   url,
-  viewport: { width: 1440, height: 900, deviceScaleFactor: 1 },
+  viewport: { width: vw, height: vh, deviceScaleFactor: 1 },
   renderer: runs[0].gpu,
   clock: { pinned: "performance.now patched before boot", stepMs: STEP, warmFrames: WARM_FRAMES, settleFrames: SETTLE_FRAMES },
   scrollOverride: "html, body { height: auto; overflow: visible } — the ink-gate stylesheet leaks `overflow: hidden` onto `/` and the descent cannot scroll without it",
