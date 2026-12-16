@@ -3,45 +3,41 @@
  *
  * The figure cannot work out where it is from the scroll: the fall is a held
  * state, the crash is a fixed timeline, and only the driver knows which one is
- * running. So the driver writes it here and the parts read it.
+ * running. So the driver writes it here and the parts read it — the same
+ * handoff the greybox uses, cut down to what the real world needs.
  */
 
-import type { Pose, Vec3 } from "./beats";
+export type Pose = "hide" | "stand" | "run" | "leap" | "fall" | "splat" | "keel" | "sit" | "up";
 
-export type Mode = "scroll" | "crash";
+export type Vec3 = [number, number, number];
 
 export interface Live {
-  mode: Mode;
-  /** Which band the scroll is in, or `crash` while the cutscene plays. */
-  band: "roof" | "jump" | "fall" | "street" | "crash";
+  /** Seconds along the 30.400 s film. */
+  t: number;
+  /** 1-based frame index, `t = (frame − 1) / 60`. */
+  frame: number;
+  band: "lead" | "fall" | "crash" | "street";
   pose: Pose;
-  pos: Vec3;
+  /** Where he stands, in cutscene metres — staging carries position and yaw only. */
+  body: Vec3;
+  /** Metres above the street. */
   alt: number;
-  phase: number;
-  /** 0..1 through the fall's own band, and beyond 1 once it is held. */
+  /** 0..1 through the held fall, and past 1 once it is holding. */
   fallU: number;
-  /** Stream items already gone past, out of STREAM.length. */
-  passed: number;
-  /** The item currently on the wall nearest to him, if any. */
-  passing: string | null;
+  /** True on the first frame of a declared cut. */
+  cut: boolean;
+  /** True once he has landed and the street is the visitor's. */
   landed: boolean;
-  /** Seconds into the crash timeline. */
-  crashT: number;
-  /** The lens, published for the DOM surfaces that project onto world quads. */
-  camera: unknown;
 }
 
 export const live: Live = {
-  mode: "scroll",
-  band: "roof",
+  t: 0,
+  frame: 1,
+  band: "lead",
   pose: "hide",
-  pos: [0, 575, 44],
-  alt: 575,
-  phase: 0,
+  body: [-4, 0, 114.5],
+  alt: 170,
   fallU: 0,
-  passed: 0,
-  passing: null,
-  landed: false,
-  crashT: 0,
-  camera: null
+  cut: false,
+  landed: false
 };
