@@ -112,6 +112,14 @@ async function capture(rep) {
   await page.addInitScript(INIT);
   await page.goto(url, { waitUntil: "load" });
 
+  // `src/pages/ink-gate.astro` carries an unscoped `html, body { height: 100%;
+  // overflow: hidden }` and `cssCodeSplit: false` ships it on every page, so `/`
+  // cannot scroll: `scrollHeight == innerHeight`, the descent never leaves 2000 m,
+  // and four stations silently become four copies of the orbit frame. Put the
+  // document's own scroll back, identically on every tree being compared, and say
+  // so in the summary — both sides carrying the same rule still leaves a real delta.
+  await page.addStyleTag({ content: "html, body { height: auto !important; overflow: visible !important; }" });
+
   const gpu = await page.evaluate(() => {
     const c = document.createElement("canvas").getContext("webgl2");
     const d = c && c.getExtension("WEBGL_debug_renderer_info");
@@ -219,6 +227,11 @@ const allIdentical = floor.every((f) => f.shaEqual);
 const deadCanvas = runs.some((r) =>
   r.frames.some((f) => !f.drawCalls || f.virtualMs === 0 || f.altM === null)
 );
+// A page that cannot scroll returns four copies of the orbit frame, which diffs
+// to zero against any build — the most convincing false zero this harness can
+// print. Refuse the reading instead.
+const stuckDescent = runs.some((r) => r.frames.some((f) => !(f.maxScroll > 0)));
+const offStation = runs.some((r) => r.frames.some((f) => Math.abs(f.altM - f.altRequested) > f.altRequested * 0.02));
 
 const summary = {
   label,
@@ -228,6 +241,7 @@ const summary = {
   viewport: { width: 1440, height: 900, deviceScaleFactor: 1 },
   renderer: runs[0].gpu,
   clock: { pinned: "performance.now patched before boot", stepMs: STEP, warmFrames: WARM_FRAMES, settleFrames: SETTLE_FRAMES },
+  scrollOverride: "html, body { height: auto; overflow: visible } — the ink-gate stylesheet leaks `overflow: hidden` onto `/` and the descent cannot scroll without it",
   region: { ...region, source: "scripts/gates.mjs (x >= round(W*0.46), 57 <= y <= H-64)" },
   stations: runs[0].frames,
   runs: runs.map((r) => ({ rep: r.rep, errors: r.errors, frames: r.frames.map((f) => f.framesAtCapture) })),
@@ -243,6 +257,14 @@ if (pageErrors.length) console.log(`page errors:\n  ${pageErrors.slice(0, 5).joi
 if (deadCanvas) {
   console.log("FAIL: a station was captured without draw calls or without a clock — the canvas was not alive");
   process.exit(2);
+}
+if (stuckDescent) {
+  console.log("FAIL: the document did not scroll — the stations were not taken; this reading is void");
+  process.exit(4);
+}
+if (offStation) {
+  console.log("FAIL: a station settled away from its requested altitude — the descent did not reach it");
+  process.exit(5);
 }
 if (pageErrors.length) {
   console.log("FAIL: console errors on the page");
