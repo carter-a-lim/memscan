@@ -33,15 +33,27 @@ const URL = withBase("/models/sign-carter-lim.glb");
  * A glb's slots arrive as materials by name, and a mesh may carry them as an
  * array rather than one — read one and the whole name is dressed as mass, which
  * looks exactly like a sign with its lights off.
+ *
+ * The slot is recorded on the mesh, not read back off the material: the dressed
+ * materials are shared singletons with no name, so a second pass over the scene
+ * (a memo re-run, a reloaded cache) would otherwise see nothing and dress every
+ * letter as mass.
  */
 function dress(root: Object3D): Object3D {
-  const pick = (material: { name?: string } | null | undefined) =>
-    /LIT/i.test(material?.name ?? "") ? litSlot : face;
+  const slotOf = (material: object | null | undefined): string => {
+    const m = material as { name?: string; userData?: { slot?: string } } | null | undefined;
+    if (!m) return "";
+    if (m.userData?.slot === undefined) m.userData = { ...(m.userData ?? {}), slot: m.name ?? "" };
+    return m.userData.slot ?? "";
+  };
+  const pick = (slot: string) => (/LIT/i.test(slot) ? litSlot : face);
   root.traverse((object) => {
     if (!(object as Mesh).isMesh) return;
     const mesh = object as Mesh;
-    if (Array.isArray(mesh.material)) mesh.material = mesh.material.map(pick);
-    else mesh.material = pick(mesh.material as { name?: string });
+    const slots: string[] = (mesh.userData.slots ??= Array.isArray(mesh.material)
+      ? mesh.material.map(slotOf)
+      : [slotOf(mesh.material)]);
+    mesh.material = Array.isArray(mesh.material) ? slots.map(pick) : pick(slots[0]);
   });
   return root;
 }
