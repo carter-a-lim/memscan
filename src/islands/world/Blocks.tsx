@@ -1,7 +1,8 @@
 import { useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
-import { BoxGeometry, Color, Group, MeshBasicMaterial, Quaternion, Vector3 } from "three";
-import { BLOCK_MAX_H, RAMP } from "./manifest";
+import { BoxGeometry, Group, Quaternion, Vector3 } from "three";
+import { BLOCK_MAX_H } from "./manifest";
+import { massMaterial } from "./toon";
 import { world } from "./state";
 
 /**
@@ -97,8 +98,8 @@ export function Blocks() {
   const geometry = useMemo(() => new BoxGeometry(1, 1, 1), []);
   const materials = useMemo(
     () => ({
-      L3: new MeshBasicMaterial({ color: new Color(RAMP.L3.base), toneMapped: false }),
-      L4: new MeshBasicMaterial({ color: new Color(RAMP.L4.base), toneMapped: false })
+      L3: massMaterial("rust"),
+      L4: massMaterial("violet")
     }),
     []
   );
