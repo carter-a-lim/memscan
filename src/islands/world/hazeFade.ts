@@ -53,6 +53,13 @@ export interface FogMix {
   lift?: number;
   /** The height, in units, at which that lift is complete. */
   rise?: number;
+  /**
+   * How much of the haze's own value a surface takes. A mass at the horizon is
+   * the haze *minus* a step: at a high altitude the air above a city is lit by
+   * it and is the brightest rung in the frame, so a far roof that lands exactly
+   * on the air is brighter than the sky above it and the city reads as foam.
+   */
+  tone?: number;
 }
 
 interface FogUniforms {
@@ -62,6 +69,7 @@ interface FogUniforms {
   uHazeAmount: { value: number };
   uHazeLift: { value: number };
   uHazeRise: { value: number };
+  uHazeTone: { value: number };
 }
 
 /**
@@ -80,7 +88,7 @@ interface FogUniforms {
  * which is what gives the far field a silhouette instead of a hedge.
  */
 export function fogMix<T extends Material>(material: T, mix: FogMix): T {
-  const { near, far, amount = 1, lift = 0.3, rise = 160 } = mix;
+  const { near, far, amount = 1, lift = 0.3, rise = 160, tone = 1 } = mix;
   material.onBeforeCompile = (shader) => {
     const uniforms: FogUniforms = {
       uHazeRung: { value: new Color(SKY.fog) },
@@ -88,7 +96,8 @@ export function fogMix<T extends Material>(material: T, mix: FogMix): T {
       uHazeEnd: { value: far },
       uHazeAmount: { value: amount },
       uHazeLift: { value: lift },
-      uHazeRise: { value: rise }
+      uHazeRise: { value: rise },
+      uHazeTone: { value: tone }
     };
     Object.assign(shader.uniforms, uniforms);
     material.userData.haze = uniforms;
@@ -114,6 +123,7 @@ uniform float uHazeEnd;
 uniform float uHazeAmount;
 uniform float uHazeLift;
 uniform float uHazeRise;
+uniform float uHazeTone;
 varying float vHazeDepth;
 varying float vHazeRise;`
       )
@@ -122,10 +132,10 @@ varying float vHazeRise;`
         `#include <dithering_fragment>
 float hazeMix = smoothstep(uHazeStart, uHazeEnd, vHazeDepth);
 hazeMix *= 1.0 - uHazeLift * clamp(vHazeRise / uHazeRise, 0.0, 1.0);
-gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeRung, hazeMix * uHazeAmount);`
+gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeRung * uHazeTone, hazeMix * uHazeAmount);`
       );
   };
-  material.customProgramCacheKey = () => `fogMix:${near}:${far}:${amount}:${lift}:${rise}`;
+  material.customProgramCacheKey = () => `fogMix:${near}:${far}:${amount}:${lift}:${rise}:${tone}`;
   return material;
 }
 

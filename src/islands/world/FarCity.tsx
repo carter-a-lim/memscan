@@ -149,7 +149,10 @@ export function FarCity() {
       // The far edge is the sky's own rung, but only just: a mass that is
       // ninety per cent haze still holds its own silhouette, and a horizon that
       // is one hundred per cent haze is a frame with no city in it.
-      { near: 1200, far: 7000, amount: 0.9, lift: 0.34, rise: 420 }
+      // `tone` keeps the field a step under the air it dissolves into: at orbit
+      // that air is the brightest rung in the frame, and a mass that lands on it
+      // is brighter than the sky above the horizon.
+      { near: 1200, far: 7000, amount: 0.9, lift: 0.34, rise: 420, tone: 0.6 }
     );
     const built = new InstancedMesh(new BoxGeometry(1, 1, 1), mat, boxes.length);
     const dummy = new Object3D();

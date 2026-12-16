@@ -41,16 +41,19 @@ export interface Board {
  * can read without turning their head.
  */
 export const BOARDS: Board[] = [
-  { name: "VOCAVIEW", x: 6.4, y: 4.6, z: -842, w: 2.6, h: 6.6, ink: NEON.sodium, side: 1 },
-  { name: "OFFMENU", x: 5.9, y: 3.0, z: -830, w: 2.3, h: 5.4, ink: NEON.acid, side: 1 },
-  { name: "VORA", x: -6.4, y: 7.4, z: -846, w: 2.2, h: 4.4, ink: NEON.cyan, side: -1 },
-  { name: "MEMS", x: -7.0, y: 8.2, z: -768, w: 2.4, h: 4.4, ink: NEON.paper, side: -1 },
-  { name: "MUSTANG MACROS", x: 7.2, y: 9.8, z: -736, w: 3.0, h: 6.4, ink: NEON.sodium, side: 1 },
-  { name: "CAMPUSCOMPASS", x: -7.2, y: 10.4, z: -704, w: 3.0, h: 7.2, ink: NEON.magenta, side: -1 },
-  { name: "VOCAVIEW", x: 7.4, y: 11.6, z: -656, w: 2.6, h: 6.6, ink: NEON.paper, side: 1 },
-  { name: "OFFMENU", x: -7.4, y: 10.8, z: -600, w: 2.4, h: 5.8, ink: NEON.acid, side: -1 }
+  // Two names a person can read from the street station, and they are not the
+  // same size or the same distance apart: a wide one low at the gate, a
+  // narrower one high and nearer, so the pair sits on a diagonal instead of a
+  // row. Everything behind them is smaller and up the avenue.
+  { name: "VOCAVIEW", x: 6.6, y: 4.4, z: -843, w: 2.4, h: 5.8, ink: NEON.sodium, side: 1 },
+  { name: "OFFMENU", x: 6.2, y: 8.2, z: -824, w: 1.9, h: 3.8, ink: NEON.acid, side: 1 },
+  { name: "VORA", x: -6.6, y: 9.2, z: -846, w: 1.8, h: 3.2, ink: NEON.cyan, side: -1 },
+  { name: "MEMS", x: -7.0, y: 8.8, z: -768, w: 2.0, h: 3.6, ink: NEON.paper, side: -1 },
+  { name: "MUSTANG MACROS", x: 7.2, y: 10.6, z: -736, w: 2.4, h: 5.0, ink: NEON.sodium, side: 1 },
+  { name: "CAMPUSCOMPASS", x: -7.2, y: 11.2, z: -704, w: 2.4, h: 5.4, ink: NEON.magenta, side: -1 },
+  { name: "VOCAVIEW", x: 7.4, y: 12.6, z: -656, w: 2.2, h: 5.0, ink: NEON.paper, side: 1 },
+  { name: "OFFMENU", x: -7.4, y: 11.8, z: -600, w: 2.0, h: 4.2, ink: NEON.acid, side: -1 }
 ];
-
 /**
  * The lettering, in a screen.
  *

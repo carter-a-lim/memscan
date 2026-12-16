@@ -50,8 +50,8 @@ const PITCH = 112;
 /** The avenue's own corridor, left open so the spine reads. */
 const SPINE = 84;
 /** A street's width in plan, and the width of the ones that carry the grid. */
-const LANE = 14;
-const AVENUE = 22;
+const LANE = 26;
+const AVENUE = 40;
 /**
  * A street is drawn as a lit kerb, not a painted line. At the orbit pitch the
  * frame looks down eighteen degrees, so a flat line of any width on the ground
@@ -85,9 +85,14 @@ function trimInk(roll: number, band: number): string {
   return roll < 0.92 ? mixHex(NEON.sodium, SKY.smog, 0.3 + band * 0.45) : mixHex(NEON.paper, SKY.smog, 0.35 + band * 0.4);
 }
 
-/** A street's own light: sodium, held a step below a window so it cannot compete. */
+/**
+ * A street's own light: sodium, held a step below a window so it cannot compete,
+ * and taken into the smog's own hue fast with distance. A sodium line only a
+ * third of the way to the smog is a tan bar, and a field of them at the horizon
+ * is the brown hatch that read as desert rather than as streets.
+ */
 function roadInk(band: number): string {
-  return mixHex(NEON.sodium, SKY.smog, 0.3 + band * 0.16);
+  return mixHex(NEON.sodium, SKY.smog, 0.34 + Math.pow(band, 1.3) * 0.55);
 }
 
 export function FarCarpet() {
@@ -106,7 +111,7 @@ export function FarCarpet() {
     h.visible = world.alt > 130;
   });
 
-  const { mass, emit, mats, radii } = useMemo(() => {
+  const { mass, emit, mats } = useMemo(() => {
     let state = 20261216;
     const rnd = () => {
       state = (state * 16807) % 2147483647;
@@ -144,6 +149,29 @@ export function FarCarpet() {
         const w = PITCH * (0.42 + rnd() * 0.2);
         const d = PITCH * (0.42 + rnd() * 0.2);
         blocks.push({ x, y: h / 2, z, w, h, d, r, color: inkFor(band, rnd()) });
+
+        // Roof clutter on the blocks the frame is close enough to read: a bulk
+        // head, a tank, a mast. From 405 m the near third of the frame is these
+        // roofs at a few hundred metres, and a field of bare slabs at that
+        // distance reads as a car park, not a district.
+        if (band < 0.5) {
+          const kit = 1 + Math.floor(rnd() * 3);
+          for (let i = 0; i < kit; i += 1) {
+            const cw = w * (0.1 + rnd() * 0.22);
+            const cd = d * (0.1 + rnd() * 0.22);
+            const ch = 3 + rnd() * 9;
+            lights.push({
+              x: x + (rnd() - 0.5) * w * 0.6,
+              y: h + ch / 2,
+              z: z + (rnd() - 0.5) * d * 0.6,
+              w: cw,
+              h: ch,
+              d: cd,
+              r,
+              color: mixHex(RAMP.K1.base, RAMP.L3.shade, rnd())
+            });
+          }
+        }
 
         const top = h;
         const t = rnd();
@@ -224,6 +252,12 @@ export function FarCarpet() {
     };
     for (let u = -R1; u <= R1; u += PITCH) {
       const width = Math.round(u / PITCH) % 4 === 0 ? AVENUE : LANE;
+      // Past the middle of the ring every other thin street is dropped: at four
+      // kilometres a street is a warm sliver in the smog, and a full lattice of
+      // them there reads as a sandy hatch across the horizon rather than as a
+      // plan.
+      const ringBand = Math.abs(u) / R1;
+      if (width === LANE && ringBand > 0.55 && Math.round(u / PITCH) % 2 !== 0) continue;
       for (const [a, b] of spans(u)) {
         // Along the avenue: skipped inside its corridor, which stays open.
         if (Math.abs(u) >= SPINE) street(u, CZ + a, u, CZ + b, width);
@@ -255,22 +289,20 @@ export function FarCarpet() {
       lights.push({ x: x + w * 0.32, y: h + 22, z, w: 2.4, h: 40, d: 2.4, r: core, color: NEON.sodium });
     }
 
-    // Far to near, so a frame can trim the district's inner ring by lowering the
-    // instance count instead of rebuilding the field. At 405 m the blocks beside
-    // the camera are roofs four hundred metres across with no facade to show,
-    // and that frame wants the district *beyond* them.
-    blocks.sort((a, b) => b.r - a.r);
-    lights.sort((a, b) => b.r - a.r);
-    const radii = { mass: blocks.map((b) => b.r), emit: lights.map((l) => l.r) };
-
     const geo = new BoxGeometry(1, 1, 1);
     const dummy = new Object3D();
     const colour = new Color();
 
     const massMat = fogMix(
-      // Registered as mass so the ink and the geometry matte see it: a district
-      // the gates cannot see is a district that cannot be judged.
-      new MeshBasicMaterial({ toneMapped: false, fog: false, userData: { registerMass: true } }),
+      // Deliberately *not* registered as mass. Registration puts a mesh into the
+      // post pass's normal/depth target, and that pass rims every silhouette
+      // whose neighbour above is farther than `fog.far * 0.88` — a test that
+      // cannot tell sky from the haze the far city is dissolving into. At 405 m
+      // the readable air is 1.3 km, so every roof in this field beyond that had
+      // its top painted the rim's cyan, and a field of cyan parallelogram tops
+      // sat above the skyline. A district whose whole job is to dissolve into
+      // the smog carries no ink and no rim: it is air, not mass.
+      new MeshBasicMaterial({ toneMapped: false, fog: false }),
       { near: R0, far: R1, amount: 1, lift: 0.3, rise: 150 }
     );
     const mass = new InstancedMesh(geo, massMat, blocks.length);
@@ -306,22 +338,10 @@ export function FarCarpet() {
     if (emit.instanceColor) emit.instanceColor.needsUpdate = true;
     emit.frustumCulled = false;
 
-    return { mass, emit, mats: [massMat, emitMat], radii };
+    return { mass, emit, mats: [massMat, emitMat] };
   }, []);
 
   useFrame(() => {
-    // The inner ring is trim: below 700 m the frame is looking *across* the
-    // district, not down into it, so the nearest blocks close their facades and
-    // what is left behind them is a skyline.
-    const alt = world.alt;
-    const cutoff = alt < 700 ? 1500 * (1 - Math.max(0, (alt - 380) / 320)) : 0;
-    const trim = (list: number[], total: number) => {
-      if (cutoff <= 0) return total;
-      const i = list.findIndex((r) => r < cutoff);
-      return i < 0 ? total : i;
-    };
-    mass.count = trim(radii.mass, radii.mass.length);
-    emit.count = trim(radii.emit, radii.emit.length);
     const fog = scene.fog as Fog | null;
     if (!fog) return;
     driveFogMix(mats, fog);

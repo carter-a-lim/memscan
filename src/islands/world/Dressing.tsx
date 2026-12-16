@@ -144,13 +144,18 @@ function blade(
   name: string,
   ink: string,
   drop: number,
-  reach = 1.25
+  size: "s" | "l" = "l"
 ) {
   const at = (proud: number) => side * FRONTAGE.face - side * proud;
+  // A shop blade is a third the height of a tower blade. The street needs both:
+  // two names a person can read, and a layer of small lettering under them that
+  // the eye finds second. Four tall blades in the near frame is a sign wall.
+  const reach = size === "s" ? 0.72 : 1.25;
+  const tallest = (size === "s" ? 2.1 : 4.2) - 0.34;
   const x = at(reach / 2);
   // The cells shrink with the name, so a long one hangs from the same bracket
   // and stays inside a shopfront's height instead of running up the wall.
-  const cell = Math.min(0.078, (4.2 - 0.34) / (name.length * 6.4));
+  const cell = Math.min(0.078, tallest / (name.length * 6.4));
   const h = name.length * cell * 6.4 + 0.34;
   const top = drop - 0.2;
   const y = top - h / 2;
@@ -189,17 +194,22 @@ function shopUnit(out: Box[], side: 1 | -1, z: number, n: number) {
   bar(out, at(-0.02), GROUND + 3.24, z, 0.1, 0.05, STEP, mixHex(NEON.paper, RAMP.L3.base, 0.55));
   bar(out, at(0.04), GROUND + 0.16, z, 0.24, 0.32, STEP * 0.98, RAMP.K0.light);
 
-  // Shop window: three panes with dark piers between them, lit on their own
-  // hash. One wide bright band at eye level reads as a wall of paint; a run of
-  // openings reads as a shop.
-  for (let p = 0; p < 3; p += 1) {
-    const lit = hash(n + p * 13);
-    if (lit < 0.28) continue;
-    // A shop window is glass with a room behind it, not a white panel: the
-    // paper cell is cut well back and one pane of the three carries the ink, so
-    // the band reads as openings rather than as a painted stripe.
-    const paneInk = p === 1 ? mixHex(ink, VALUES.K0, 0.3) : mixHex(NEON.paper, VALUES.K0, 0.58);
-    bar(out, at(0.06), GROUND + 0.92, z + (p - 1) * STEP * 0.26, 0.05, 0.72, STEP * 0.2, paneInk);
+  // Shop window: a room behind glass, not a pale block. The pane itself is dark
+  // and the light is what is *in* the room — a ceiling strip, a counter, one
+  // lit shelf — with three mullions over the glass so the run reads as bays.
+  // A flat pane the height of the opening is the brightest thing at eye level
+  // and it is not a shopfront: there is nothing behind it to see.
+  if (hash(n + 5) < 0.86) {
+    const room = r < 0.62 ? mixHex(NEON.sodium, VALUES.K0, 0.64) : mixHex(ink, VALUES.K0, 0.6);
+    bar(out, at(0.03), GROUND + 0.95, z, 0.07, 0.94, STEP * 0.86, RAMP.K0.shade);
+    bar(out, at(0.1), GROUND + 0.95, z, 0.06, 0.82, STEP * 0.8, room);
+    bar(out, at(0.06), GROUND + 1.3, z, 0.05, 0.05, STEP * 0.8, mixHex(NEON.paper, VALUES.K0, 0.42));
+    bar(out, at(0.09), GROUND + 0.74, z - STEP * 0.17, 0.05, 0.2, STEP * 0.24, mixHex(NEON.paper, VALUES.K0, 0.28));
+    bar(out, at(0.09), GROUND + 0.86, z + STEP * 0.2, 0.05, 0.12, STEP * 0.16, mixHex(ink, VALUES.K0, 0.18));
+    for (let m = -1; m <= 1; m += 1) {
+      bar(out, at(0.005), GROUND + 0.95, z + m * STEP * 0.26, 0.05, 0.94, 0.07, RAMP.K1.base);
+    }
+    bar(out, at(0.02), GROUND + 0.47, z, 0.08, 0.06, STEP * 0.88, dimOf(ink));
   }
   bar(out, at(0.1), GROUND + 1.44, z, 0.24, 0.28, STEP * 0.92, RAMP.K1.base);
   bar(out, at(0.14), GROUND + 1.3, z, 0.1, 0.05, STEP * 0.86, dimOf(ink));
@@ -228,6 +238,25 @@ function shopUnit(out: Box[], side: 1 | -1, z: number, n: number) {
     }
     bar(out, at(0.16), GROUND + 1.42, dz, 0.14, 0.12, 0.84, RAMP.L4.light);
     bar(out, at(0.2), GROUND + 1.34, dz, 0.16, 0.14, 0.46, NEON.sodium);
+  }
+
+  // The layer the eye finds second: three lit boxes stepping out of the wall
+  // between three and five metres, and a tube box beside them. Without this the
+  // frontage is a blade and then nothing, and the street reads as a sign wall.
+  if (r > 0.34) {
+    for (let k = 0; k < 3; k += 1) {
+      const y = GROUND + 1.05 + k * 0.42;
+      const box = inkAt(n + k * 11);
+      const proud = 0.24 + k * 0.14;
+      bar(out, at(proud), y, z + STEP * 0.14, 0.52, 0.34, 0.14, RAMP.K1.shade);
+      bar(out, at(proud), y, z + STEP * 0.14 + 0.08, 0.42, 0.24, 0.02, mixHex(box, VALUES.K0, 0.34));
+    }
+  }
+  if (r < 0.42) {
+    const frame = inkAt(n + 3);
+    bar(out, at(0.4), GROUND + 2.28, z - STEP * 0.24, 0.8, 0.06, 0.06, RAMP.L4.shade);
+    tube(out, at(0.4), GROUND + 2.28, z - STEP * 0.24 + 0.12, 0.86, 0.62, 0.04, frame);
+    bar(out, at(0.4), GROUND + 2.12, z - STEP * 0.24 + 0.12, 0.46, 0.09, 0.02, mixHex(frame, VALUES.K0, 0.2));
   }
 }
 
@@ -287,27 +316,39 @@ function boardColumn(out: Box[], side: 1 | -1, z: number, n: number) {
  * every one of them names something Carter built: the frontage is not a set,
  * it is the index of his work read at walking pace.
  */
-const BLADES: ReadonlyArray<{ z: number; side: 1 | -1; name: string; ink: string; drop: number }> = [
-  { z: -824, side: 1, name: "VOCAVIEW", ink: NEON.sodium, drop: 5.4 },
-  { z: -830, side: -1, name: "OFFMENU", ink: NEON.acid, drop: 5.4 },
-  // The run the district station looks down: a blade every dozen units on both
-  // walls, so the avenue carries three or four lit signs at three depths.
-  { z: -806, side: -1, name: "VORA", ink: NEON.cyan, drop: 4.6 },
-  { z: -752, side: 1, name: "MEMS", ink: NEON.paper, drop: 4.8 },
-  { z: -730, side: -1, name: "OFFMENU", ink: NEON.magenta, drop: 5.2 },
-  { z: -708, side: 1, name: "VORA", ink: NEON.acid, drop: 4.4 },
+const BLADES: ReadonlyArray<{
+  z: number;
+  side: 1 | -1;
+  name: string;
+  ink: string;
+  drop: number;
+  size?: "s" | "l";
+}> = [
+  // The near layer, at the street station's own end of the avenue: shop blades
+  // from four to nine metres, four letters, staggered in height and depth so
+  // they read as lettering on a wall rather than a row of panels. No tall blade
+  // survives in this stretch — the two big names in that frame are the boards,
+  // and a third and fourth at the same size made a sign wall of it.
+  { z: -820, side: -1, name: "VORA", ink: NEON.cyan, drop: 2.6, size: "s" },
+  { z: -828, side: 1, name: "MEMS", ink: NEON.paper, drop: 3.2, size: "s" },
+  { z: -835, side: -1, name: "MEMS", ink: NEON.acid, drop: 2.3, size: "s" },
+  { z: -841, side: 1, name: "VORA", ink: NEON.magenta, drop: 2.8, size: "s" },
+  { z: -846, side: -1, name: "VORA", ink: NEON.sodium, drop: 2.4, size: "s" },
+
+  // The far layer, read from the district station down the canyon: the tall
+  // ones, past the gate and up the avenue, at four different mount heights.
   { z: -796, side: 1, name: "MEMS", ink: NEON.paper, drop: 4.4 },
-  { z: -784, side: -1, name: "VORA", ink: NEON.cyan, drop: 4.6 },
-  { z: -762, side: 1, name: "OFFMENU", ink: NEON.magenta, drop: 5.0 },
-  { z: -742, side: -1, name: "VOCAVIEW", ink: NEON.acid, drop: 4.2 },
+  { z: -784, side: -1, name: "VORA", ink: NEON.cyan, drop: 5.2 },
+  { z: -762, side: 1, name: "OFFMENU", ink: NEON.magenta, drop: 4.2 },
+  { z: -742, side: -1, name: "VOCAVIEW", ink: NEON.acid, drop: 5.6 },
   { z: -718, side: 1, name: "CAMPUSCOMPASS", ink: NEON.cyan, drop: 5.8 },
-  { z: -694, side: -1, name: "MEMS", ink: NEON.sodium, drop: 4.4 },
-  { z: -664, side: 1, name: "VORA", ink: NEON.paper, drop: 4.8 },
+  { z: -694, side: -1, name: "MEMS", ink: NEON.sodium, drop: 4.2 },
+  { z: -664, side: 1, name: "VORA", ink: NEON.paper, drop: 5.0 },
   { z: -640, side: -1, name: "OFFMENU", ink: NEON.sodium, drop: 6.0 },
-  { z: -606, side: 1, name: "VOCAVIEW", ink: NEON.magenta, drop: 4.6 },
+  { z: -606, side: 1, name: "VOCAVIEW", ink: NEON.magenta, drop: 4.4 },
   { z: -578, side: -1, name: "CAMPUSCOMPASS", ink: NEON.acid, drop: 6.2 },
-  { z: -546, side: 1, name: "MEMS", ink: NEON.cyan, drop: 4.2 },
-  { z: -528, side: -1, name: "VORA", ink: NEON.sodium, drop: 4.6 }
+  { z: -546, side: 1, name: "MEMS", ink: NEON.cyan, drop: 4.6 },
+  { z: -528, side: -1, name: "VORA", ink: NEON.sodium, drop: 5.2 }
 ];
 
 const COLUMNS: ReadonlyArray<{ z: number; side: 1 | -1 }> = [
@@ -334,7 +375,7 @@ function frontage(): Box[] {
       if (i % 3 === 1) shopReturn(out, side, z + STEP * 0.5, i + (side > 0 ? 0 : 5));
     }
   }
-  for (const b of BLADES) blade(out, b.side, b.z, b.name, b.ink, b.drop);
+  for (const b of BLADES) blade(out, b.side, b.z, b.name, b.ink, b.drop, b.size);
   for (const c of COLUMNS) boardColumn(out, c.side, c.z, Math.abs(c.z));
   return out;
 }
