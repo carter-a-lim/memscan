@@ -54,9 +54,14 @@ export function Landing() {
 
   return (
     <group>
-      {/* The facade: 26 units wide, 12 tall, its front face 3.2 units ahead. */}
-      <mesh material={wall} position={[0, 6, -3.9]}>
-        <boxGeometry args={[26, 12, 1.4]} />
+      {/* The facade: 26 units wide, 1.7 tall (5.4 m), its front face 3.2
+          units ahead. Low enough that the towers behind it and a band of sky
+          stay in the 2 m frame; at 47 m it is below the bottom edge. */}
+      <mesh material={wall} position={[-7, 0.72, -3.9]}>
+        <boxGeometry args={[12, 1.44, 1.4]} />
+      </mesh>
+      <mesh material={wall} position={[7, 0.88, -3.9]}>
+        <boxGeometry args={[12, 1.76, 1.4]} />
       </mesh>
 
       {/* The window: dark reveal, paper glass, sodium core, a K1 frame. */}
@@ -96,28 +101,22 @@ export function Landing() {
 
       {/* A second, dark window and the pipe that crosses the wall: one blank
           sheet reads as a backdrop, two breaks in it read as a building. */}
-      <mesh material={frame} position={[-1.3, 1.3, -3.17]}>
-        <boxGeometry args={[0.44, 0.34, 0.04]} />
+      <mesh material={frame} position={[3.0, 1.0, -3.14]}>
+        <boxGeometry args={[1.3, 0.035, 0.035]} />
       </mesh>
-      <mesh material={dark} position={[-1.3, 1.3, -3.16]}>
-        <planeGeometry args={[0.36, 0.26]} />
+      <mesh material={frame} position={[3.65, 0.5, -3.14]}>
+        <boxGeometry args={[0.035, 1.0, 0.035]} />
       </mesh>
-      <mesh material={frame} position={[-0.2, 0.55, -3.14]}>
-        <boxGeometry args={[2.2, 0.035, 0.035]} />
-      </mesh>
-      <mesh material={frame} position={[-1.15, 0.3, -3.14]}>
-        <boxGeometry args={[0.035, 0.55, 0.035]} />
-      </mesh>
-      <mesh material={frame} position={[m(LANDING.ac.x), m(LANDING.ac.y), -3.14]}>
+      <mesh material={frame} position={[2.9, 1.3, -3.14]}>
         <boxGeometry args={[0.22, 0.16, 0.12]} />
       </mesh>
       {/* one sodium wall lamp, a line not a glow */}
-      <mesh material={sodium} position={[-0.65, 1.85, -3.17]}>
+      <mesh material={sodium} position={[3.35, 1.52, -3.17]}>
         <planeGeometry args={[0.16, 0.03]} />
       </mesh>
       {/* a conduit down the left of the frame */}
-      <mesh material={frame} position={[-2.1, 1.05, -3.15]}>
-        <boxGeometry args={[0.04, 2.1, 0.04]} />
+      <mesh material={frame} position={[-2.1, 0.62, -3.15]}>
+        <boxGeometry args={[0.04, 1.24, 0.04]} />
       </mesh>
 
       {/* The door, with its one cyan edge. */}
