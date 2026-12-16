@@ -100,7 +100,7 @@ export const SHOTS: Shot[] = [
  * metre of the drop, which is the one thing that keeps the ground out of frame.
  */
 export function rideFall(body: [number, number, number]): { pos: [number, number, number]; look: [number, number, number] } {
-  const pos: [number, number, number] = [body[0] - 7.5, body[1] - 0.6, body[2] - 2.5];
+  const pos: [number, number, number] = [body[0] - 4.6, body[1] - 0.4, body[2] - 1.5];
   return { pos, look: [pos[0] + 23, pos[1] + 5.5, pos[2] + 1] };
 }
 
@@ -112,15 +112,16 @@ export interface CrashKey {
 }
 export const CRASH: CrashKey[] = [
   // It leaves him and falls alone.
-  { t: 0.0, pos: [-26, -60, 540], look: [0, -130, 600] },
-  { t: 0.7, pos: [-12, -120, 590], look: [0, -166, 614] },
-  // It lands, straightens, and composes a careful shot of empty asphalt seven
-  // metres ahead — and he falls into it from the top of frame.
-  { t: 1.4, pos: [3.4, -168.55, 610], look: [-0.4, -168.2, 620] },
-  { t: 2.4, pos: [3.5, -168.5, 610.4], look: [-0.2, -167.6, 620.6] },
-  { t: 3.4, pos: [3.6, -168.5, 610.6], look: [0, -168.2, 621] },
-  { t: 3.9, pos: [3.4, -168.45, 610.8], look: [0.4, -168.3, 621.4] },
-  { t: 4.6, pos: [3.2, -168.4, 611.2], look: [0, -168.2, 622] }
+  { t: 0.0, pos: [-26, -58.2, 540], look: [0, -131.4, 600] },
+  { t: 0.7, pos: [-12, -118.2, 590], look: [0, -167.4, 614] },
+  // It lands a little high and a little back, straightens, and composes a
+  // careful shot down at empty asphalt seven metres ahead — so the ground is
+  // in frame before he is, and he falls into it from the top of the picture.
+  { t: 1.4, pos: [3.4, -166.75, 610], look: [-0.4, -169.4, 620] },
+  { t: 2.4, pos: [3.5, -166.7, 610.4], look: [-0.2, -168.9, 620.6] },
+  { t: 3.4, pos: [3.6, -166.7, 610.6], look: [0, -169.4, 621] },
+  { t: 3.9, pos: [3.4, -166.65, 610.8], look: [0.4, -169.5, 621.4] },
+  { t: 4.6, pos: [3.2, -166.6, 611.2], look: [0, -169.4, 622] }
 ];
 
 export interface Beat {

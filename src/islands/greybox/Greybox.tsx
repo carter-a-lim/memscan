@@ -49,6 +49,9 @@ export interface Stats {
   alt: number;
   calls: number;
   fps: number;
+  cam?: number[];
+  body?: number[];
+  pose?: string;
   n?: number;
   scrollTo: (vh: number) => void;
   feed: (px: number) => void;
@@ -207,7 +210,7 @@ const POSE = (pose: Pose): Record<string, [number, number, number]> => {
       return { chest: [10, 0, 0], armL: [-120, 0, 24], foreL: [-20, 0, 0], armR: [-120, 0, -24], foreR: [-20, 0, 0], legL: [-40, 0, 6], shinL: [80, 0, 0], legR: [-20, 0, -6], shinR: [60, 0, 0] };
     case "fall":
       // The star: arms and legs out, and the root lays the body flat.
-      return { chest: [0, 0, 0], armL: [-8, 0, 88], foreL: [-4, 0, 0], armR: [-8, 0, -88], foreR: [-4, 0, 0], legL: [6, 0, 26], shinL: [10, 0, 0], legR: [6, 0, -26], shinR: [10, 0, 0] };
+      return { chest: [-4, 0, 0], armL: [0, 0, 78], foreL: [0, 0, 14], armR: [0, 0, -78], foreR: [0, 0, -14], legL: [0, 0, 30], shinL: [6, 0, 0], legR: [0, 0, -30], shinR: [6, 0, 0] };
     case "land":
       return { chest: [22, 0, 0], armL: [-40, 0, 30], foreL: [-10, 0, 0], armR: [-10, 0, -46], foreR: [-70, 0, 0], legL: [-90, 0, 10], shinL: [100, 0, 0], legR: [-90, 0, -10], shinR: [100, 0, 0] };
     case "keel":
@@ -221,8 +224,12 @@ const POSE = (pose: Pose): Record<string, [number, number, number]> => {
   }
 };
 
-// Head down the drop, front to the lens: the star has to read from the side.
-const TILT: Partial<Record<Pose, number>> = { fall: Math.PI / 2, keel: -Math.PI / 2 };
+// The fall is authored to the lens, not to the body. The camera looks along +x,
+// so turning him a quarter turn about the vertical stands his spine upright and
+// lays his arms along +-z: every limb lies in the picture plane and none of it
+// foreshortens into the view vector. Any root tilt reintroduces exactly that.
+const YAW: Partial<Record<Pose, number>> = { fall: 0 };
+const TILT: Partial<Record<Pose, number>> = { keel: -Math.PI / 2 };
 
 function Figure({ joints, host }: { joints: React.RefObject<Joints>; host: React.RefObject<Group | null> }) {
   const box = (color: string) => <meshBasicMaterial color={color} />;
@@ -416,7 +423,7 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
     if (h) {
       h.visible = pose !== "hide";
       h.position.set(bodyPos[0], bodyPos[1], bodyPos[2]);
-      h.rotation.set(0, Math.PI, 0);
+      h.rotation.set(0, YAW[pose] ?? Math.PI, 0);
       h.rotateX(TILT[pose] ?? 0);
       const target = POSE(pose);
       for (const [name, group] of Object.entries(joints.current)) {
@@ -431,6 +438,9 @@ function Driver({ joints, host }: { joints: React.RefObject<Joints>; host: React
     stats.band = band;
     stats.t = tRef.current;
     stats.alt = -bodyPos[1];
+    stats.cam = camPos.map((n) => Math.round(n * 10) / 10);
+    stats.body = bodyPos.map((n) => Math.round(n * 10) / 10);
+    stats.pose = pose;
     stats.calls = gl.info.render.calls;
     stats.n = (stats.n ?? 0) + 1;
     const now = state.clock.elapsedTime;
