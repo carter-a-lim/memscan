@@ -1,14 +1,16 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useLoader } from "@react-three/fiber";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
-import { BufferGeometry, Color, Euler, Float32BufferAttribute, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3 } from "three";
+import { Box3, BoxGeometry, BufferGeometry, Color, Euler, Float32BufferAttribute, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { withBase } from "../../lib/url";
 import { NEON } from "./manifest";
 import { massMaterial } from "./toon";
 import slots from "./heroes.json";
+import { CROWNS } from "./skyline";
+import { registerTower } from "./skyline/pick";
 
 /**
  * The hero towers, as five mounted slots.
@@ -86,6 +88,22 @@ function dequantize(geometry: BufferGeometry) {
   return geometry;
 }
 
+/**
+ * A crown box, in the family it belongs to.
+ *
+ * It carries position and normal and nothing else, because that is all a hero
+ * geometry carries: one attribute more and `mergeGeometries` refuses the whole
+ * family rather than the box.
+ */
+function crownGeometry(box: { x: number; y: number; z: number; w: number; h: number; d: number; rotY?: number }, into: Matrix4) {
+  const geometry = new BoxGeometry(box.w, box.h, box.d);
+  geometry.deleteAttribute("uv");
+  const local = new Matrix4().makeTranslation(box.x, box.y, box.z);
+  if (box.rotY) local.multiply(new Matrix4().makeRotationY((box.rotY * Math.PI) / 180));
+  geometry.applyMatrix4(new Matrix4().multiplyMatrices(into, local));
+  return geometry;
+}
+
 function bake(list: HeroSlot[], loaded: GLTF[]) {
   const buckets = new Map<Family, BufferGeometry[]>();
   const matrix = new Matrix4();
@@ -115,6 +133,21 @@ function bake(list: HeroSlot[], loaded: GLTF[]) {
       buckets.set(family, listFor);
     });
   });
+
+  for (const slot of list) {
+    const crown = CROWNS[slot.slug];
+    if (!crown?.length) continue;
+    quaternion.setFromEuler(new Euler(0, (slot.rotationY * Math.PI) / 180, 0));
+    position.set(...slot.position);
+    scale.setScalar(slot.scale);
+    matrix.compose(position, quaternion, scale);
+    const place = matrix.clone();
+    for (const box of crown) {
+      const listFor = buckets.get(box.slot) ?? [];
+      listFor.push(crownGeometry(box, place));
+      buckets.set(box.slot, listFor);
+    }
+  }
 
   return FAMILIES.filter((f) => (buckets.get(f)?.length ?? 0) > 0).map((family) => {
     const merged = mergeGeometries(buckets.get(family)!, false);
@@ -154,6 +187,21 @@ export function HeroModels({ slots: list = HERO_SLOTS }: { slots?: HeroSlot[] })
     loader.setMeshoptDecoder(MeshoptDecoder);
   });
   const baked = useMemo(() => (shown.length ? bake(shown, loaded) : []), [shown, loaded]);
+
+  useEffect(() => {
+    const live = shown.map((slot) => {
+      const scene = loaded[shown.indexOf(slot)]?.scene;
+      if (!scene) return null;
+      const place = new Matrix4().compose(
+        new Vector3(...slot.position),
+        new Quaternion().setFromEuler(new Euler(0, (slot.rotationY * Math.PI) / 180, 0)),
+        new Vector3(slot.scale, slot.scale, slot.scale)
+      );
+      const box = new Box3().setFromObject(scene).applyMatrix4(place);
+      return registerTower(slot.slug, scene, box);
+    });
+    return () => live.forEach((off) => off?.());
+  }, [shown, list, loaded]);
 
   return (
     <group name="hero-models">

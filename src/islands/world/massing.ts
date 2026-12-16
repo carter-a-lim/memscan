@@ -797,10 +797,10 @@ const SLOTS: Array<{ x: number; z: number; clear: number }> = [
   // circle itself; the five models ring the well the street shot stands in.
   { x: PLAZA.x, z: PLAZA.z, clear: 78 },
   { x: 0, z: -1330, clear: 46 },
-  { x: -52.2, z: -994.7, clear: 74 },
-  { x: -61.1, z: -1098.7, clear: 86 },
-  { x: -44.1, z: -1066.5, clear: 92 },
-  { x: -19.3, z: -981.8, clear: 54 }
+  { x: 87.3, z: -1061.4, clear: 74 },
+  { x: 45.4, z: -981, clear: 86 },
+  { x: 139.5, z: -955.4, clear: 92 },
+  { x: -34.2, z: -1024.3, clear: 54 }
 ];
 
 /**
