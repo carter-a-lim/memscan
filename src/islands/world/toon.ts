@@ -76,6 +76,7 @@ const MASS_VERTEX = /* glsl */ `
   // A geometry without the attribute reads zero, so nothing that is not a
   // volume grows a cap line.
   attribute vec3 aCap;
+  #include <skinning_pars_vertex>
   varying vec3 vN;
   varying vec3 vL;
   varying float vWorldY;
@@ -85,15 +86,23 @@ const MASS_VERTEX = /* glsl */ `
   varying vec3 vWorldN;
   varying float vFogDepth;
   void main() {
-    vN = normalize(normalMatrix * normal);
-    vTopGap = aCap.x > 0.5 ? aCap.y - position.y : -1e6;
+    // A SkinnedMesh dressed in this material has to draw the pose the ink
+    // prepass sees. Three compiles the three skinning chunks out for a mass
+    // that is not skinned, so geography computes exactly what it did before.
+    vec3 objectNormal = vec3( normal );
+    vec3 transformed = vec3( position );
+    #include <skinbase_vertex>
+    #include <skinning_vertex>
+    #include <skinnormal_vertex>
+    vN = normalize(normalMatrix * objectNormal);
+    vTopGap = aCap.x > 0.5 ? aCap.y - transformed.y : -1e6;
     vSite = aCap.z;
     vL = normalize((viewMatrix * vec4(uLightWorld, 0.0)).xyz);
-    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vec4 wp = modelMatrix * vec4(transformed, 1.0);
     vWorldY = wp.y;
     vWorldPos = wp.xyz;
-    vWorldN = normalize(mat3(modelMatrix) * normal);
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vWorldN = normalize(mat3(modelMatrix) * objectNormal);
+    vec4 mv = modelViewMatrix * vec4(transformed, 1.0);
     vFogDepth = -mv.z;
     gl_Position = projectionMatrix * mv;
   }
