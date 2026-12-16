@@ -128,6 +128,11 @@ function spots(): Emitter[] {
   return out;
 }
 
+/** The four brightest emitters in the plaza, in one list, for whoever needs
+ *  to know where the light is: the rain reads them to catch light, the halos
+ *  read the whole set. */
+export const LIT_SPOTS = spots().slice(0, 4);
+
 /** Halation: a billboard per emitter, always facing the camera. */
 export function Halos() {
   const tex = useHalo();

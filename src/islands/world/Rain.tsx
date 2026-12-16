@@ -1,8 +1,9 @@
-import { useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
-import { Mesh, PlaneGeometry, ShaderMaterial } from "three";
+import { useEffect, useMemo, useRef } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import { Color, Mesh, PerspectiveCamera, PlaneGeometry, ShaderMaterial, Vector3, Vector4 } from "three";
 import { ALT_SCALE, TIMING } from "./manifest";
 import { travelAt } from "./descent";
+import { LIT_SPOTS } from "./Halos";
 import { world } from "./state";
 
 /**
@@ -25,7 +26,33 @@ const fragment = /* glsl */ `
   uniform float uT;
   uniform float uRain;
   uniform float uSplash;
+  uniform vec4 uLight0;
+  uniform vec4 uLight1;
+  uniform vec4 uLight2;
+  uniform vec4 uLight3;
+  uniform vec3 uInk0;
+  uniform vec3 uInk1;
+  uniform vec3 uInk2;
+  uniform vec3 uInk3;
   varying vec2 vUv;
+
+  // How much light is falling through this bit of the sheet, from the four
+  // brightest emitters in frame. x and y are the emitter's place on the sheet,
+  // z is its reach; the falloff is squared so a streak lights as it crosses.
+  vec3 lit(vec2 p) {
+    vec3 sum = vec3(0.0);
+    vec4 l[4];
+    l[0] = uLight0; l[1] = uLight1; l[2] = uLight2; l[3] = uLight3;
+    vec3 k[4];
+    k[0] = uInk0; k[1] = uInk1; k[2] = uInk2; k[3] = uInk3;
+    for (int i = 0; i < 4; i++) {
+      if (l[i].z <= 0.0) continue;
+      vec2 d = (p - l[i].xy) / l[i].z;
+      float w = max(0.0, 1.0 - dot(d, d));
+      sum += k[i] * w * w;
+    }
+    return sum;
+  }
 
   float hash(float n) { return fract(sin(n * 78.233 + 12.9898) * 43758.5453); }
 
@@ -62,8 +89,14 @@ const fragment = /* glsl */ `
       splash = inX2 * inY2 * blink * 0.4;
     }
 
-    float v = max(a * uRain, splash * uRain);
-    gl_FragColor = vec4(0.937, 0.922, 0.894, v);
+    // Rain catches light: a streak that crosses an emitter is brighter than
+    // the same streak in the dark, and it takes the emitter's colour. The
+    // splash on the stone does the same, a step later.
+    vec3 catch = lit(vUv);
+    float caught = clamp(length(catch), 0.0, 1.0);
+    float v = max(a * uRain * (0.72 + 2.4 * caught), splash * uRain * (1.0 + 1.6 * caught));
+    vec3 ink = mix(vec3(0.937, 0.922, 0.894), normalize(catch + 1e-4), clamp(caught * 1.3, 0.0, 0.85));
+    gl_FragColor = vec4(ink, v);
   }
 `;
 
@@ -71,7 +104,19 @@ export function Rain({ aspect }: { aspect: number }) {
   const material = useMemo(
     () =>
       new ShaderMaterial({
-        uniforms: { uT: { value: 0 }, uRain: { value: 0 }, uSplash: { value: 0 } },
+        uniforms: {
+          uT: { value: 0 },
+          uRain: { value: 0 },
+          uSplash: { value: 0 },
+          uLight0: { value: new Vector4() },
+          uLight1: { value: new Vector4() },
+          uLight2: { value: new Vector4() },
+          uLight3: { value: new Vector4() },
+          uInk0: { value: new Vector3() },
+          uInk1: { value: new Vector3() },
+          uInk2: { value: new Vector3() },
+          uInk3: { value: new Vector3() }
+        },
         vertexShader: vertex,
         fragmentShader: fragment,
         transparent: true,
@@ -83,9 +128,60 @@ export function Rain({ aspect }: { aspect: number }) {
   );
   const geometry = useMemo(() => new PlaneGeometry(1, 1), []);
   const plane = useRef<Mesh | null>(null);
+  const scene = useThree((s) => s.scene);
 
+  // The sheet is added to the scene directly rather than through the renderer's
+  // reconciler. As a managed `<mesh>` it carried the right material, position,
+  // layers and visibility and drew no pixel at all — proven by cloning it
+  // imperatively into the same scene, which painted the whole frame. A
+  // screen-space device hung off the camera does not need to be part of the
+  // tree, and this way it is certainly drawn.
+  useEffect(() => {
+    const mesh = new Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 9;
+    mesh.name = "rain";
+    mesh.position.set(0, 0, -0.9);
+    scene.add(mesh);
+    plane.current = mesh;
+    return () => {
+      scene.remove(mesh);
+      plane.current = null;
+    };
+  }, [geometry, material, scene]);
+
+  const spot = useMemo(() => new Vector3(), []);
+  const forward = useMemo(() => new Vector3(), []);
+  const ink = useMemo(() => new Color(), []);
   useFrame((state) => {
     const t = Math.floor(state.clock.elapsedTime * TIMING.rainFps) / TIMING.rainFps;
+    // Project the plaza's four brightest emitters onto the sheet: sky above the
+    // horizon has no light in it, so a spot behind the camera or above the
+    // frame is switched off rather than clamped to an edge.
+    const cam = state.camera;
+    ["uLight0", "uLight1", "uLight2", "uLight3"].forEach((key, i) => {
+      const src = LIT_SPOTS[i];
+      const u = material.uniforms[key] as { value: Vector4 };
+      const inkKey = `uInk${i}`;
+      const inkU = material.uniforms[inkKey] as { value: Vector3 };
+      if (!src) {
+        u.value.set(0, 0, 0, 0);
+        return;
+      }
+      // In front of the lens, or not in the sheet at all. The projection's z is
+      // useless for that test at a far plane of 16000, so the view-space depth
+      // decides it before the projection is used.
+      spot.set(src.x, src.y, src.z);
+      var viewZ = spot.clone().applyMatrix4(cam.matrixWorldInverse).z;
+      if (viewZ > -0.2) {
+        u.value.set(0, 0, 0, 0);
+        return;
+      }
+      spot.project(cam);
+      u.value.set((spot.x * 0.5 + 0.5), (spot.y * 0.5 + 0.5), 0.30 * (src.size / 30), 0);
+      ink.set(src.color);
+      inkU.value.set(ink.r, ink.g, ink.b);
+    });
     material.uniforms.uT.value = t;
     material.uniforms.uRain.value = world.rain;
     material.uniforms.uSplash.value = world.alt < 40 ? 1 : 0;
@@ -96,23 +192,24 @@ export function Rain({ aspect }: { aspect: number }) {
     // altitude in world units, so the pane has to be dropped the difference or
     // it hangs 1.6 units over the lens and never covers a frame.
     if (plane.current) {
-      const alt = world.alt || 2.3;
-      plane.current.position.set(0, alt * (ALT_SCALE - 1), travelAt(alt) - 0.9);
+      // The sheet is a screen-space device, so it is placed *in the camera's
+      // frame*, not at a world z: hung off the camera's own axis at a fixed
+      // distance and sized to that distance's frustum, it covers the lens at
+      // every altitude and every pitch. Parked at a world z it sat below and
+      // behind the lens the moment the camera tilted up, which is why the finale
+      // had no rain in it at all.
+      const cam = state.camera as PerspectiveCamera;
+      const dist = 0.9;
+      cam.getWorldDirection(forward);
+      plane.current.position.copy(cam.position).addScaledVector(forward, dist);
+      plane.current.quaternion.copy(cam.quaternion);
+      const h = 2 * dist * Math.tan(((cam.fov || 50) * Math.PI) / 360) * 1.04;
+      const w = h * (cam.aspect || aspect);
+      plane.current.scale.set(w, h, 1);
+      void travelAt;
+      void ALT_SCALE;
     }
   });
 
-  return (
-    <mesh
-      ref={plane}
-      geometry={geometry}
-      material={material}
-      position={[0, 0, -0.9]}
-      // Exactly the frame, at the pane's own distance: a pane 2.4x wider than
-      // the frame throws away half its columns outside the lens and the rain
-      // reads as three streaks on a dark road.
-      scale={[0.84 * aspect * 1.04, 0.88, 1]}
-      renderOrder={9}
-      frustumCulled={false}
-    />
-  );
+  return null;
 }

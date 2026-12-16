@@ -15,7 +15,6 @@ import {
 } from "three";
 import { Batched, type Box } from "./batch";
 import { Halos, Landmark, Splash, WallWash } from "./Halos";
-import { Reflection } from "./Reflection";
 import { massMaterial } from "./toon";
 import { NEON, PLAZA, RAMP, VALUES, mixHex } from "./manifest";
 
