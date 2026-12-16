@@ -17,50 +17,80 @@
 
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { BoxGeometry, InstancedMesh, Matrix4, Object3D } from "three";
-import { RAMP, VALUES } from "../manifest";
+import { NEON, RAMP, VALUES } from "../manifest";
 import { Batched, type Box } from "../batch";
-import { mass } from "./kit";
+import { mass, emitter } from "./kit";
 import { WALL, DECK, STREET } from "./frame";
 
-const block = mass("L4", { facade: true });
+const block = mass("L4", { facade: false });
 const ledge = mass("L3");
-const cellMat = mass("L3");
+const cellMat = mass("L3", { screen: false });
+const litA = emitter(NEON.sodium);
+const litB = emitter(RAMP.S2.light);
+const litC = emitter(NEON.cyan);
 
 const z0 = DECK.z1 - 4;
 const z1 = 588;
 const y0 = -STREET + 4;
 const y1 = -6;
 
-/** Window cells on the west face: two greys, no two neighbours alike. */
+/**
+ * Window cells on the west face, at the reference's 3.2 × 3.4 m, in two calls:
+ * the dark field is a mass, so the ink pass scores it, and one cell in nine is
+ * an emitter, because everything bright on this site emits. The shader's own
+ * lattice draws ten-metre floors, which at this distance reads as three slabs.
+ */
 const CELLS = (() => {
   const cols = Math.floor((z1 - z0) / WALL.cell.w);
   const rows = Math.floor((y1 - y0) / WALL.cell.h);
-  const out: Array<[number, number, number]> = [];
+  const out: Array<{ z: number; y: number; lit: number }> = [];
   for (let r = 0; r < rows; r += 1) {
     for (let c = 0; c < cols; c += 1) {
-      out.push([z0 + c * WALL.cell.w + WALL.cell.w / 2, y0 + r * WALL.cell.h + WALL.cell.h / 2, (c * 7 + r * 13) % 5]);
+      out.push({
+        z: z0 + c * WALL.cell.w + WALL.cell.w / 2,
+        y: y0 + r * WALL.cell.h + WALL.cell.h / 2,
+        lit: (c * 7 + r * 13) % 9
+      });
     }
   }
   return out;
 })();
 
+const darkCells = CELLS.filter((c) => !c.lit);
+const litA_cells = CELLS.filter((c) => c.lit === 1 || c.lit === 5);
+const litB_cells = CELLS.filter((c) => c.lit === 3 || c.lit === 7);
+const litC_cells = CELLS.filter((c) => c.lit === 4);
+
 function Cells() {
-  const ref = useRef<InstancedMesh | null>(null);
-  const geometry = useMemo(() => new BoxGeometry(0.12, WALL.cell.h * 0.62, WALL.cell.w * 0.74), []);
+  const geo = useMemo(() => new BoxGeometry(0.12, WALL.cell.h * 0.62, WALL.cell.w * 0.74), []);
+  const dark = useRef<InstancedMesh | null>(null);
+  const litA_r = useRef<InstancedMesh | null>(null);
+  const litB_r = useRef<InstancedMesh | null>(null);
+  const litC_r = useRef<InstancedMesh | null>(null);
   useLayoutEffect(() => {
-    const mesh = ref.current;
-    if (!mesh) return;
     const dummy = new Object3D();
-    CELLS.forEach(([z, y], i) => {
-      dummy.position.set(WALL.x - 0.06, y, z);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
+    const place = (mesh: InstancedMesh | null, items: typeof CELLS) => {
+      if (!mesh) return;
+      items.forEach((cell, i) => {
+        dummy.position.set(WALL.x - 0.06, cell.y, cell.z);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+    };
+    place(dark.current, darkCells);
+    place(litA_r.current, litA_cells);
+    place(litB_r.current, litB_cells);
+    place(litC_r.current, litC_cells);
     void new Matrix4();
-  }, []);
+  }, [geo]);
   return (
-    <instancedMesh ref={ref} args={[geometry, cellMat, CELLS.length]} frustumCulled={false} />
+    <>
+      <instancedMesh ref={dark} args={[geo, cellMat, darkCells.length]} frustumCulled={false} />
+      <instancedMesh ref={litA_r} args={[geo, litA, litA_cells.length]} frustumCulled={false} />
+      <instancedMesh ref={litB_r} args={[geo, litB, litB_cells.length]} frustumCulled={false} />
+      <instancedMesh ref={litC_r} args={[geo, litC, litC_cells.length]} frustumCulled={false} />
+    </>
   );
 }
 
@@ -69,13 +99,13 @@ const LEDGES = (() => {
   const out: Box[] = [];
   for (let y = y0 + WALL.cell.h * 4; y < y1; y += WALL.cell.h * 4) {
     out.push({
-      x: WALL.x - 0.35,
+      x: WALL.x - 0.5,
       y,
       z: (z0 + z1) / 2,
-      w: 0.7,
-      h: 0.3,
+      w: 1.0,
+      h: 0.34,
       d: z1 - z0,
-      color: RAMP.L4.light
+      color: RAMP.L3.light
     });
   }
   // The avenue's kerb lines, so the crash has a street under it and not just a

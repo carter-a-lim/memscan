@@ -69,8 +69,11 @@ import { CONTENT, PROJECTS, SIDE_QUESTS, STORIES, TOWER_LABEL } from "../islands
     inset: 0;
     z-index: 1;
   }
+  /* The last frame exists for the scroll, not only for the stepper: the
+     document is one viewport taller than the band table so max scroll reaches
+     the end of the street band instead of stopping a second short. */
   .cut-scroll {
-    height: var(--doc-vh);
+    height: calc(var(--doc-vh) + 100vh);
   }
   /* The record is the document, not the enhancement: it reads with JavaScript
      off, in descent order, and the canvas is laid over it. */

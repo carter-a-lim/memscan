@@ -30,36 +30,19 @@ export interface Shot {
 export const FPS = 60;
 export const TOTAL_S = 30.4;
 export const TOTAL_FRAMES = 1824;
-/** The first frame of each real cut: run → watch, watch → fall, fall → crash. */
-export const CUT_FRAMES: number[] = [493, 583, 1393];
+/**
+ * The first frame of each declared cut — the film's own list, not a re-derivation:
+ * run → watch (8.200), watch → fall (9.700), fall → crash (23.200), and the band
+ * boundary at 27.800, which the certified sidecar also flags (the camera steps
+ * 2.05 m there). The picture does not cut at 27.800; the edit is declared.
+ */
+export const CUT_FRAMES: number[] = [493, 583, 1393, 1669];
 
 /* ----------------------------------------------------------------- the frame */
 
-/**
- * The one map into the site, mirrored from `frame.ts` (owned by the set pass).
- * Swap these three lines for `import { worldFrame, SET_SCALE, ORIGIN_Z, STREET }
- * from "./frame"` the moment that file lands; the numbers are the contract's.
- */
-export const DECK = { x0: -60, x1: 60, z0: 0, z1: 141.5 };
-export const STREET = 170;
-export const EYE = 1.65;
-export const PARAPET = 0.85;
-export const SIGN = {
-  x: 0,
-  z: 205,
-  width: 64,
-  depth: 40,
-  height: 130,
-  board: { x0: -28, x1: 28, y0: 14, y1: 40, z: 184.4 }
-};
-export const ALLEY = { x: 0, z: 596, width: 9, depth: 60 };
-export const SET_SCALE = 0.3132;
-export const ORIGIN_Z = -1309;
-
-/** Cutscene metres → world units: the deck at 53.242, the street at 0. */
-export function worldFrame(p: V3): V3 {
-  return [p[0] * SET_SCALE, (STREET + p[1]) * SET_SCALE, ORIGIN_Z + p[2] * SET_SCALE];
-}
+/** One frame, one map: `frame.ts` owns the geometry and the transform. */
+import { ALLEY, DECK, EYE, ORIGIN_Z, PARAPET, SET_SCALE, SIGN, STREET, worldFrame } from "./frame";
+export { ALLEY, DECK, EYE, ORIGIN_Z, PARAPET, SET_SCALE, SIGN, STREET, worldFrame };
 
 /* ------------------------------------------------------------- the timeline */
 
