@@ -793,12 +793,14 @@ const roofLine = (ctx: Ctx, top: Volume) => {
  * cannot grow through a Blender one.
  */
 const SLOTS: Array<{ x: number; z: number; clear: number }> = [
-  // The megatower stands in the plaza, so its clearance is the circle itself.
+  // The plaza's own monolith stands in the circle, so its clearance is the
+  // circle itself; the five models ring the well the street shot stands in.
   { x: PLAZA.x, z: PLAZA.z, clear: 78 },
-  { x: -310, z: -700, clear: 74 },
-  { x: 340, z: -690, clear: 86 },
-  { x: -540, z: -770, clear: 62 },
-  { x: 540, z: -780, clear: 54 }
+  { x: 0, z: -1330, clear: 46 },
+  { x: -52.2, z: -994.7, clear: 74 },
+  { x: -61.1, z: -1098.7, clear: 86 },
+  { x: -44.1, z: -1066.5, clear: 92 },
+  { x: -19.3, z: -981.8, clear: 54 }
 ];
 
 /**
