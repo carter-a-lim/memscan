@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" href="data:," />
+    <title>MEMSCAN — hero models, night frame</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #05060f; overflow: hidden; }
+      canvas { display: block; }
+      #hud {
+        position: fixed; left: 16px; bottom: 14px; z-index: 2;
+        font: 500 12px/1.4 "Chakra Petch", "Consolas", monospace;
+        letter-spacing: 0.08em; text-transform: uppercase;
+        color: #fff4dc; opacity: 0.62;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+      }
+      #hud b { color: #ffc24a; font-weight: 700; }
+    </style>
+  </head>
+  <body>
+    <div id="hud"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

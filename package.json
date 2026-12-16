@@ -10,7 +10,10 @@
     "preview": "astro preview --host 127.0.0.1 --port 4321",
     "typecheck": "tsc --noEmit",
     "fonts": "node scripts/sync-fonts.mjs",
-    "shots": "node scripts/verify.mjs"
+    "shots": "node scripts/verify.mjs",
+    "heroes": "node scripts/blender/build-heroes.mjs",
+    "preview:heroes": "vite --config preview/vite.config.mjs",
+    "shots:heroes": "node preview/shoot.mjs --out renders/m4-hero-models"
   },
   "dependencies": {
     "@astrojs/react": "^6.0.6",

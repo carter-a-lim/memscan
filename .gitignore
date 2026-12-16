@@ -6,3 +6,6 @@ dist/
 *.log
 renders/
 scripts/paint/.work/
+
+# Blender leaves bytecode next to the bpy scripts
+__pycache__/
