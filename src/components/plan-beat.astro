@@ -939,11 +939,11 @@
             uSkyCol: { value: SKY_RGB.clone() },
             uGndCol: { value: GND_RGB.clone() },
             uNight: { value: NIGHT ? 1 : 0 },
-            uUpCol: { value: new THREE.Vector3(0.72, 0.66, 1.0) },
-            uUpGain: { value: 0.068 },
-            uUpFloor: { value: 0.004 },
+            uUpCol: { value: new THREE.Vector3(0.78, 0.72, 1.0) },
+            uUpGain: { value: 0.55 },
+            uUpFloor: { value: 0.02 },
             uUpTail: { value: 4.5 },
-            uWarmCol: { value: new THREE.Vector3(1.0, 0.72, 0.30) },
+            uWarmCol: { value: new THREE.Vector3(1.0, 0.46, 0.20) },
             uAmbI: { value: AMB_I },
             uNcz: { value: LIGHT_NCZ ? 1 : 0 },
             // Their surface: theme albedo, tinted edge, per-district band and cam widening.
@@ -1158,7 +1158,11 @@
             "    if (uNight > 0.5) {",
             "      float up = 25.6 * exp(-max(vWD.y, 0.0) / 26.1) + uUpTail * 10.9 * exp(-max(vWD.y, 0.0) / 188.2);",
             "      vec3 tint = mix(uWarmCol, uUpCol, smoothstep(0.0, 60.3, vWD.y));",
-"      c = albedo * (tint * up * uUpGain * mix(1.0, ao, 0.5)) + tint * uUpFloor;",
+            // An up-facing normal is a plaza or a low roof, and sodium falling on it reads as a
+            // flat cream sheet - the still warm is patches on verticals. Walls take the light,
+            // roofs and ground take almost none.
+            "      float vert = 1.0 - smoothstep(0.22, 0.78, n.y);",
+            "      c = albedo * (tint * up * uUpGain * vert * mix(1.0, ao, 0.5)) + tint * uUpFloor * vert;",
             // Most walls in the still are black, and the ones that are not stand on a lit
             // street: the district map already carries where the bright streets run, so it
             // decides how much of the street light reaches this face. Without it every wall
@@ -1267,7 +1271,7 @@
       // what gives the still's band a warm edge instead of one flat hue.
       const matRoads = new THREE.MeshLambertMaterial({
         color: lift(0x33465a),
-        emissive: NIGHT ? new THREE.Color(0x2ee8c4).multiplyScalar(EXPOSURE * 0.95) : lift(0x0a121a),
+        emissive: NIGHT ? new THREE.Color(0x22d8f0).multiplyScalar(EXPOSURE * 0.95) : lift(0x0a121a),
       });
       // A road is not one value. At 2.5x the emissive saturated G and B at 255 and 160k
       // pixels came out the identical colour - a printed glow instead of light. The
@@ -1282,11 +1286,11 @@
           .replace("#include <common>", "#include <common>" + NL + "varying vec3 vRoadW;")
           .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>" + NL
             + "float roadCell = fract(sin(dot(floor(vRoadW.xz / 26.0), vec2(12.9898, 78.233))) * 43758.5453);" + NL
-            + "totalEmissiveRadiance *= 0.62 + 0.62 * roadCell;");
+            + "totalEmissiveRadiance *= 0.84 + 0.30 * roadCell;");
       };
       const matBorders = new THREE.MeshLambertMaterial({
         color: lift(0x25334a),
-        emissive: NIGHT ? new THREE.Color(0xffc24a).multiplyScalar(EXPOSURE * 0.45) : lift(0x060b10),
+        emissive: NIGHT ? new THREE.Color(0xff9a3c).multiplyScalar(EXPOSURE * 0.45) : lift(0x060b10),
       });
       const matOther = new THREE.MeshLambertMaterial({ color: lift(0x101a26) });
 
@@ -2300,7 +2304,7 @@
           // downtown towers"). Dashes are 22 m on, 16 m off: about 19 px and 14 px at the
           // plan pose, a hairline broken into readable segments at this scale.
           const mat = new LineMaterial({
-            color: lift(0xffc24a).getHex(),
+            color: lift(NIGHT ? 0xff9a3c : 0xffc24a).getHex(),
             linewidth: 2,
             dashed: true,
             dashSize: 22,
@@ -3406,10 +3410,10 @@
         const ROAD = 0x2a2f3b;
         const PAVE = 0x39404f;
         const KERB = 0x525a6e;
-        const LIP = 0xffc24a;
+        const LIP = NIGHT ? 0xff9a3c : 0xffc24a;
         const DASH = 0xbfb392;
         const POST = 0x1a1d26;
-        const HEAD = 0xffd98a;
+        const HEAD = NIGHT ? 0xffb46a : 0xffd98a;
         const parts = new Map<number, number[]>();
         const tri = (colour: number, ...pts: number[][]) => {
           let arr = parts.get(colour);
