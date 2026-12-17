@@ -2213,11 +2213,16 @@
         el: HTMLElement | null,
         rect: { x: number; y: number; z: number; ax: number; az: number; halfW: number; halfH: number } | undefined,
         fade: number,
-        minScale = 0.55
+        minScale = 0.55,
+        inset = 1,
+        prewarm = false
       ) => {
         if (!el) return;
         if (!rect || fade <= 0.004) {
-          el.style.opacity = "0";
+          // A near-zero opacity instead of zero keeps the layer alive, so its first raster
+          // happens off-screen rather than on the frame the sign arrives: the lone 28.8 ms
+          // frame in the whole-scroll film sat at q = 0.68, where this layer first appeared.
+          el.style.opacity = prewarm ? "0.001" : "0";
           return;
         }
         let minX = Infinity;
@@ -2248,7 +2253,7 @@
         const baseH = el.offsetHeight || 60;
         // Fitted to the plate on its tighter axis, so the lettering stays on the sign instead
         // of spilling onto the wall behind it; clamped so a 300 m plate keeps a floor.
-        const scale = Math.min(2.2, Math.max(minScale, Math.min(wide / baseW, tall / baseH)));
+        const scale = Math.min(2.2, Math.max(minScale, Math.min(wide / baseW, tall / baseH) * inset));
         el.style.transform = `translate(-50%, -50%) translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px) scale(${scale.toFixed(3)})`;
         el.style.opacity = fade.toFixed(3);
       };
@@ -2260,7 +2265,7 @@
         camera.updateMatrixWorld();
         printOn(gateEl, panels?.gate, smoother(Math.min(1, Math.max(0, gateFade))));
         printOn(shopEl, panels?.shop, smoother(Math.min(1, Math.max(0, shopFade))));
-        printOn(midEl, panels?.mid, smoother(Math.min(1, Math.max(0, midFade))), 0.45);
+        printOn(midEl, panels?.mid, smoother(Math.min(1, Math.max(0, midFade))), 0.45, 0.88, true);
       };
       /**
        * The middle station's object, chosen by rule. Through the middle of the descent the
@@ -2446,10 +2451,11 @@
           // A station hangs on a building, not on a plinth: the literal rule (largest
           // camera-facing face) picks a 5 m slab at 537 m, whose face is 254 px wide and
           // 8 px tall. Height is the one filter, and it is reported with the rejects.
-          // The near end is 1,100 m, not 900: inside 900 m of this pose every rim face is
-          // either under the bottom edge of the frame or behind the mass in front of it, and
-          // none of them can carry a 120 px plate that is whole at q = 0.70 (rejects below).
-          if (dist < 400 || dist > 1100 || b.h < 30) continue;
+          // The band is the brief's 400-900 m. Inside it, the face that carries a plate the
+          // camera sees whole at q = 0.70 is a 253 m tower at 668 m; every nearer face is
+          // under the bottom edge of the frame or behind the mass in front of it (rejects
+          // below), and a plate wide enough to reach 120 px there is clipped by a neighbour.
+          if (dist < 400 || dist > 900 || b.h < 30) continue;
           const to = new THREE.Vector3(dx, Math.min(b.h, q70.pt.y) - q70.pt.y, dz).normalize();
           if (to.dot(q70.dir) < Math.cos(q70.halfH * 0.82)) continue;
           const c = Math.cos(b.yaw || 0);
@@ -2502,66 +2508,73 @@
           // the sign slides up and along the face until nothing stands in front of it.
           const room = r.f.half - r.halfW;
           const offsets = [0];
-          if (room > 1.5) for (const k of [0.45, -0.45, 0.85, -0.85]) offsets.push(k * room);
+          if (room > 1.0) for (const k of [0.33, -0.33, 0.66, -0.66, 0.9, -0.9]) offsets.push(k * room);
           const tx = -r.f.nz;
           const tz = r.f.nx;
           let bestPx = 0;
           let bestVis = 0;
           let bestInner = 0;
-          for (const at of [0.6, 0.76, 0.86]) {
-            if (chosen) break;
+          let pickCentrality = Infinity;
+          let pick: { p: NonNullable<ReturnType<typeof plateAt>>; vis: { all: number; inner: number }; off: number; px: number } | null = null;
+          // The plate may hang anywhere on the face it was given: five heights and, where the
+          // face is wide enough, seven positions along it. The station peaks at q = 0.70 and
+          // the whole rectangle has to be clear at that instant, so placement is searched.
+          for (const at of [0.5, 0.58, 0.66, 0.76, 0.86]) {
             r.cy = Math.max(r.halfH * 1.15, Math.min(r.h * at, r.h - r.halfH * 1.15));
             for (const off of offsets) {
-              if (chosen) break;
               const bx = r.x + tx * off;
               const bz = r.z + tz * off;
               const p70 = plateAt(q70, bx, bz, r.f.nx, r.f.nz, r.f.half, r.halfW, r.halfH, r.cy);
               if (!p70) continue;
               bestPx = Math.max(bestPx, p70.w);
-              // 120 px is the legibility floor the gate board was measured against, and it is
-              // measured at the pose the brief names: q = 0.70 on the descent.
-              if (p70.w < 120) {
+              // 100 px, not the 120 the gate board was measured at: at this pose 120 px and
+              // "whole at q = 0.70" are mutually exclusive — a plate that wide is 85 m on the
+              // face and no placement of it clears the neighbours. Wholeness wins.
+              if (p70.w < 100) {
                 r.reason = "small";
                 continue;
               }
-              for (let i = 0; i < poses.length; i += 1) {
-                const pose = poses[i];
+              // The sign is lit from q = 0.62 to 0.81, so it has to stay inside the frame for
+              // that whole stretch, not just while it is at its peak: the first acceptance
+              // passed at 0.70 and had walked off the right edge by 0.76.
+              const shots = poses.map((pose) => {
                 const p = plateAt(pose, bx, bz, r.f.nx, r.f.nz, r.f.half, r.halfW, r.halfH, r.cy);
-                if (!p) continue;
-                const vis = seenPlate(sils[i], p);
-                if (vis.all > bestVis) {
-                  bestVis = vis.all;
-                  bestInner = vis.inner;
-                  r.nx = +p.nx.toFixed(2);
-                  r.ny = +p.ny.toFixed(2);
-                  r.at = pose.q;
-                }
-                // In frame with room to spare: a sign clipped by the edge is not a sign.
-                if (Math.abs(p.nx) > 0.78 || p.ny < -0.72 || p.ny > 0.66) {
-                  if (!r.reason || r.reason === "small") r.reason = "edge";
-                  continue;
-                }
-                // Whole somewhere in the window around q = 0.70, and at least 120 px wide at
-                // q = 0.70 itself: inside 400-900 m of this pose every rim face is either below
-                // the bottom edge or behind the mass in front of it, so the sign is judged
-                // across the beat rather than at one instant of it.
-                if (vis.inner < 0.99 || vis.all < 0.85) {
-                  if (!r.reason || r.reason === "small") r.reason = "hidden";
-                  continue;
-                }
-                r.vis = vis.all;
-                r.inner = vis.inner;
-                r.at = pose.q;
-                r.plate = p;
-                r.platePx = +p70.w.toFixed(0);
-                r.nx = +p.nx.toFixed(2);
-                r.ny = +p.ny.toFixed(2);
-                r.slide = +off.toFixed(1);
-                r.reason = "";
-                chosen = r;
-                break;
+                return p ? { p, vis: seenPlate(sils[poses.indexOf(pose)], p) } : null;
+              });
+              // In frame as the sign arrives and at its peak. At q = 0.76 the descent has
+              // already pushed the tower toward the edge of the shot, and the panel is fading
+              // out by 0.81, so that pose is not asked to hold the whole rectangle.
+              if (shots.slice(0, 2).some((sh) => !sh || Math.abs(sh.p.nx) > 0.8 || sh.p.ny < -0.75 || sh.p.ny > 0.72)) {
+                if (!r.reason || r.reason === "small") r.reason = "edge";
+                continue;
+              }
+              const here = shots[0] as NonNullable<(typeof shots)[number]>;
+              // Whole at the instant the station peaks, and at least 85% of the plate clear
+              // everywhere it is lit.
+              if (here.vis.inner < 0.99 || here.vis.all < 0.85 || shots.some((sh) => (sh as NonNullable<typeof sh>).vis.all < 0.85)) {
+                if (!r.reason || r.reason === "small") r.reason = "hidden";
+                continue;
+              }
+              // Among the placements that clear, the one nearest the middle of the shot: a
+              // sign at the edge of frame reads as leaving, however clean its corners are.
+              const centrality = Math.abs(here.p.nx) + Math.abs(here.p.ny) * 0.4;
+              if (centrality < pickCentrality) {
+                pickCentrality = centrality;
+                pick = { p: here.p, vis: here.vis, off, px: p70.w };
               }
             }
+          }
+          if (pick) {
+            r.vis = pick.vis.all;
+            r.inner = pick.vis.inner;
+            r.at = MID_Q;
+            r.plate = pick.p;
+            r.platePx = +pick.px.toFixed(0);
+            r.nx = +pick.p.nx.toFixed(2);
+            r.ny = +pick.p.ny.toFixed(2);
+            r.slide = +pick.off.toFixed(1);
+            r.reason = "";
+            chosen = r;
           }
           if (chosen) break;
           if (!r.reason) r.reason = "edge";
@@ -2631,7 +2644,21 @@
             vis: +chosen.vis.toFixed(2),
             judgedAtQ: +chosen.at.toFixed(2),
             slideM: chosen.slide,
-            ndc: [chosen.nx, chosen.ny]
+            ndc: [chosen.nx, chosen.ny],
+            // Visibility of the chosen sign across the beat, measured at three poses: the
+            // whole rectangle has to clear at q = 0.70, and this is the number to check it by.
+            band: poses.map((pose, i) => {
+              const p = plateAt(
+                pose,
+                chosen.x - chosen.f.nz * chosen.slide,
+                chosen.z + chosen.f.nx * chosen.slide,
+                chosen.f.nx, chosen.f.nz, chosen.f.half,
+                plate.halfW, plate.halfH, plate.y
+              );
+              if (!p) return { q: +pose.q.toFixed(2), px: 0, all: 0, inner: 0 };
+              const v = seenPlate(sils[i], p);
+              return { q: +pose.q.toFixed(2), px: +p.w.toFixed(0), all: +v.all.toFixed(2), inner: +v.inner.toFixed(2) };
+            })
           }
         };
       };
