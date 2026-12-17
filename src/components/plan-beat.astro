@@ -678,6 +678,21 @@
             // district still reports 41,291.
             uMed: { value: new THREE.Vector2() },
             uMedR: { value: 0 },
+            // The avenue to the park. This district's own table has no street in it — the
+            // median block is 13 m across and the largest is 314 m — so the landing is on a
+            // slot cut through the mass along the sightline, the way the park's own clearing
+            // is cut. It widens as the descent comes down, so the plan pose is untouched.
+            uCorA: { value: new THREE.Vector2() },
+            uCorD: { value: new THREE.Vector2(0, 1) },
+            uCorN: { value: new THREE.Vector2(-1, 0) },
+            uCorW: { value: 0 },
+            uCorL: { value: 0 },
+            // Distance haze. The mass is a raw shader, so scene.fog never reached it and far
+            // geometry ended at a hard edge; this is the same idea as the plate's fog, blended
+            // in the fragment toward the smog tone so a street's far end fades instead of
+            // stopping. uHaze is (near, far) in metres, scaled by the shot in the pose code.
+            uCamPos: { value: new THREE.Vector3() },
+            uHaze: { value: new THREE.Vector2(700, 2600) },
             uLight: { value: new THREE.Vector3(-0.45, 0.78, 0.44) },
             // Their `_m` surface map. uMOn stays 0 until the district's DDS has decoded, so a
             // failed fetch leaves the mass on its unmodulated albedo rather than a flat tint.
@@ -698,8 +713,14 @@
             "uniform vec2 uCam;",
             "uniform float uLodFar;",
             "uniform vec4 uMUvX;",
+            "out vec3 vWD;",
             "uniform vec2 uMed;",
             "uniform float uMedR;",
+            "uniform vec2 uCorA;",
+            "uniform vec2 uCorD;",
+            "uniform vec2 uCorN;",
+            "uniform float uCorW;",
+            "uniform float uCorL;",
             "out vec3 vN;",
             "out float vH;",
             "out float vInterior;",
@@ -717,6 +738,23 @@
             "  if (uMedR > 0.0 && distance(A.xy, uMed) < uMedR) {",
             "    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);",
             "    return;",
+            "  }",
+            "  if (uCorW > 0.0) {",
+            // The cut tests the block's own rotated footprint against the slot, not its
+            // centre: a box whose centre sits just outside would otherwise stand across
+            // the street and close the view to the park.
+            "    vec2 rel = A.xy - uCorA;",
+            "    float al = dot(rel, uCorD);",
+            "    float hx = A.z * 2.0;",
+            "    float hz = A.w * 2.0;",
+            "    vec2 ex = vec2(ca, sa);",
+            "    vec2 ez = vec2(-sa, ca);",
+            "    float ph = abs(hx * dot(ex, uCorN)) + abs(hz * dot(ez, uCorN));",
+            "    float pa = abs(hx * dot(ex, uCorD)) + abs(hz * dot(ez, uCorD));",
+            "    if (al > -pa - 6.0 && al < uCorL + pa && abs(dot(rel, uCorN)) < uCorW + ph) {",
+            "      gl_Position = vec4(0.0, 0.0, 2.0, 1.0);",
+            "      return;",
+            "    }",
             "  }",
             "  if ((lod < 0.5 && dist > uLodFar) || (lod > 0.5 && dist <= uLodFar)) {",
             "    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);",
@@ -739,6 +777,7 @@
             "  vec2 planar = vec2(p.x - uMUvX.x, -p.z - uMUvX.y) * uMUvX.zw;",
             "  vec2 centre = vec2(A.x - uMUvX.x, -A.y - uMUvX.y) * uMUvX.zw;",
             "  vMUv = mix(centre, planar, smoothstep(0.95, 0.995, normalize(vN).y));",
+            "  vWD = p;",
             "  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);",
             "}"
           ].join("\n"),
@@ -757,6 +796,14 @@
             "uniform vec3 uSunCol;",
             "uniform vec3 uSkyCol;",
             "uniform vec3 uGndCol;",
+            "uniform vec3 uCamPos;",
+            "uniform vec2 uHaze;",
+            "in vec3 vWD;",
+            "vec3 hazeOut(vec3 c) {",
+            "  float d = distance(vWD, uCamPos);",
+            "  float h = smoothstep(uHaze.x, uHaze.y, d);",
+            "  return mix(c, vec3(0.055, 0.058, 0.115), h * 0.86);",
+            "}",
             "uniform float uNcz;",
             "uniform float uEdge;",
             "out vec4 outColor;",
@@ -787,6 +834,12 @@
             "  float sun = max(dot(n, normalize(uLight)), 0.0);",
             "  float k = mix(0.72, 0.55 + 0.45 * sun, roof);",
             "  float ao = mix(0.62, 1.05, vInterior);",
+            // At street range a facade takes the ramp's own mass colour and nothing else:
+            // the district's exposure-tuned tone reads as saturated cyan a metre away, and a
+            // city face has to sit under its own windows. Above ~180 m nothing changes, so
+            // the plan pose keeps the look it was accepted with.
+            "  float nearWall = (1.0 - smoothstep(60.0, 520.0, distance(vWD, uCamPos))) * mix(0.62, 1.0, 1.0 - roof);",
+            "  albedo = mix(albedo, vec3(0.102, 0.121, 0.235), nearWall * 0.9);",
             "  if (uNcz > 0.5) {",
             "    float sun = max(dot(n, normalize(uSun)), 0.0);",
             "    float hemi = 0.5 + 0.5 * n.y;",
@@ -810,11 +863,29 @@
             // White rims at this density read as a lit architectural model; cyan reads
             // as the city's own light, which is what the register asks for.
             "    c += vec3(0.0, 0.941, 1.0) * (2.0 * 0.652) * e * uEdge * mMod;",
+            // Street-scale windows. The plan pose sees none of this: the term fades by
+            // distance from the camera, so everything past ~165 m keeps exactly the look
+            // the beat was accepted with. It is a world grid — 3.2 m by 3.6 m cells with
+            // a hash per cell — dropped out with the pixel footprint so it cannot shimmer
+            // as the street goes by, and it only touches near-vertical faces.
+            "    float winFade = smoothstep(165.0, 45.0, distance(vWD, uCamPos)) * (1.0 - smoothstep(0.3, 0.62, an.y));",
+            "    if (winFade > 0.002) {",
+            "      vec2 wuv = an.x > an.z ? vec2(vWD.z, vWD.y) : vec2(vWD.x, vWD.y);",
+            "      vec2 wg = wuv / vec2(3.2, 3.6);",
+            "      vec2 fw = fwidth(wg);",
+            "      float aa = clamp(1.0 - max(fw.x, fw.y) * 0.55, 0.0, 1.0);",
+            "      vec2 wc = floor(wg);",
+            "      vec2 wf = fract(wg);",
+            "      float wh = fract(sin(dot(wc, vec2(12.9898, 78.233))) * 43758.5453);",
+            "      float pane = step(0.14, wf.x) * step(wf.x, 0.88) * step(0.2, wf.y) * step(wf.y, 0.84);",
+            "      vec3 wcol = mix(vec3(1.0, 0.72, 0.27), vec3(0.2, 0.86, 0.86), step(0.84, wh));",
+            "      c += wcol * (step(0.52, wh) * pane) * winFade * aa * (0.35 + 0.5 * fract(wh * 7.0));",
+            "    }",
             "    c = grade(acesSsts(c * uExposure * 3.2));",
-            "    outColor = vec4(c, 1.0);",
+            "    outColor = vec4(hazeOut(c), 1.0);",
             "  } else {",
             "    vec3 c = albedo * k * ao * uExposure;",
-            "    outColor = vec4(min(c, vec3(1.0)), 1.0);",
+            "    outColor = vec4(hazeOut(min(c, vec3(1.0))), 1.0);",
             "  }",
             "}"
           ].join("\n")
@@ -1356,7 +1427,14 @@
             "}"
           ].join("\n")
         });
-        const N = 760;
+        /**
+         * Crowns are crowns, not boulders: 1.6-3.4 m across, in clumps of five to nine so a
+         * bed reads as one mass rather than a field of pebbles, and the clumps thin out toward
+         * the rim (a single crown near the boundary, none in the last few metres) so the park
+         * seen from a street is foliage thinning to its edge instead of a wall of spheres.
+         * The size is the fix the Captain asked for; the beds and paths were already there.
+         */
+        const N = 2600;
         const canopies = new THREE.InstancedMesh(crown, crownMat, N);
         const m4 = new THREE.Matrix4();
         const q = new THREE.Quaternion();
@@ -1364,27 +1442,44 @@
         const s3 = new THREE.Vector3();
         let placed = 0;
         let guard = 0;
-        while (placed < N && guard < N * 40) {
-          guard += 1;
-          const a = rnd() * Math.PI * 2;
-          const rr = Math.sqrt(rnd()) * 0.93;
-          const x = medallion.cx + Math.cos(a) * rr * R;
-          const z = medallion.cz + Math.sin(a) * rr * R;
+        const onBed = (x: number, z: number, rr: number) => {
           const dx = x - medallion.cx;
           const dz = z - medallion.cz;
           const ang = Math.atan2(dz, dx);
           const spoke = Math.abs((((ang + Math.PI / 6) % (Math.PI / 3)) + Math.PI) % (Math.PI / 3) - Math.PI / 6);
           const dist = Math.hypot(dx, dz);
-          const onAvenue = dist * spoke < 9 && rr > 0.2;
-          const onRing = Math.abs(dist - 0.56 * R) < 8 || Math.abs(dist - 0.83 * R) < 7;
-          if (onAvenue || onRing || rr < 0.19) continue;
-          const h = 9 + rnd() * 9;
-          const rad = 6.5 + rnd() * 6.5;
-          q.setFromAxisAngle(v3.set(0, 1, 0), rnd() * Math.PI * 2);
-          s3.set(rad, h * 0.55, rad);
-          m4.compose(new THREE.Vector3(x, heightAt(x, z) + h * 0.5, z), q, s3);
-          canopies.setMatrixAt(placed, m4);
-          placed += 1;
+          if (dist * spoke < 9 && rr > 0.2) return false;
+          if (Math.abs(dist - 0.56 * R) < 8 || Math.abs(dist - 0.83 * R) < 7) return false;
+          return rr >= 0.19;
+        };
+        while (placed < N && guard < N * 60) {
+          guard += 1;
+          // Clump centre, thinned toward the rim: density falls off past 0.7 of the radius.
+          const a = rnd() * Math.PI * 2;
+          const rr = Math.sqrt(rnd()) * 0.93;
+          const thin = rr > 0.7 ? (1 - (rr - 0.7) / 0.23) * 0.85 : 0.85;
+          if (rnd() > thin + 0.15) continue;
+          const cx0 = medallion.cx + Math.cos(a) * rr * R;
+          const cz0 = medallion.cz + Math.sin(a) * rr * R;
+          if (!onBed(cx0, cz0, rr)) continue;
+          const n = 5 + Math.floor(rnd() * 5);
+          const spread = 3.4 + rnd() * 2.6;
+          for (let k = 0; k < n && placed < N; k += 1) {
+            const ba = rnd() * Math.PI * 2;
+            const br = Math.sqrt(rnd()) * spread;
+            const x = cx0 + Math.cos(ba) * br;
+            const z = cz0 + Math.sin(ba) * br;
+            const dx = x - medallion.cx;
+            const dz = z - medallion.cz;
+            if (Math.hypot(dx, dz) > R * 0.955) continue;
+            const h = 3.4 + rnd() * 3.2;
+            const rad = 1.6 + rnd() * 1.8;
+            q.setFromAxisAngle(v3.set(0, 1, 0), rnd() * Math.PI * 2);
+            s3.set(rad, h * 0.6, rad);
+            m4.compose(new THREE.Vector3(x, heightAt(x, z) + h * 0.5, z), q, s3);
+            canopies.setMatrixAt(placed, m4);
+            placed += 1;
+          }
         }
         canopies.count = placed;
         canopies.instanceMatrix.needsUpdate = true;
@@ -1680,14 +1775,27 @@
         bearingStart: 0,
         reachEnd: 0,
         tiltEnd: 0,
+        eyeY: 0,
         bearingEnd: 0,
         aim: new THREE.Vector3(BEAT_TARGET.x, 0, BEAT_TARGET.z),
         endFov: 50,
         ready: false,
-        street: null as null | { x: number; z: number; d: number; clear: number }
+        street: null as null | {
+          x: number;
+          z: number;
+          d: number;
+          axis: number;
+          dx: number;
+          dz: number;
+          len: number;
+        }
       };
-      const RADIUS_CLOSE = 0.75;
-      const TILT_OPEN_FROM = 0.04;
+      // Fly in high, then drop: the radius closes over the first 55% of the progress while the
+      // camera is still hundreds of metres up, and the tilt opens over the last 55%, so the
+      // final stretch is a descent down the street's own clear column rather than a diagonal
+      // across the fabric at roof height (which is what clipped a tower at 400 m out).
+      const RADIUS_CLOSE = 0.55;
+      const TILT_OPEN_FROM = 0.45;
 
       /**
        * Street search over City Center's own box table. A candidate is a point on a ring
@@ -1695,140 +1803,261 @@
        * from there to the plate, so a candidate with a wide corridor stands in a street you
        * could walk down to the plaza. Clearance is measured to box footprints, not centres.
        */
+      /** The terrain's own height at a point, from the ground meshes (never the masses). */
+      const groundY = (x: number, z: number) => {
+        const rc = new THREE.Raycaster();
+        rc.far = 4000;
+        rc.set(new THREE.Vector3(x, 3000, z), new THREE.Vector3(0, -1, 0));
+        const hit = rc.intersectObjects(terrainMeshes, false)[0];
+        return hit ? hit.point.y : 0;
+      };
+
       const pickStreetEnd = () => {
         if (!cityInst.length) return;
-        const CELL = 48;
+        (window as unknown as { __groundY: unknown }).__groundY = groundY;
+        /**
+         * Clearance is a signed distance to the nearest block face *at a height*, measured in
+         * the block's own rotated frame, with every block inserted into every 24 m cell its
+         * bounding square touches. Two defects hid a wall in the last three landings: the
+         * search ignored the 86% of blocks that are yawed (the shader applies that rotation,
+         * the test did not), and it only looked one 48 m cell either way while the district's
+         * largest box is 314 m across. Both reported "clear" for a point inside a slab, so
+         * the camera came down inside one and the last frame was that slab's own wall.
+         */
+        const CELL = 24;
         const grid = new Map<string, Inst[]>();
         for (const b of cityInst) {
-          const k = `${Math.floor(b.x / CELL)},${Math.floor(b.z / CELL)}`;
-          const arr = grid.get(k);
-          if (arr) arr.push(b);
-          else grid.set(k, [b]);
+          const r = Math.hypot(b.hw, b.hd) + (b.grow || 0);
+          const x0 = Math.floor((b.x - r) / CELL);
+          const x1 = Math.floor((b.x + r) / CELL);
+          const z0 = Math.floor((b.z - r) / CELL);
+          const z1 = Math.floor((b.z + r) / CELL);
+          for (let i = x0; i <= x1; i += 1) {
+            for (let j = z0; j <= z1; j += 1) {
+              const k = `${i},${j}`;
+              const arr = grid.get(k);
+              if (arr) arr.push(b);
+              else grid.set(k, [b]);
+            }
+          }
         }
-        const clear = (px: number, pz: number) => {
-          let best = Infinity;
+        /** Signed distance to the nearest block face at height y: positive inside a block. */
+        const sd = (px: number, pz: number, py: number) => {
           const cx = Math.floor(px / CELL);
           const cz = Math.floor(pz / CELL);
+          let best = Infinity;
           for (let i = -1; i <= 1; i += 1) {
             for (let j = -1; j <= 1; j += 1) {
               const arr = grid.get(`${cx + i},${cz + j}`);
               if (!arr) continue;
-              for (const b of arr) {
-                const dx = Math.abs(px - b.x) - b.hw;
-                const dz = Math.abs(pz - b.z) - b.hd;
-                const d = Math.max(dx, dz);
+              for (let n = 0; n < arr.length; n += 1) {
+                const b = arr[n];
+                if (py >= b.h) continue;
+                const g = b.grow || 0;
+                const dx = px - b.x;
+                const dz = pz - b.z;
+                const c = Math.cos(b.yaw || 0);
+                const sn = Math.sin(b.yaw || 0);
+                const lx = dx * c - dz * sn;
+                const lz = dx * sn + dz * c;
+                const d = Math.min(b.hw + g - Math.abs(lx), b.hd + g - Math.abs(lz));
                 if (d < best) best = d;
               }
             }
           }
           return best;
         };
-        const bearing0 = DESCENT.bearingStart;
+        const eyeAt = (x: number, z: number) => groundY(x, z) + 1.7;
+
         /**
-         * Their City Center is a jittered grid, so a straight line from an arbitrary ring
-         * point does not reach the plaza — measured, the best corridor over +-24 deg still
-         * passed 26 m inside a block. What the grid does give is a street beside the park, so
-         * the landing is the closest ring point that can both be dropped into (a clear column)
-         * and see over the strip in front of it to the park floor (a clear line to 120 m out).
-         * Those two clearances are the whole test; a wide empty apron further out also passes
-         * them but puts the park 60 m away behind nothing, which is a worse last frame.
+         * The landing, in world terms: stand in open air 380–520 m from the plaza, on an
+         * avenue that runs at it, with frontage standing on both sides once the slot is cut.
+         * Nothing here reads a "street" out of their table — there is none to read (median
+         * block 13 m across, largest 314 m) — so the street is cut, and what this test
+         * decides is where a cut costs least and leaves the best frontage.
          */
-        const cands: Array<{ x: number; z: number; d: number; bearing: number; column: number; look: number; score: number }> = [];
-        for (let a = -34; a <= 34; a += 1) {
-          const bearing = bearing0 + a * ANG;
-          for (let r = 140; r <= 200; r += 2) {
+        const n = cityInst.length;
+        const bc = new Float32Array(n);
+        const bs = new Float32Array(n);
+        const bh = new Float32Array(n);
+        const bhw = new Float32Array(n);
+        const bhd = new Float32Array(n);
+        for (let i = 0; i < n; i += 1) {
+          const b = cityInst[i];
+          bc[i] = Math.cos(b.yaw || 0);
+          bs[i] = Math.sin(b.yaw || 0);
+          bh[i] = b.h;
+          bhw[i] = b.hw;
+          bhd[i] = b.hd;
+        }
+        type Cand = {
+          x: number;
+          z: number;
+          d: number;
+          bearing: number;
+          eye: number;
+          cut: number;
+          left: number;
+          right: number;
+          score: number;
+        };
+        const cands: Cand[] = [];
+        const drop = { stand: 0, walls: 0, ground: 0, points: 0 };
+        for (let a = -24; a <= 24; a += 3) {
+          const bearing = DESCENT.bearingStart + a * ANG;
+          for (let r = 388; r <= 500; r += 16) {
             const x = DESCENT.aim.x + Math.sin(bearing) * r;
             const z = DESCENT.aim.z + Math.cos(bearing) * r;
-            const column = clear(x, z);
-            // Sight line to the park: the walk from here to the plate's own rim.
-            let look = Infinity;
-            const tEnd = (r - 136) / r;
-            for (let t = 0; t <= tEnd + 1e-6; t += 1 / 14) {
-              look = Math.min(look, clear(x + (DESCENT.aim.x - x) * t, z + (DESCENT.aim.z - z) * t));
+            const eye = eyeAt(x, z);
+            drop.points += 1;
+            if (sd(x, z, eye) > -4) {
+              drop.stand += 1;
+              continue;
             }
-            const score = Math.abs(r - 168) + Math.max(0, 4 - column) * 40 + Math.max(0, 3 - look) * 40;
-            cands.push({ x, z, d: r, bearing, column, look, score });
+            const toPlaza = Math.atan2(DESCENT.aim.x - x, DESCENT.aim.z - z);
+            const fx = Math.sin(toPlaza);
+            const fz = Math.cos(toPlaza);
+            const nx = -fz;
+            const nz = fx;
+            let cut = 0;
+            let wallL = Infinity;
+            let wallR = Infinity;
+            for (let i = 0; i < n; i += 1) {
+              const dx = cityInst[i].x - x;
+              const dz = cityInst[i].z - z;
+              const along = dx * fx + dz * fz;
+              if (along < -80 || along > 280) continue;
+              const perp = dx * nx + dz * nz;
+              const ap = Math.abs(perp);
+              if (ap > 70) continue;
+              const c = bc[i];
+              const sn = bs[i];
+              const ph = Math.abs(bhw[i] * (c * nx - sn * nz)) + Math.abs(bhd[i] * (sn * nx + c * nz));
+              const pa = Math.abs(bhw[i] * (c * fx - sn * fz)) + Math.abs(bhd[i] * (sn * fx + c * fz));
+              if (ap < 16 + ph && along > -pa - 6) {
+                cut += 1;
+                continue;
+              }
+              if (bh[i] < eye + 2) continue;
+              if (along < 4 || along > 220) continue;
+              const gap = ap - ph;
+              if (perp > 0) {
+                if (gap < wallR) wallR = gap;
+              } else if (gap < wallL) wallL = gap;
+            }
+            // A street, not a plain and not a canyon: a wall on each side of the avenue,
+            // far enough out to leave the pavements, near enough to be seen at eye height.
+            if (!(wallL <= 46 && wallR <= 46 && Math.min(wallL, wallR) >= 13)) {
+              drop.walls += 1;
+              continue;
+            }
+            // The ground the avenue crosses has to stay under the eye in the near field and
+            // not fall away after that. Their terrain is rough enough that most bearings are
+            // behind a ridge by 80 m, and the park is the one thing that has to stay in view:
+            // it sits a few metres *above* this street, so a rise past 100 m costs nothing.
+            let groundOk = true;
+            for (const [t, up] of [[20, 0], [60, 0.5], [120, 3], [200, 4]] as Array<[number, number]>) {
+              const g = groundY(x + fx * t, z + fz * t);
+              if (g > eye + up || g < eye - 7) {
+                groundOk = false;
+                break;
+              }
+            }
+            if (!groundOk) {
+              drop.ground += 1;
+              continue;
+            }
+            const score =
+              Math.abs(a) * 1.2 +
+              Math.abs(r - 430) * 0.15 +
+              cut * 0.35 +
+              Math.max(0, Math.abs(wallL - wallR) - 16) * 0.8;
+            cands.push({ x, z, d: r, bearing, eye, cut, left: wallL, right: wallR, score });
           }
         }
-        cands.sort((a, b) => a.score - b.score);
-        // The column has to stay clear the whole way down, not just at the street: the first
-        // try passed within 2 m of a small block at 70 m up. 8 m of air is what the drop needs.
-        const shortlist = cands
-          .filter((c) => c.column > 3.5 && c.look > 2.5)
-          .slice(0, 40)
-          .concat(cands.slice(0, 4));
-        /** Signed clearance to the nearest block at this height: positive inside it. */
-        const inside = (pt: { x: number; y: number; z: number }) => {
-          const cx = Math.floor(pt.x / CELL);
-          const cz = Math.floor(pt.z / CELL);
-          let best = -Infinity;
+        cands.sort((q, w) => q.score - w.score);
+        const rimY = Math.max(60, medallion.radius * 0.96);
+        /**
+         * Is this point inside geometry that is still *drawn* on the approach? A point inside
+         * a block is only in the way if that block is not the slot we are about to cut: the
+         * drop column sits on the avenue's own axis, so the search has to score the path
+         * against the street as it will exist, not against the district as it was.
+         */
+        const blockedAt = (px: number, pz: number, py: number, c: Cand, fx: number, fz: number, nx: number, nz: number) => {
+          const cx = Math.floor(px / CELL);
+          const cz = Math.floor(pz / CELL);
           for (let i = -1; i <= 1; i += 1) {
             for (let j = -1; j <= 1; j += 1) {
               const arr = grid.get(`${cx + i},${cz + j}`);
               if (!arr) continue;
-              for (const b of arr) {
-                if (pt.y >= b.h || pt.y < 0) continue;
-                const d = Math.min(b.hw - Math.abs(pt.x - b.x), b.hd - Math.abs(pt.z - b.z));
-                if (d > best) best = d;
+              for (let k = 0; k < arr.length; k += 1) {
+                const b = arr[k];
+                if (py >= b.h) continue;
+                const dx = px - b.x;
+                const dz = pz - b.z;
+                const co = Math.cos(b.yaw || 0);
+                const si = Math.sin(b.yaw || 0);
+                const lx = dx * co - dz * si;
+                const lz = dx * si + dz * co;
+                if (Math.abs(lx) >= b.hw || Math.abs(lz) >= b.hd) continue;
+                const rx = b.x - c.x;
+                const rz = b.z - c.z;
+                const ph = Math.abs(b.hw * (co * nx - si * nz)) + Math.abs(b.hd * (si * nx + co * nz));
+                const pa = Math.abs(b.hw * (co * fx - si * fz)) + Math.abs(b.hd * (si * fx + co * fz));
+                const along = rx * fx + rz * fz;
+                if (Math.abs(rx * nx + rz * nz) < 16 + ph && along > -pa - 6 && along < rimY + pa) continue;
+                return true;
               }
             }
           }
-          return best;
+          return false;
         };
-        /**
-         * The street has to survive the approach, not just the landing: one landing that passed
-         * the gap test still flew 2 m inside a block at 70 m up, and another grazed a corner by
-         * 10 cm for a frame. So each finalist's whole path is scored by its narrowest clearance
-         * to any block, and the roomiest path wins.
-         */
-        let chosen: (typeof cands)[number] | null = null;
+        // The whole approach flies through the same yaw-aware test: one landing that cleared
+        // the ground still clipped a block at 70 m up.
+        let chosen: Cand | null = null;
         let chosenHits = Infinity;
-        let chosenClear = -Infinity;
-        for (const c of shortlist) {
-          const tiltEnd = (Math.atan2(c.d, 2.2) * 180) / Math.PI;
+        for (const c of cands.slice(0, 30)) {
+          DESCENT.eyeY = c.eye;
+          const tiltEnd = (Math.acos(Math.min(0.999, c.eye / c.d)) * 180) / Math.PI;
+          const toPlaza = Math.atan2(DESCENT.aim.x - c.x, DESCENT.aim.z - c.z);
+          const cfx = Math.sin(toPlaza);
+          const cfz = Math.cos(toPlaza);
+          const cnx = -cfz;
+          const cnz = cfx;
           let hits = 0;
-          let minClear = Infinity;
           for (let i = 1; i <= 240; i += 1) {
             const pt = descentPoint(i / 240, c.d, tiltEnd, c.bearing);
-            const cl = inside(pt);
-            if (cl > -Infinity) minClear = Math.min(minClear, cl);
-            if (cl > 0) hits += 1;
+            if (blockedAt(pt.x, pt.z, pt.y, c, cfx, cfz, cnx, cnz)) hits += 1;
+            if (hits >= chosenHits) break;
           }
-          if (hits < chosenHits || (hits === chosenHits && minClear > chosenClear)) {
+          if (hits < chosenHits) {
             chosen = c;
             chosenHits = hits;
-            chosenClear = minClear;
-          }
-          if (chosenHits === 0 && chosenClear > 1) break;
-        }
-        // Nudge: a metre either way in bearing or radius can clear a corner the ring search
-        // stepped over, and the landing only has to be a street, not a surveyed point.
-        if (chosen) {
-          for (const dDeg of [-2, -1, 1, 2, 0, -1, 1]) {
-            for (const dR of [0, -2, 2, -4, 4]) {
-              const bx = DESCENT.aim.x + Math.sin(chosen.bearing + dDeg * ANG) * (chosen.d + dR);
-              const bz = DESCENT.aim.z + Math.cos(chosen.bearing + dDeg * ANG) * (chosen.d + dR);
-              if (clear(bx, bz) < 3) continue;
-              const tiltEnd = (Math.atan2(chosen.d + dR, 2.2) * 180) / Math.PI;
-              let hits = 0;
-              for (let i = 1; i <= 240; i += 1) {
-                const pt = descentPoint(i / 240, chosen.d + dR, tiltEnd, chosen.bearing + dDeg * ANG);
-                if (inside(pt) > 0) hits += 1;
-              }
-              if (hits < chosenHits) {
-                chosenHits = hits;
-                chosen = { ...chosen, x: bx, z: bz, d: chosen.d + dR, bearing: chosen.bearing + dDeg * ANG };
-              }
-              if (chosenHits === 0) break;
-            }
-            if (chosenHits === 0) break;
+            if (hits === 0) break;
           }
         }
+        (window as unknown as { __streetSearch: unknown }).__streetSearch = {
+          ...drop,
+          accepted: cands.length,
+          chosen: chosen ? [chosen.x, chosen.z] : null,
+          chosenHits
+        };
         if (!chosen) return;
         DESCENT.reachEnd = chosen.d;
-        DESCENT.tiltEnd = (Math.atan2(chosen.d, 2.2) * 180) / Math.PI;
+        DESCENT.eyeY = chosen.eye;
+        DESCENT.tiltEnd = (Math.acos(Math.min(0.999, DESCENT.eyeY / chosen.d)) * 180) / Math.PI;
         DESCENT.bearingEnd = chosen.bearing;
-        DESCENT.street = { x: chosen.x, z: chosen.z, d: chosen.d, clear: chosen.column };
+        const toPlaza = Math.atan2(DESCENT.aim.x - chosen.x, DESCENT.aim.z - chosen.z);
+        const rim = rimY;
+        DESCENT.street = {
+          x: chosen.x,
+          z: chosen.z,
+          d: chosen.d,
+          axis: toPlaza,
+          dx: Math.sin(toPlaza),
+          dz: Math.cos(toPlaza),
+          len: Math.max(120, chosen.d - rim)
+        };
         DESCENT.ready = true;
         (window as unknown as { __descent: unknown }).__descent = {
           aim: DESCENT.aim.toArray().map((v) => +v.toFixed(1)),
@@ -1838,16 +2067,27 @@
           reachEnd: +DESCENT.reachEnd.toFixed(2),
           tiltEnd: +DESCENT.tiltEnd.toFixed(2),
           bearingEnd: +(DESCENT.bearingEnd / ANG).toFixed(2),
-          end: [chosen.x, 2.2, chosen.z].map((v) => +v.toFixed(1)),
-          streetFrom: "gap between City Center blocks (road mesh has no vertex inside 537 m)",
+          streetFrom: "an avenue cut through City Center's own block grid",
+          street: DESCENT.street,
           streetDistanceM: +chosen.d.toFixed(1),
-          clearLineM: +chosen.look.toFixed(1),
-          columnGapM: +chosen.column.toFixed(1),
+          avenueCutBlocks: chosen.cut,
+          avenueLenM: +DESCENT.street.len.toFixed(0),
+          avenueHalfM: 16,
+          wallLeftM: +chosen.left.toFixed(1),
+          wallRightM: +chosen.right.toFixed(1),
           approachFramesInsideBlocks: chosenHits,
-          approachMinClearanceM: Number.isFinite(chosenClear) ? +chosenClear.toFixed(2) : null,
-          eyeHeightM: 2.2,
+          eyeHeightM: 1.7,
+          eyeY: +DESCENT.eyeY.toFixed(2),
+          groundYAtStreet: +(DESCENT.eyeY - 1.7).toFixed(2),
           endFov: DESCENT.endFov,
-          top5: cands.slice(0, 5).map((c) => ({ d: +c.d.toFixed(0), bearing: +(c.bearing / ANG).toFixed(1), column: +c.column.toFixed(1), look: +c.look.toFixed(1) }))
+          candidates: cands.length,
+          top6: cands.slice(0, 6).map((c) => ({
+            d: +c.d.toFixed(0),
+            cut: c.cut,
+            left: +c.left.toFixed(0),
+            right: +c.right.toFixed(0),
+            score: +c.score.toFixed(1)
+          }))
         };
       };
 
@@ -1861,6 +2101,273 @@
        * moving, and gets the camera off the medallion inside the first tenth of the beat.
        */
       const descentEase = (p: number) => p * p;
+      /** The avenue's width: 0 at the plan pose, full width once the street is in frame. */
+      const setCorridor = (half: number) => {
+        const st = DESCENT.street;
+        if (!st) return;
+        for (const m of massMaterials) {
+          m.uniforms.uCorA.value.set(st.x, st.z);
+          m.uniforms.uCorD.value.set(st.dx, st.dz);
+          m.uniforms.uCorN.value.set(-st.dz, st.dx);
+          m.uniforms.uCorW.value = half;
+          m.uniforms.uCorL.value = st.len;
+        }
+      };
+      /** Haze follows the shot: near enough to read the street, far enough to keep the city. */
+      const setHaze = (reach: number) => {
+        for (const m of massMaterials) {
+          m.uniforms.uCamPos.value.copy(camera.position);
+          m.uniforms.uHaze.value.set(Math.max(120, reach * 0.9), Math.max(700, reach * 5.5));
+        }
+      };
+
+      /**
+       * The street the descent lands in, authored rather than left as bare ground: a road
+       * surface, pavements, kerbs and a lit kerb line down each side, all laid along the
+       * street's own axis. It is set dressing for the one place a person stands at 2 m, and
+       * it is drawn flat with the ramp's own values — no glow, no bloom, a line where the
+       * register wants a line.
+       */
+      const buildStreet = (at: { x: number; z: number; axis: number; len: number }) => {
+        const ax = Math.sin(at.axis);
+        const az = Math.cos(at.axis);
+        const px = Math.cos(at.axis);
+        const pz = -Math.sin(at.axis);
+        const t0 = -8;
+        const t1 = Math.max(140, at.len);
+        const STEP = 6;
+        const ROAD = 0x2a2f3b;
+        const PAVE = 0x39404f;
+        const KERB = 0x525a6e;
+        const LIP = 0xffc24a;
+        const DASH = 0xbfb392;
+        const POST = 0x1a1d26;
+        const HEAD = 0xffd98a;
+        const parts = new Map<number, number[]>();
+        const tri = (colour: number, ...pts: number[][]) => {
+          let arr = parts.get(colour);
+          if (!arr) parts.set(colour, (arr = []));
+          for (let i = 1; i < pts.length - 1; i += 1) {
+            arr.push(...pts[0], ...pts[i], ...pts[i + 1]);
+          }
+        };
+        const quad = (colour: number, a: number[], b: number[], c: number[], d: number[]) => tri(colour, a, b, c, d);
+        // Ground is sampled once per section and shared by every strip, so the road follows
+        // the district's own roughness instead of floating over it or sinking into it.
+        // The section heights. Sampling the raw terrain at each station gave a road that
+        // stepped by half a metre every six metres — visible as a wobble in the kerb line
+        // and as wedges across the carriageway near the camera. So each station takes the
+        // highest of three lateral samples, and the profile is then low-passed twice, which
+        // keeps the road on the ground without inheriting the ground's noise.
+        const ts: number[] = [];
+        for (let t = t0; t <= t1; t += STEP) ts.push(t);
+        const gh = ts.map((t) => {
+          const x = at.x + ax * t;
+          const z = at.z + az * t;
+          let g = -Infinity;
+          for (const off of [-8, -4, 0, 4, 8]) g = Math.max(g, groundY(x + px * off, z + pz * off));
+          return g;
+        });
+        for (let i = 0; i < gh.length; i += 1) gh[i] += 0.3;
+        for (let pass = 0; pass < 2; pass += 1) {
+          for (let i = 1; i < gh.length - 1; i += 1) gh[i] = (gh[i - 1] + 2 * gh[i] + gh[i + 1]) / 4;
+        }
+        const grid = new Map<number, { x: number; z: number; g: number }>();
+        ts.forEach((t, i) => grid.set(t, { x: at.x + ax * t, z: at.z + az * t, g: gh[i] }));
+        // Between stations the profile is interpolated, never re-sampled: a raw sample there
+        // ignores the deck's own clearance and sank the end of every lane dash under the road.
+        const at2 = (t: number) => {
+          const hit = grid.get(t);
+          if (hit) return hit;
+          const k = Math.max(0, Math.min(ts.length - 1, Math.round((t - t0) / STEP)));
+          const base = ts[k];
+          const frac = (t - base) / STEP;
+          const bq = grid.get(base)!;
+          const nb = grid.get(ts[Math.min(ts.length - 1, k + 1)])!;
+          const out = {
+            x: at.x + ax * t,
+            z: at.z + az * t,
+            g: bq.g + (nb.g - bq.g) * Math.max(0, Math.min(1, frac))
+          };
+          return out;
+        };
+        const strip = (off: number, half: number, lift: number, colour: number) => {
+          let prev = at2(t0);
+          for (let t = t0 + STEP; t <= t1; t += STEP) {
+            const cur = at2(t);
+            const a0 = [prev.x + px * (off - half), prev.g + lift, prev.z + pz * (off - half)];
+            const a1 = [prev.x + px * (off + half), prev.g + lift, prev.z + pz * (off + half)];
+            const b0 = [cur.x + px * (off - half), cur.g + lift, cur.z + pz * (off - half)];
+            const b1 = [cur.x + px * (off + half), cur.g + lift, cur.z + pz * (off + half)];
+            quad(colour, a0, a1, b1, b0);
+            prev = cur;
+          }
+        };
+        const wall = (off: number, lift0: number, lift1: number, colour: number) => {
+          let prev = at2(t0);
+          for (let t = t0 + STEP; t <= t1; t += STEP) {
+            const cur = at2(t);
+            quad(
+              colour,
+              [prev.x + px * off, prev.g + lift0, prev.z + pz * off],
+              [cur.x + px * off, cur.g + lift0, cur.z + pz * off],
+              [cur.x + px * off, cur.g + lift1, cur.z + pz * off],
+              [prev.x + px * off, prev.g + lift1, prev.z + pz * off]
+            );
+            prev = cur;
+          }
+        };
+        const block = (off: number, t: number, w: number, h: number, lift: number, colour: number) => {
+          const c = at2(t);
+          const x = c.x + px * off;
+          const z = c.z + pz * off;
+          const y0 = c.g + lift;
+          const y1 = y0 + h;
+          const w2 = w / 2;
+          quad(colour, [x - w2, y0, z - w2], [x - w2, y1, z - w2], [x + w2, y1, z - w2], [x + w2, y0, z - w2]);
+          quad(colour, [x - w2, y0, z + w2], [x + w2, y0, z + w2], [x + w2, y1, z + w2], [x - w2, y1, z + w2]);
+          quad(colour, [x - w2, y0, z - w2], [x + w2, y0, z - w2], [x + w2, y0, z + w2], [x - w2, y0, z + w2]);
+          quad(colour, [x + w2, y0, z - w2], [x + w2, y0, z + w2], [x + w2, y1, z + w2], [x + w2, y1, z - w2]);
+        };
+
+        // A 13 m carriageway, not 17: from 1.7 m a wider road stops being a street and
+        // becomes an open space with a line down the middle.
+        strip(0, 6.5, 0.12, ROAD);
+        for (const side of [-1, 1]) {
+          strip(side * 9.75, 3.25, 0.28, PAVE);
+          strip(side * 6.55, 0.16, 0.44, LIP);
+          wall(side * 6.8, 0.12, 0.4, KERB);
+        }
+        // Double centre line, and dashes that read at two metres.
+        for (let t = t0 + 3; t <= t1 - 4; t += 8) {
+          const a = at2(t);
+          const b = at2(t + 3.6);
+          for (const lane of [-0.22, 0.22]) {
+            quad(
+              DASH,
+              [a.x + px * (lane - 0.09), a.g + 0.15, a.z + pz * (lane - 0.09)],
+              [a.x + px * (lane + 0.09), a.g + 0.15, a.z + pz * (lane + 0.09)],
+              [b.x + px * (lane + 0.09), b.g + 0.15, b.z + pz * (lane + 0.09)],
+              [b.x + px * (lane - 0.09), b.g + 0.15, b.z + pz * (lane - 0.09)]
+            );
+          }
+        }
+        // The avenue ends at a gate: two pylons and a lit bar over the road, which is what
+        // carries the destination at 300 m. The park's own boundary line is at ground level
+        // and reads as a single pixel from here.
+        {
+          const gt = t1 - 8;
+          // The pylons are lit, not dark: three bare bars over a black gap read as something
+          // floating, and a gate at the end of an avenue should read as a frame.
+          for (const side of [-1, 1]) {
+            block(side * 11.5, gt, 0.9, 15, 0, POST);
+            block(side * 11.05, gt, 0.18, 15, 0, LIP);
+            block(side * 11.95, gt, 0.18, 15, 0, LIP);
+          }
+          const a = at2(gt);
+          const bar = (h: number, thick: number, colour: number) => {
+            const x0 = a.x + px * -12;
+            const z0 = a.z + pz * -12;
+            const x1 = a.x + px * 12;
+            const z1 = a.z + pz * 12;
+            quad(colour, [x0, a.g + h, z0 - thick], [x1, a.g + h, z1 - thick], [x1, a.g + h, z1 + thick], [x0, a.g + h, z0 + thick]);
+            quad(colour, [x0, a.g + h - thick, z0], [x1, a.g + h - thick, z1], [x1, a.g + h + thick, z1], [x0, a.g + h + thick, z0]);
+          };
+          bar(15, 0.3, LIP);
+          bar(12.4, 0.16, HEAD);
+          bar(2.6, 0.16, LIP);
+          const th = at2(gt + 4);
+          quad(
+            LIP,
+            [th.x + px * -6.5, th.g + 0.14, th.z + pz * -6.5],
+            [th.x + px * 6.5, th.g + 0.14, th.z + pz * 6.5],
+            [th.x + px * 6.5 + ax * 0.5, th.g + 0.14, th.z + pz * 6.5 + az * 0.5],
+            [th.x + px * -6.5 + ax * 0.5, th.g + 0.14, th.z + pz * -6.5 + az * 0.5]
+          );
+        }
+        // Lamps: a post and a sodium head on both kerbs every 24 m, the thing that makes an
+        // avenue at 1.7 m read as a street rather than a corridor.
+        for (let t = t0 + 14; t <= t1 - 12; t += 24) {
+          for (const side of [-1, 1]) {
+            block(side * 7.4, t, 0.16, 5.2, 0, POST);
+            block(side * 7.4, t, 0.5, 0.18, 5.2, HEAD);
+          }
+        }
+
+        const group = new THREE.Group();
+        group.name = "street-deck";
+        /**
+         * The walking surface, paved rather than painted. A single flat tone under a hundred
+         * metres of road reads as a plane, not a street: at 1.7 m the eye needs a metre of
+         * paving with an ink joint, and the joints have to be one or two pixels whatever the
+         * distance, so they come from fwidth rather than from the geometry. Values abut —
+         * two tones per cell from a hash, no gradient on the surface.
+         */
+        const paving = (dark: number, light: number, cell: number) =>
+          new THREE.ShaderMaterial({
+            uniforms: {
+              uDark: { value: new THREE.Color(dark) },
+              uLight: { value: new THREE.Color(light) },
+              uCell: { value: cell }
+            },
+            vertexShader: [
+              "varying vec3 vW;",
+              "void main() {",
+              "  vW = (modelMatrix * vec4(position, 1.0)).xyz;",
+              "  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);",
+              "}"
+            ].join("\n"),
+            fragmentShader: [
+              "precision highp float;",
+              "varying vec3 vW;",
+              "uniform vec3 uDark;",
+              "uniform vec3 uLight;",
+              "uniform float uCell;",
+              "void main() {",
+              "  vec2 g = vW.xz / uCell;",
+              "  vec2 cell = floor(g);",
+              "  vec2 f = fract(g);",
+              "  float h = fract(sin(dot(cell, vec2(41.7, 289.3))) * 43758.5453);",
+              "  vec3 c = mix(uDark, uLight, step(0.62, h) * 0.9);",
+              "  vec2 fw = fwidth(g);",
+              "  float aa = clamp(1.0 - max(fw.x, fw.y) * 1.4, 0.0, 1.0);",
+              "  vec2 d = min(f, 1.0 - f);",
+              "  float joint = 1.0 - smoothstep(0.0, max(fw.x, 1e-4) * 1.6, min(d.x, d.y));",
+              "  c = mix(c, c * 0.82, joint * aa);",
+              "  gl_FragColor = vec4(c, 1.0);",
+              // The mass and the plate both run through the renderer's colour management;
+              // this shader has to as well, or the road renders as raw linear values and
+              // comes out near black beside them.
+              "  #include <colorspace_fragment>",
+              "}"
+            ].join("\n"),
+            side: THREE.DoubleSide
+          });
+        const paveMats = new Map<number, THREE.Material>([
+          [ROAD, paving(0x1e2229, 0x232830, 2.6)],
+          [PAVE, paving(0x333a45, 0x3b424e, 1.1)]
+        ]);
+        for (const [colour, verts] of parts) {
+          const g = new THREE.BufferGeometry();
+          g.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+          g.computeVertexNormals();
+          const m = new THREE.Mesh(g, paveMats.get(colour) ?? new THREE.MeshBasicMaterial({ color: colour, fog: false, side: THREE.DoubleSide }));
+          m.frustumCulled = false;
+          m.name = "street-" + colour.toString(16);
+          group.add(m);
+        }
+        scene.add(group);
+        (window as unknown as { __street: unknown }).__street = {
+          x: at.x,
+          z: at.z,
+          axisDeg: +((at.axis * 180) / Math.PI).toFixed(1),
+          lenM: +t1.toFixed(0),
+          roadWidthM: 13,
+          draws: parts.size,
+          tris: [...parts.values()].reduce((n, v) => n + v.length / 9, 0)
+        };
+      };
+
       /** Any point on the descent, from the four end terms — the pose and the street search both use it. */
       const descentPoint = (p: number, reachEnd: number, tiltEnd: number, bearingEnd: number) => {
         const t = Math.min(1, Math.max(0, p));
@@ -1870,6 +2377,7 @@
         const tk = smoother(Math.min(1, Math.max(0, (e - TILT_OPEN_FROM) / (1 - TILT_OPEN_FROM))));
         const bk = smoother(e);
         const reach = DESCENT.reachStart + (reachEnd - DESCENT.reachStart) * rk;
+        const eyeEnd = DESCENT.eyeY || 2.2;
         const tilt = (DESCENT.tiltStart + (tiltEnd - DESCENT.tiltStart) * tk) * ANG;
         const bearing = DESCENT.bearingStart + (bearingEnd - DESCENT.bearingStart) * bk;
         const horiz = reach * Math.sin(tilt);
@@ -1897,6 +2405,8 @@
           scene.fog.near = Math.max(60, pt.reach * 1.2);
           scene.fog.far = Math.max(320, pt.reach * 6);
         }
+        setHaze(pt.reach);
+        setCorridor(16 * smoother(Math.min(1, Math.max(0, (t - 0.06) / 0.4))));
         return { e, fov, tilt: tiltDeg, reach: pt.reach, y: pt.y };
       };
 
@@ -1924,6 +2434,7 @@
       const beatDraw = (p: number) => {
         const startedAt = performance.now();
         const pose = beatPose(p);
+        setCorridor(0);
         anchorMedallion(Math.min(1, Math.max(0, (p - 0.42) / 0.38)));
         renderer.render(scene, camera);
         const ms = performance.now() - startedAt;
@@ -1979,6 +2490,7 @@
         DESCENT.tiltStart = (Math.atan2(h0, y0) * 180) / Math.PI;
         DESCENT.bearingStart = Math.atan2(0.12, Math.sin(tilt0));
         pickStreetEnd();
+        if (DESCENT.street) buildStreet({ x: DESCENT.street.x, z: DESCENT.street.z, axis: DESCENT.street.axis, len: DESCENT.street.len });
         const draw = () => drawQ(beatProgress());
         if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
           // Reduced motion holds the plan pose: the beat is the medallion, not the drop.
