@@ -2877,18 +2877,12 @@
           });
       })();
 
-      // Carter's framing: at pose B the plaza's own pixels measure 2.77 % of frame height above
-      // centre, so "right in the center of the corpo center" is met by moving the lens's
-      // principal point, not the camera. Pose constants, the parallax origin, the handover and
-      // the descent all stay; the night shot simply sits ~30 px lower at 1080. Member A is his
-      // own hand alignment and the day route is the board-matched view, so both keep the
-      // unshifted lens — the day route is pixel-identical to the previous head because of it.
-      const FRAME_SHIFT = 0.0277;
+      // The lens carries no principal-point shift. Pose B needed one (the plaza read 2.77 % of
+      // frame height above centre and the shift put it there); pose C is authored so the plaza
+      // centroid lands at (0.4995, 0.4995) of the frame, so the same 30 px would move it off the
+      // centre Carter chose. `applyFrame` stays because the resize path calls it with the aspect.
       const applyFrame = () => {
-        const w = Math.max(1, stage.clientWidth);
-        const h = Math.max(1, stage.clientHeight);
-        if (EST_MEMBER === "a" || !NIGHT) camera.clearViewOffset();
-        else camera.setViewOffset(w, h, 0, -FRAME_SHIFT * h, w, h);
+        camera.clearViewOffset();
         camera.updateProjectionMatrix();
       };
 
@@ -4208,18 +4202,20 @@
        * changed except its scroll position.
        */
       /**
-       * Two members of the establishing pose, both from Carter's own alignment in the overlay.
+       * Three members of the establishing pose, all from Carter's own alignment in the overlay.
        *
        * He pasted a camera position, a pivot 866 m up, and the polar terms of that pair. A pivot
        * in the sky is not a target: the parallax dollies about it and the whole city swings, so
-       * both members below take their target off his own view ray where it meets the ground.
+       * every member below takes its target off his own view ray where it meets the ground.
        *
        *   a — his pose exactly: his position, his view direction (roll 0, lens 25). Only the
        *       pivot moves from the sky to the ground, so the frame is identical to his alignment.
-       *   b — the still's tilt: the ring's centre on the axis, his azimuth, the still's 69.377°
-       *       elevation, and the reach solved so our 119 m rim projects at the still's 95.14 px
-       *       minor radius. With the elevation that implies, the minor/major ratio is sin(69.377)
-       *       = 0.9359, the still's own 0.936.
+       *   b — retired: the still's 69.377° elevation, solved so our 119 m rim projects at the
+       *       still's 95.14 px minor radius. Kept reachable behind `?estpose=b` for the record.
+       *   c — adopted 2026-12-17: Carter picked panel C — camera over the ring centre at
+       *       2,668.690 m, plan 300.0 m, elevation to the plaza 83.586° (pitch −83.574°),
+       *       azimuth kept. Its plaza centroid lands at (0.4995, 0.4995) of the frame, so the
+       *       lens needs no principal-point shift: C centres the shot by construction.
        */
       const EST_CARTER = {
         pos: new THREE.Vector3(-1437.965354, 3052.710784, 278.789916),
@@ -4235,10 +4231,6 @@
         const d = toward.clone().sub(pos);
         return pos.clone().addScaledVector(d, -pos.y / d.y);
       };
-      // B is the shot: the still's tilt, solved so our rim lands on the still's 101.65 / 95.14 px.
-      // A is Carter's own hand alignment, kept as a member behind `?estpose=a` — a good plan view,
-      // not this shot.
-      const EST_MEMBER = (new URLSearchParams(location.search).get("estpose") ?? "b").toLowerCase() === "a" ? "a" : "b";
       const estFocal = () => EST_PX_H / 2 / Math.tan((EST_CARTER.fov * Math.PI) / 360);
       const EST_A_TARGET = estGround(EST_CARTER.pos, EST_CARTER.pivot);
       const EST_AZ = (() => {
@@ -4260,10 +4252,24 @@
           )
         };
       })();
+      /** Panel C, as Carter picked it: his height, 300 m of plan, 83.586° down to the plaza. */
+      const EST_C = {
+        pos: new THREE.Vector3(-1421.815, 2668.69, 372.15),
+        target: new THREE.Vector3(EST_RING.cx, 0, EST_RING.cz),
+        planM: 300,
+        elevationDeg: 83.586,
+        pitchDeg: -83.574
+      };
+      const EST_MEMBER_RAW = (new URLSearchParams(location.search).get("estpose") ?? "c").toLowerCase();
+      // A is Carter's own hand alignment, kept as a member behind `?estpose=a`; B is retired and
+      // stays reachable for the record. Everything else, bare load included, is C.
+      const EST_MEMBER = EST_MEMBER_RAW === "a" || EST_MEMBER_RAW === "b" ? EST_MEMBER_RAW : "c";
       const EST =
-        EST_MEMBER === "b"
-          ? { pos: EST_B.pos, target: EST_B.target, roll: 0, fov: EST_CARTER.fov }
-          : { pos: EST_CARTER.pos.clone(), target: EST_A_TARGET.clone(), roll: 0, fov: EST_CARTER.fov };
+        EST_MEMBER === "a"
+          ? { pos: EST_CARTER.pos.clone(), target: EST_A_TARGET.clone(), roll: 0, fov: EST_CARTER.fov }
+          : EST_MEMBER === "b"
+            ? { pos: EST_B.pos, target: EST_B.target, roll: 0, fov: EST_CARTER.fov }
+            : { pos: EST_C.pos.clone(), target: EST_C.target.clone(), roll: 0, fov: EST_CARTER.fov };
       const EST_REACH = EST.pos.distanceTo(EST.target);
       (window as unknown as { __est?: unknown }).__est = {
         member: EST_MEMBER,
@@ -4274,7 +4280,8 @@
         elevation: +((Math.asin((EST.pos.y - EST.target.y) / EST_REACH) * 180) / Math.PI).toFixed(6),
         fov: EST.fov,
         ground: EST_A_TARGET.toArray().map((v) => +v.toFixed(6)),
-        b: { pos: EST_B.pos.toArray().map((v) => +v.toFixed(6)), target: EST_B.target.toArray().map((v) => +v.toFixed(6)), reach: +EST_B.reach.toFixed(6) }
+        b: { pos: EST_B.pos.toArray().map((v) => +v.toFixed(6)), target: EST_B.target.toArray().map((v) => +v.toFixed(6)), reach: +EST_B.reach.toFixed(6) },
+        c: { pos: EST_C.pos.toArray(), target: EST_C.target.toArray(), planM: EST_C.planM, elevationDeg: EST_C.elevationDeg, pitchDeg: EST_C.pitchDeg }
       };
       const EST_SPAN = (() => {
         const raw = Number(new URLSearchParams(location.search).get("est"));
