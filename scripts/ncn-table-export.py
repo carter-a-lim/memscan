@@ -10,10 +10,15 @@ Heights are not ours: every decoded row carries the height their instance table
 encodes. Only inferred rows get a height from our own layer, and it is held to the
 decoded set's own distribution.
 
-Output: src/islands/plan/parcels.json (read by src/islands/plan/parcels.ts)
+Output: public/trace/parcels-full.json, the full table, git-ignored and the
+source of record for a cut; then src/islands/plan/parcels.json, which
+`ncn-parcels-pack.py` writes by cutting the full table to the camera's own
+envelope and packing each row to the shape the renderer reads.
 """
 import json
 import os
+import subprocess
+import sys
 
 import numpy as np
 
@@ -22,7 +27,9 @@ MAP = os.path.join(ROOT, "public", "trace", "ncn-map.json")
 INST = os.path.join(ROOT, "ref", "nczoning", "instances.json")
 REG = os.path.join(ROOT, "ref", "nczoning", "registration.json")
 DRAWN = os.path.join(ROOT, "public", "trace", "ncn-buildings.json")
+FULL = os.path.join(ROOT, "public", "trace", "parcels-full.json")
 OUT = os.path.join(ROOT, "src", "islands", "plan", "parcels.json")
+PACK = os.path.join(ROOT, "scripts", "ncn-parcels-pack.py")
 
 M_PER_UNIT = 1.18
 PARK_Z = -900.0
@@ -35,6 +42,7 @@ MIN_SIDE_M = 11
 doc = json.load(open(MAP, encoding="utf-8"))
 inst = json.load(open(INST, encoding="utf-8"))
 import ncz_transform as X
+import ncz_land as L
 drawn = json.load(open(DRAWN, encoding="utf-8"))
 blocks = doc["blocks"]
 reg_meta = doc["registration"]
@@ -59,6 +67,7 @@ x0, z0 = allp.min(axis=0)
 x1, z1 = allp.max(axis=0)
 
 rows = []
+off_island = []
 for name, d in inst.items():
     for b in d["instances"]:
         w, dd, h = b["w"] * X.SCALE, b["d"] * X.SCALE, b["h"] * X.SCALE
@@ -66,6 +75,9 @@ for name, d in inst.items():
             continue
         x, z = X.place(b["x"], b["y"])
         if not (x0 <= x <= x1 and z0 <= z <= z1):
+            continue
+        if not L.island((x, z)):
+            off_island.append((x, z))
             continue
         holder = next((bb["id"] for bb in blocks if inside((x, z), bb["poly"])), None)
         ry = X.yaw(b["yaw"])
@@ -80,7 +92,7 @@ for name, d in inst.items():
                      "height": round(float(h), 1), "rank": 1})
 
 decoded_rows = len(rows)
-print("decoded boxes in the window: %d" % decoded_rows)
+print("decoded boxes on the island: %d (dropped off the landmass: %d)" % (decoded_rows, len(off_island)))
 
 # ---- named plates: the map's own names, carried onto the box they overlap ----
 names = [b for b in drawn["buildings"] if b.get("name")]
@@ -166,6 +178,8 @@ for b in empty:
     cov[b["id"]] = c
     for world, ar in lots:
         ctr = world.mean(axis=0)
+        if not L.island((float(ctr[0]), float(ctr[1]))):
+            continue
         w = float(np.ptp(world[:, 0]))
         d = float(np.ptp(world[:, 1]))
         inferred.append({"block": b["id"], "source": "inferred",
@@ -258,5 +272,9 @@ payload = {
               "landmarks": sorted({r["name"] for r in rows if r.get("name")})},
     "parcels": rows,
 }
-json.dump(payload, open(OUT, "w", encoding="utf-8"), separators=(",", ":"))
-print("\nwrote %s: %d rows, %d road lines, %.0f KB" % (OUT, len(rows), len(roads), os.path.getsize(OUT) / 1024))
+json.dump(payload, open(FULL, "w", encoding="utf-8"), separators=(",", ":"))
+print("\nwrote %s: %d rows, %d road lines, %.0f KB" % (FULL, len(rows), len(roads), os.path.getsize(OUT) / 1024))
+
+print("")
+print("--- pack: cut to the camera's envelope, then the row shape the renderer reads ---")
+subprocess.run([sys.executable, PACK, "--full", FULL, "--out", OUT], check=True)

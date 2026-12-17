@@ -1,0 +1,138 @@
+---
+/**
+ * The island as one static page: no island, no module graph, no fetch, no JS.
+ *
+ * Every shape on it is written at build time from `src/islands/plan/parcels.json`,
+ * the same island-culled table the 3D renderer ships, so a browser with WebGL off,
+ * scripts blocked or a stale cache still shows the city. If this route is blank,
+ * the fault is upstream of this repository.
+ */
+import table from "../islands/plan/parcels.json";
+
+type Row = [string, number, Array<[number, number]>];
+const rows = table.parcels as unknown as Row[];
+const island = (table as { island?: { p: Array<[number, number]>; name: string; source: string } }).island;
+const roads = (table as { roads?: Array<{ pts: Array<[number, number]> }> }).roads ?? [];
+const M_PER_UNIT = 1.18;
+const PARK = [0, -900];
+
+const xs = rows.flatMap((r) => r[2].map((p) => p[0]));
+const zs = rows.flatMap((r) => r[2].map((p) => p[1]));
+const pad = 140;
+const x0 = Math.min(...xs) - pad;
+const x1 = Math.max(...xs) + pad;
+const z0 = Math.min(...zs) - pad;
+const z1 = Math.max(...zs) + pad;
+const w = x1 - x0;
+const h = z1 - z0;
+
+const box = (p: Array<[number, number]>) =>
+  `M${p.map(([x, z]) => `${x.toFixed(0)} ${z.toFixed(0)}`).join("L")}Z`;
+
+const buckets: string[][] = [[], [], [], []];
+for (const r of rows) {
+  const t = Math.min(3, Math.floor((r[1] / 170) ** 1.4 * 4));
+  buckets[t].push(box(r[2]));
+}
+const HEIGHTS = ["#1A1F3C", "#2A2A55", "#7A5CD0", "#FFC24A"];
+
+const roadPath = roads
+  .map((way) => `M${way.pts.map(([x, z]) => `${x.toFixed(0)} ${z.toFixed(0)}`).join("L")}`)
+  .join("");
+const islandPath = island ? `M${island.p.map(([x, z]) => `${x + 0} ${z + PARK[1]}`).join("L")}Z` : "";
+const scale = Math.round(1000 / M_PER_UNIT);
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MEMSCAN — the island</title>
+    <meta name="description" content="The island under Memorial Park, drawn flat from the measured box table." />
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: #05060f;
+        --paper: #fff4dc;
+        --cyan: #35e0e0;
+        --sodium: #ffc24a;
+        --dim: #8a90b8;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--ink);
+        color: var(--paper);
+        font-family: "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+        min-height: 100vh;
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+      }
+      header { padding: 20px 24px 0; }
+      h1 {
+        margin: 0;
+        font-size: 15px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        font-weight: 600;
+      }
+      p { margin: 8px 0 0; color: var(--dim); font-size: 13px; max-width: 62ch; line-height: 1.5; }
+      main { padding: 12px 24px 0; min-height: 0; }
+      svg { display: block; width: 100%; height: auto; max-height: 78vh; }
+      footer { padding: 8px 24px 20px; color: var(--dim); font-size: 12px; line-height: 1.5; }
+      .legend { display: flex; gap: 18px; flex-wrap: wrap; }
+      .legend span { display: inline-flex; align-items: center; gap: 6px; }
+      .sw { width: 10px; height: 10px; display: inline-block; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>MEMSCAN — the island</h1>
+      <p>
+        {rows.length.toLocaleString()} measured building boxes on the landmass under Memorial Park, north up, drawn flat.
+        Geometry and heights are Night City Zoning's instance tables placed through Carter's transform; the streets and the
+        coastline are Night City Navigator's map, ODbL. This page carries no script: if it is blank, the browser is not the
+        thing failing.
+      </p>
+    </header>
+    <main>
+      <svg viewBox={`${x0} ${z0} ${w} ${h}`} role="img" aria-label="The island with its measured building boxes and streets">
+        <rect x={x0} y={z0} width={w} height={h} fill="#05060F" />
+        <path d={roadPath} fill="none" stroke="#232845" stroke-width="3" />
+        {buckets.map((group, i) => (
+          <path d={group.join("")} fill={HEIGHTS[i]} stroke="none" />
+        ))}
+        {islandPath ? (
+          <path
+            d={islandPath}
+            fill="none"
+            stroke="#35E0E0"
+            stroke-width="7"
+            stroke-dasharray="26 18"
+            stroke-opacity="0.9"
+          />
+        ) : null}
+        <rect x={PARK[0] - 130} y={PARK[1] - 130} width="260" height="260" fill="none" stroke="#FFF4DC" stroke-width="6" />
+        <text x={PARK[0] + 170} y={PARK[1] + 14} fill="#FFF4DC" font-size="54" font-family="Chakra Petch, sans-serif">
+          MEMORIAL PARK
+        </text>
+        <line x1={x0 + 60} y1={z1 - 90} x2={x0 + 60 + scale} y2={z1 - 90} stroke="#FFF4DC" stroke-width="8" />
+        <text x={x0 + 60} y={z1 - 110} fill="#FFF4DC" font-size="46" font-family="Chakra Petch, sans-serif">1 km</text>
+      </svg>
+    </main>
+    <footer>
+      <div class="legend">
+        <span><i class="sw" style="background:#1A1F3C"></i>0–20 m</span>
+        <span><i class="sw" style="background:#2A2A55"></i>20–50 m</span>
+        <span><i class="sw" style="background:#7A5CD0"></i>50–120 m</span>
+        <span><i class="sw" style="background:#FFC24A"></i>120 m +</span>
+        <span><i class="sw" style="background:#35E0E0"></i>landmass edge</span>
+      </div>
+      <p>
+        Landmass: {island ? island.name : "—"} · {island ? island.source : ""} · {rows.length.toLocaleString()} boxes,
+        envelope-culled from the island set.
+      </p>
+    </footer>
+  </body>
+</html>

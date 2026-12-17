@@ -1,0 +1,242 @@
+---
+/**
+ * The plan beat on a 2D canvas: no WebGL, no post pass, no React.
+ *
+ * The plan camera is near-orthographic (tilt 46 off vertical, roll 0), so a
+ * painter's-order projection onto a flat canvas is the same picture without a
+ * GPU: each box contributes its top face and two visible sides, sorted
+ * back-to-front, filled by height. The set is the island-culled table under
+ * Carter's transform, so this is the city he asked to see, not a diagnostic.
+ */
+import table from "../islands/plan/parcels.json";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MEMSCAN — plan, canvas 2D</title>
+    <style>
+      :root { color-scheme: dark; }
+      html, body { margin: 0; height: 100%; background: #05060f; overflow: hidden; }
+      #stage { position: fixed; inset: 0; }
+      canvas { display: block; width: 100%; height: 100%; }
+      #hud {
+        position: fixed; left: 16px; top: 14px; z-index: 2;
+        font: 12px/1.5 "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+        color: #fff4dc; text-shadow: 0 1px 2px #05060f, 0 0 6px #05060f;
+        letter-spacing: 0.06em; text-transform: uppercase;
+      }
+      #hud b { color: #35e0e0; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <div id="stage"><canvas id="city"></canvas></div>
+    <p id="hud">MEMSCAN — plan beat, canvas 2D · <b id="hud-count">—</b> boxes · <b id="hud-ms">—</b></p>
+    <script>
+      import doc from "../islands/plan/parcels.json";
+
+      type Row = [string, number, Array<[number, number]>];
+      const rows = doc.parcels as unknown as Row[];
+
+      const POS = [163.3, 882.2, -1.2];
+      const AIM = [0, 0, -900];
+      const FOV = (50 * Math.PI) / 180;
+      const LIGHT = (() => {
+        const v = [-0.45, 0.78, 0.44];
+        const n = Math.hypot(v[0], v[1], v[2]);
+        return [v[0] / n, v[1] / n, v[2] / n];
+      })();
+
+      const sub = (a: number[], b: number[]) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+      const cross = (a: number[], b: number[]) => [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0]
+      ];
+      const norm = (a: number[]) => {
+        const n = Math.hypot(a[0], a[1], a[2]) || 1;
+        return [a[0] / n, a[1] / n, a[2] / n];
+      };
+      const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+      const fwd = norm(sub(AIM, POS));
+      const right = norm(cross(fwd, [0, 1, 0]));
+      const up = cross(right, fwd);
+
+      const canvas = document.getElementById("city") as HTMLCanvasElement;
+      const ctx = canvas.getContext("2d", { alpha: false })!;
+      const hudCount = document.getElementById("hud-count")!;
+      const hudMs = document.getElementById("hud-ms")!;
+
+      const state = { w: 0, h: 0, dpr: 1, tx: 0, ty: 0 };
+
+      const measure = () => {
+        const el = document.getElementById("stage")!;
+        const w = Math.max(1, el.clientWidth || window.innerWidth);
+        const h = Math.max(1, el.clientHeight || window.innerHeight);
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if (w === state.w && h === state.h && dpr === state.dpr) return false;
+        state.w = w;
+        state.h = h;
+        state.dpr = dpr;
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+        state.tx = Math.tan(FOV / 2) * (w / h);
+        state.ty = Math.tan(FOV / 2);
+        return true;
+      };
+
+      /** One point from the world onto the canvas: screen x, y and its depth. */
+      const project = (p: number[]): [number, number, number] | null => {
+        const v = sub(p, POS);
+        const z = dot(v, fwd);
+        if (z <= 1) return null;
+        const x = dot(v, right) / z;
+        const y = dot(v, up) / z;
+        return [((x / state.tx) * 0.5 + 0.5) * canvas.width, (0.5 - (y / state.ty) * 0.5) * canvas.height, z];
+      };
+
+      const tone = (height: number, shade: number) => {
+        const t = Math.min(1, Math.max(0, height / 170) ** 1.4);
+        const lo = [26, 31, 60];
+        const hi = [122, 92, 208];
+        const lit = [255, 194, 74];
+        let c = lo.map((v, i) => v + (hi[i] - v) * t);
+        if (t > 0.6) c = c.map((v, i) => v + (lit[i] - v) * ((t - 0.6) / 0.4));
+        const k = 0.42 + 0.58 * shade;
+        return `rgb(${Math.min(255, Math.round(c[0] * k))},${Math.min(255, Math.round(c[1] * k))},${Math.min(255, Math.round(c[2] * k))})`;
+      };
+
+      const ground = () => {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = "#05060F";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const far = project([0, -2600, 2600]);
+        if (far) {
+          ctx.fillStyle = "#0A0C1A";
+          ctx.fillRect(0, far[1], canvas.width, canvas.height - far[1]);
+        }
+      };
+
+      const roads = () => {
+        const width = Math.max(1, canvas.height / 900);
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        for (const way of (doc as unknown as { roads?: Array<{ pts: Array<[number, number]> }> }).roads ?? []) {
+          const pts = way.pts.map(([x, z]) => project([x, 0, z])).filter(Boolean) as Array<[number, number, number]>;
+          if (pts.length < 2) continue;
+          ctx.beginPath();
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i][0], pts[i][1]);
+          ctx.strokeStyle = "rgba(232,146,162,0.35)";
+          ctx.lineWidth = width * 2.6;
+          ctx.stroke();
+          ctx.strokeStyle = "rgba(247,250,191,0.5)";
+          ctx.lineWidth = width * 1.2;
+          ctx.stroke();
+        }
+      };
+
+      type Face = { d: number; pts: Array<[number, number]>; shade: number; h: number };
+
+      const faces: Face[] = [];
+
+      const boxFaces = () => {
+        for (const row of rows) {
+          const h = row[1];
+          const poly = row[2];
+          const base = poly.map(([x, z]) => [x, 0, z]);
+          const top = poly.map(([x, z]) => [x, h, z]);
+          const n = poly.length;
+          for (let i = 0; i < n; i += 1) {
+            const j = (i + 1) % n;
+            const a = base[i];
+            const b = base[j];
+            const c = top[j];
+            const nrm = norm(cross(sub(b, a), sub(c, a)));
+            const ctr = [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3];
+            if (dot(nrm, sub(POS as number[], ctr)) <= 0) continue;
+            const pts = [a, b, c, top[i]].map((q) => project(q));
+            if (pts.some((q) => q === null)) continue;
+            const proj = pts as Array<[number, number, number]>;
+            faces.push({
+              d: proj.reduce((s, q) => s + q[2], 0) / 4,
+              pts: proj.map((q) => [q[0], q[1]] as [number, number]),
+              shade: 0.35 + 0.65 * Math.max(0, dot(nrm, LIGHT)),
+              h
+            });
+          }
+          const roof = top.map((q) => project(q));
+          if (!roof.some((q) => q === null)) {
+            const proj = roof as Array<[number, number, number]>;
+            faces.push({
+              d: proj.reduce((s, q) => s + q[2], 0) / 4,
+              pts: proj.map((q) => [q[0], q[1]] as [number, number]),
+              shade: 1,
+              h
+            });
+          }
+        }
+        faces.sort((a, b) => b.d - a.d);
+      };
+
+      const drawFaces = (from: number, to: number) => {
+        for (let i = from; i < to && i < faces.length; i += 1) {
+          const f = faces[i];
+          ctx.beginPath();
+          ctx.moveTo(f.pts[0][0], f.pts[0][1]);
+          for (let k = 1; k < f.pts.length; k += 1) ctx.lineTo(f.pts[k][0], f.pts[k][1]);
+          ctx.closePath();
+          ctx.fillStyle = tone(f.h, f.shade);
+          ctx.fill();
+        }
+      };
+
+      const stamp = (ms: number, boxes: number) => {
+        hudCount.textContent = boxes.toLocaleString();
+        hudMs.textContent = `${Math.round(ms)} ms`;
+        (window as unknown as { __plan2d: unknown }).__plan2d = { first: ms, boxes, faces: faces.length, w: state.w, h: state.h, dpr: state.dpr };
+      };
+
+      const start = performance.now();
+      measure();
+      ground();
+      roads();
+      const first = performance.now() - start;
+
+      // Boxes land in the next frame, so the streets are on screen first.
+      requestAnimationFrame(() => {
+        const t0 = performance.now();
+        boxFaces();
+        const CHUNK = 6000;
+        let at = 0;
+        const step = () => {
+          drawFaces(at, at + CHUNK);
+          at += CHUNK;
+          if (at < faces.length) {
+            requestAnimationFrame(step);
+            return;
+          }
+          stamp(first + (performance.now() - start), rows.length);
+        };
+        step();
+      });
+
+      const remeasure = () => {
+        if (measure()) {
+          faces.length = 0;
+          ground();
+          roads();
+          requestAnimationFrame(() => {
+            boxFaces();
+            drawFaces(0, faces.length);
+          });
+        }
+      };
+      new ResizeObserver(remeasure).observe(document.getElementById("stage")!);
+      requestAnimationFrame(remeasure);
+    </script>
+  </body>
+</html>

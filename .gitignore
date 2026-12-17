@@ -18,3 +18,6 @@ public/trace/ncn-lots.json
 public/trace/ncn-buildings.json
 public/trace/ncn-buildings-layer.json
 public/trace/ncz-decoded.json
+public/trace/streets-derived.json
+public/trace/streets-named.json
+public/trace/parcels-full.json

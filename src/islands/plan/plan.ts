@@ -56,7 +56,7 @@
 
 
 
-import { M_PER_UNIT_PLAN, heroParcels, parcelBlocks, parcelRoads } from "./parcels";
+import { M_PER_UNIT_PLAN, gapRoads, heroParcels, parcelBlocks, parcelRoads } from "./parcels";
 
 import { TOWERS } from "./towers";
 
@@ -933,6 +933,40 @@ export interface Street {
 
 }
 
+/**
+
+ * Which network the street layer draws.
+
+ *
+
+ * The table's own chains, by default. `?streets=gaps` installs the network the
+
+ * block gaps themselves derive, and every strip, kerb row and traffic mark below
+
+ * is then read off that instead — one renderer, one set of numbers, a
+
+ * street width that comes out of the payload rather than out of `PLAN`.
+
+ */
+
+let gaps = false;
+
+
+
+export function selectGapStreets(on: boolean): void {
+
+  if (gaps === on) return;
+
+  gaps = on;
+
+  SEGMENTS = null;
+
+}
+
+
+
+const network = () => (gaps ? gapRoads() : parcelRoads());
+
 
 
 /**
@@ -957,9 +991,9 @@ export function streets(): Street[] {
 
   const out: Street[] = [];
 
-  const width = PLAN.streetWidth;
+  for (const road of network()) {
 
-  for (const road of parcelRoads()) {
+    const width = road.width ?? PLAN.streetWidth;
 
     const pts = road.pts;
 
@@ -1001,13 +1035,27 @@ export function streets(): Street[] {
 
 
 
-/** Every street segment, once, for the point tests below. */
+/**
+
+ * Every street segment, once, for the point tests below.
+
+ *
+
+ * Held until the network is swapped: a point test still reading the traced roads
+
+ * after `?streets=gaps` would lay infill across the very gaps it is drawing.
+
+ */
+
+let SEGMENTS: Array<[number, number, number, number]> | null = null;
 
 const roadSegments = (): Array<[number, number, number, number]> => {
 
+  if (SEGMENTS) return SEGMENTS;
+
   const out: Array<[number, number, number, number]> = [];
 
-  for (const road of parcelRoads()) {
+  for (const road of network()) {
 
     for (let i = 0; i < road.pts.length - 1; i += 1) {
 
@@ -1021,11 +1069,11 @@ const roadSegments = (): Array<[number, number, number, number]> => {
 
   }
 
+  SEGMENTS = out;
+
   return out;
 
 };
-
-const SEGMENTS = roadSegments();
 
 
 
@@ -1037,7 +1085,7 @@ export function onStreet(x: number, z: number, pad = 0): boolean {
 
   const limit = PLAN.streetWidth / 2 + pad;
 
-  for (const [x1, z1, x2, z2] of SEGMENTS) {
+  for (const [x1, z1, x2, z2] of roadSegments()) {
 
     const dx = x2 - x1;
 

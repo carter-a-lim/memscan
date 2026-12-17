@@ -185,8 +185,51 @@ const page = await browser.newPage({ viewport: { width: W, height: H }, deviceSc
 const errors = [];
 page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
 
-const res = await page.goto(`${base}${route}`, { waitUntil: "domcontentloaded", timeout: 60000 });
-await page.waitForFunction(() => window.__plan?.ready === true, undefined, { timeout: 120000 });
+// `--url` is the origin and `route` is appended, but a caller that passes the
+// route in `--url` should not walk into `/plan/plan`: that page is a 404 with no
+// island, and the wait below then spends its whole deadline on a missing scene.
+const target = base.endsWith(route) ? base : `${base}${route}`;
+const res = await page.goto(target, { waitUntil: "domcontentloaded", timeout: 60000 });
+if (!res || res.status() >= 400) {
+  console.error(`${target} answered ${res ? res.status() : "nothing"}; nothing to photograph`);
+  await browser.close();
+  process.exit(1);
+}
+
+/**
+ * Readiness, read from the page's own flag on a deadline this file drives.
+ *
+ * Two things were true when this wait was written. `--url` is an origin and the
+ * route is appended, so passing `/plan` in `--url` walked into `/plan/plan` — a
+ * 404 with no island — and three runs burned the full 120 s on it; that is now a
+ * status check, not a wait. Separately, the page itself intermittently stops at
+ * `built: 1` (ground and roads only, 68 objects, ~2 fps) and never finishes its
+ * build: three of eight launches here, one of them with a plain `evaluate` poll
+ * and no `waitForFunction` in sight, so it is the page under this GPU, not the
+ * wait. When it happens this loop says so — the layer, the object count, the
+ * frame rate and any page errors — instead of a bare screenshot timeout.
+ */
+const READY_MS = 240000;
+const readyBy = Date.now() + READY_MS;
+let seen = null;
+for (;;) {
+  seen = await page
+    .evaluate(() => {
+      const t = window.__plan?.telemetry?.();
+      return t
+        ? { ready: window.__plan.ready === true, built: t.built, objects: t.objects, calls: t.calls, fps: Number(t.fps.toFixed(1)) }
+        : null;
+    })
+    .catch(() => null);
+  if (seen?.ready) break;
+  if (Date.now() > readyBy) {
+    console.error(`plan not ready after ${READY_MS / 1000}s: ${seen ? JSON.stringify(seen) : "window.__plan never appeared"}`);
+    if (errors.length) for (const e of errors.slice(0, 6)) console.error(`  ${e}`);
+    await browser.close();
+    process.exit(1);
+  }
+  await page.waitForTimeout(250);
+}
 
 const settle = () =>
   page.evaluate(

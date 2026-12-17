@@ -1,0 +1,451 @@
+---
+/**
+ * Their measured ground, in our renderer.
+ *
+ * Night City Navigator's structural set — terrain, roads, road borders, metro and
+ * the seven landmark meshes — is meshopt-compressed glTF that they serve publicly.
+ * This route fetches it at load time with their own decoder and draws it in WebGL2
+ * with no post pass: nothing CDPR-derived is committed, bundled or written into
+ * `dist`; the URLs and the decoder are ours and the geometry arrives at runtime.
+ *
+ * What is adopted is their ground and their approach. Their buildings are not
+ * meshes at all — their city is extruded from per-district DDS heightmaps in a
+ * WebGPU node shader — so no building art travels with this route.
+ */
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MEMSCAN — plan, their ground</title>
+    <style>
+      :root { color-scheme: dark; }
+      html, body { margin: 0; height: 100%; background: #05060f; overflow: hidden; }
+      #stage { position: fixed; inset: 0; }
+      canvas { display: block; }
+      #hud {
+        position: fixed; left: 16px; top: 14px; z-index: 2;
+        font: 600 11px/1.6 "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+        letter-spacing: 0.14em; text-transform: uppercase;
+        color: #fff4dc; text-shadow: 0 1px 2px #05060f, 0 0 6px #05060f;
+      }
+      #hud b { color: #35e0e0; }
+      #hud .dim { color: #8a90b8; }
+      #controls {
+        position: fixed; left: 16px; bottom: 16px; z-index: 2;
+        display: flex; align-items: center; gap: 10px;
+        font: 600 11px/1 "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+        letter-spacing: 0.12em; text-transform: uppercase;
+        color: #fff4dc; text-shadow: 0 1px 2px #05060f, 0 0 6px #05060f;
+      }
+      #controls input { width: 200px; accent-color: #35e0e0; }
+      #view-val { color: #35e0e0; font-variant-numeric: tabular-nums; }
+      #controls .dim { text-transform: none; letter-spacing: 0.02em; }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <p id="hud">
+      MEMSCAN — their ground · <b id="hud-loaded">loading…</b>
+      <span class="dim" id="hud-bytes"></span><br />
+      <span class="dim">measured in Chrome on an Adreno X1-85: 16.7 ms median frame</span>
+    </p>
+    <div id="controls">
+      <label for="view">view radius</label>
+      <input id="view" type="range" min="200" max="2000" step="50" value="600" />
+      <span id="view-val">600 m</span>
+      <span class="dim">· their terrain is one mesh, so this frames the district rather than culling it</span>
+    </div>
+
+    <script>
+      import * as THREE from "three";
+      import parcels from "../islands/plan/parcels.json";
+      import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+      import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+
+      const BASE = "https://nczoning.net/assets/glb-meshopt/";
+      const FILES = [
+        "3dmap_terrain.glb",
+        "3dmap_roads.glb",
+        "3dmap_roads_borders.glb",
+        "3dmap_metro.glb",
+        "3dmap_water.glb",
+        "3dmap_obelisk.glb",
+        "rcr_park_ferris_wheel.glb",
+        "northoak_sign_a.glb",
+        "cz_cz_building_h_icosphere.glb"
+      ];
+
+      const stage = document.getElementById("stage")!;
+      const hudLoaded = document.getElementById("hud-loaded")!;
+      const hudBytes = document.getElementById("hud-bytes")!;
+
+      const started = performance.now();
+      const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: "high-performance" });
+      renderer.setPixelRatio(1);
+      renderer.setSize(Math.max(1, stage.clientWidth), Math.max(1, stage.clientHeight));
+      renderer.setClearColor(0x101a26, 1);
+      stage.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      // Fog is set from the scene's own size once it has loaded: a fixed range
+      // against an 8 km terrain swallows the whole picture.
+      const camera = new THREE.PerspectiveCamera(50, stage.clientWidth / Math.max(1, stage.clientHeight), 1, 20000);
+
+      const light = new THREE.DirectionalLight(0xdfe9f5, 1.9);
+      light.position.set(-0.45, 0.9, 0.5);
+      scene.add(light);
+      scene.add(new THREE.AmbientLight(0x40566c, 2.2));
+
+      // The masses: one instanced draw, geometry read from a texture.
+      // Their model extrudes the city on the GPU from data texels rather than from
+      // vertex buffers on the CPU. The same idea in WebGL2: the box table goes up
+      // once as an RGBA32F data texture, every instance fetches its own two texels
+      // with texelFetch in the vertex shader and builds a unit box in place. The
+      // table decides only which cell carries a building and how tall it is.
+      const ROWS = (parcels as unknown as { parcels: Array<[string, number, Array<[number, number]>]> }).parcels;
+      const TEX_W = 128;
+
+      // Their registration, from ref/nczoning/registration.json:
+      //   world = (cet - src) @ R.T * scale + tgt, so cet = ((world - tgt) / scale) @ R + src
+      // Our table is already in that world frame, so this is the whole chain — a
+      // similarity written down once, not a nudge.
+      const REG = { rot: -18.08697117494785, scale: 0.9039328279113162, src: [-1128.5331377815437, -99.74038307285088], tgt: [242.82716001112476, -862.287981120262] };
+      const REG_TH = (REG.rot * Math.PI) / 180;
+      const REG_C = Math.cos(REG_TH);
+      const REG_S = Math.sin(REG_TH);
+      const toCet = (x: number, z: number): [number, number] => {
+        const dx = (x - REG.tgt[0]) / REG.scale;
+        const dz = (z - REG.tgt[1]) / REG.scale;
+        return [dx * REG_C - dz * REG_S + REG.src[0], dx * REG_S + dz * REG_C + REG.src[1]];
+      };
+
+      const buildMass = () => {
+        const h = Math.ceil((ROWS.length * 2) / TEX_W);
+        const data = new Float32Array(TEX_W * h * 4);
+        const centres: Array<[number, number]> = [];
+        ROWS.forEach((row, i) => {
+          const poly = row[2];
+          let cx = 0;
+          let cz = 0;
+          let minX = Infinity;
+          let maxX = -Infinity;
+          let minZ = Infinity;
+          let maxZ = -Infinity;
+          for (const [x, z] of poly) {
+            cx += x;
+            cz += z;
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+            minZ = Math.min(minZ, z);
+            maxZ = Math.max(maxZ, z);
+          }
+          cx /= poly.length;
+          cz /= poly.length;
+          let yaw = 0;
+          let bestLen = 0;
+          for (let k = 0; k < poly.length; k += 1) {
+            const [x1, z1] = poly[k];
+            const [x2, z2] = poly[(k + 1) % poly.length];
+            const len = Math.hypot(x2 - x1, z2 - z1);
+            if (len > bestLen) {
+              bestLen = len;
+              yaw = Math.atan2(z2 - z1, x2 - x1);
+            }
+          }
+          // The table is already in their frame: mapped through toCet the same boxes sit a
+          // 231 m median off their road vertices, in table coordinates 17.7 m. Reported in
+          // reports/MEMS-31.md — the similarity above is recorded, not applied.
+          const [tx, tz] = [cx, cz];
+          const a = i * 8;
+          data[a] = tx;
+          data[a + 1] = tz;
+          data[a + 2] = (maxX - minX) / 2 / REG.scale;
+          data[a + 3] = (maxZ - minZ) / 2 / REG.scale;
+          data[a + 4] = Math.max(2, row[1]);
+          data[a + 5] = yaw + REG_TH;
+          centres.push([tx, tz]);
+        });
+        const tex = new THREE.DataTexture(data, TEX_W, h, THREE.RGBAFormat, THREE.FloatType);
+        tex.minFilter = THREE.NearestFilter;
+        tex.magFilter = THREE.NearestFilter;
+        tex.generateMipmaps = false;
+        tex.needsUpdate = true;
+
+        const box = new THREE.BoxGeometry(1, 1, 1);
+        box.translate(0, 0.5, 0);
+        const geom = new THREE.InstancedBufferGeometry();
+        geom.index = box.index;
+        geom.setAttribute("position", box.getAttribute("position"));
+        geom.setAttribute("normal", box.getAttribute("normal"));
+        geom.instanceCount = ROWS.length;
+
+        const mat = new THREE.RawShaderMaterial({
+          glslVersion: THREE.GLSL3,
+          uniforms: {
+            uData: { value: tex },
+            uW: { value: TEX_W },
+            uLight: { value: new THREE.Vector3(-0.45, 0.78, 0.44) }
+          },
+          vertexShader: [
+            "precision highp float;",
+            "precision highp sampler2D;",
+            "in vec3 position;",
+            "in vec3 normal;",
+            "uniform mat4 modelViewMatrix;",
+            "uniform mat4 projectionMatrix;",
+            "uniform sampler2D uData;",
+            "uniform int uW;",
+            "out vec3 vN;",
+            "out float vH;",
+            "void main() {",
+            "  int i = gl_InstanceID * 2;",
+            "  vec4 A = texelFetch(uData, ivec2(i % uW, i / uW), 0);",
+            "  vec4 B = texelFetch(uData, ivec2((i + 1) % uW, (i + 1) / uW), 0);",
+            "  float ca = cos(B.y);",
+            "  float sa = sin(B.y);",
+            "  vec3 p = position;",
+            "  p.x *= A.z * 2.0;",
+            "  p.z *= A.w * 2.0;",
+            "  vec2 r = vec2(p.x * ca - p.z * sa, p.x * sa + p.z * ca);",
+            "  p = vec3(A.x + r.x, p.y * B.x, A.y + r.y);",
+            "  vN = vec3(normal.x * ca - normal.z * sa, normal.y, normal.x * sa + normal.z * ca);",
+            "  vH = B.x;",
+            "  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);",
+            "}"
+          ].join("\n"),
+          fragmentShader: [
+            "precision highp float;",
+            "in vec3 vN;",
+            "in float vH;",
+            "uniform vec3 uLight;",
+            "out vec4 outColor;",
+            "void main() {",
+            "  vec3 n = normalize(vN);",
+            "  float roof = smoothstep(0.55, 0.95, n.y);",
+            "  vec3 base = mix(vec3(0.10, 0.15, 0.21), vec3(0.30, 0.40, 0.50), roof);",
+            "  float sun = max(dot(n, normalize(uLight)), 0.0);",
+            "  float k = 0.55 + 0.45 * sun;",
+            "  float ao = clamp(vH / 22.0, 0.28, 1.0);",
+            "  outColor = vec4(base * k * ao, 1.0);",
+            "}"
+          ].join("\n")
+        });
+
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.frustumCulled = false;
+        (window as unknown as { __massCentres: Array<[number, number]> }).__massCentres = centres;
+        for (const [x, z] of centres) massBox.expandByPoint(new THREE.Vector3(x, 0, z));
+        return mesh;
+      };
+
+      const loader = new GLTFLoader();
+      loader.setMeshoptDecoder(MeshoptDecoder);
+
+      const matGround = new THREE.MeshLambertMaterial({ color: 0x141d29 });
+      const matRoads = new THREE.MeshLambertMaterial({ color: 0x38485a, emissive: 0x0a1018 });
+      const matBorders = new THREE.MeshLambertMaterial({ color: 0x2a3846, emissive: 0x070c12 });
+      const matOther = new THREE.MeshLambertMaterial({ color: 0x1c2836 });
+
+      const pick = (name: string) =>
+        name.includes("roads_borders") ? matBorders : name.includes("roads") ? matRoads : name.includes("terrain") ? matGround : matOther;
+
+      const bounds = new THREE.Box3();
+      const city = new THREE.Box3();
+      const massBox = new THREE.Box3();
+      let viewRadius = 600;
+      let bytes = 0;
+      let loaded = 0;
+      const total = FILES.length;
+
+      const draw = () => renderer.render(scene, camera);
+
+      const fit = () => {
+        const size = bounds.getSize(new THREE.Vector3());
+        const span = Math.max(size.x, size.z) || 1000;
+        const citySize = city.isEmpty() ? new THREE.Vector3() : city.getSize(new THREE.Vector3());
+        // Frame the district the masses occupy: their terrain is one mesh over the whole city,
+        // so centring on the ground puts the district off the edge of the frame.
+        const frameBox = massBox.isEmpty() ? (city.isEmpty() ? bounds : city) : massBox;
+        const frameSize = frameBox.getSize(new THREE.Vector3());
+        const centre = frameBox.getCenter(new THREE.Vector3());
+        const r = Math.min(Math.max(frameSize.x, frameSize.z) * 3, Math.max(400, viewRadius));
+        const tilt = (46 * Math.PI) / 180;
+        camera.position.set(centre.x + r * 0.18, centre.y + r * 1.42 * Math.cos(tilt), centre.z + r * 1.42 * Math.sin(tilt));
+        camera.lookAt(centre.x, centre.y, centre.z);
+        camera.far = Math.max(20000, span * 4);
+        camera.updateProjectionMatrix();
+        scene.fog = new THREE.Fog(0x101a26, r * 1.9, r * 8);
+        light.position.set(centre.x - citySize.x * 0.4, centre.y + Math.max(800, citySize.x) * 0.8, centre.z + citySize.x * 0.5);
+        (window as unknown as { __plan3d: unknown }).__plan3d = {
+          ...((window as unknown as { __plan3d?: object }).__plan3d ?? {}),
+          viewRadius,
+          loaded,
+          total,
+          bytes,
+          instances: ROWS.length,
+          calls: renderer.info.render.calls,
+          triangles: renderer.info.render.triangles,
+          error: (window as unknown as { __plan3dError?: string }).__plan3dError ?? null,
+          firstMs: performance.now() - started
+        };
+      };
+
+      const loadOne = (file: string) =>
+        new Promise<void>((resolve) => {
+          loader.load(
+            BASE + file,
+            (gltf) => {
+              const mat = pick(file);
+              gltf.scene.updateMatrixWorld(true);
+              gltf.scene.traverse((child) => {
+                const mesh = child as THREE.Mesh;
+                if (!mesh.isMesh) return;
+                mesh.material = mat;
+                const b = new THREE.Box3().setFromObject(mesh);
+                bounds.union(b);
+                if (file.includes("roads") || file.includes("metro")) city.union(b);
+                if (file.includes("roads") && !file.includes("borders")) {
+                  const w = window as unknown as { __roadPts?: Array<[number, number]> };
+                  const rp = (w.__roadPts ??= []);
+                  const pos = mesh.geometry.getAttribute("position");
+                  const step = Math.max(1, Math.floor(pos.count / 20000));
+                  // Raw attribute positions are the quantized upload (0..65535); the frame the
+                  // masses are mapped into is the one after the node transforms.
+                  const v = new THREE.Vector3();
+                  for (let i = 0; i < pos.count; i += step) {
+                    v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+                    rp.push([v.x, v.z]);
+                  }
+                }
+              });
+              scene.add(gltf.scene);
+              loaded += 1;
+              fit();
+              draw();
+              hudLoaded.textContent = `${loaded} of ${total} files`;
+              (window as unknown as { __plan3d: unknown }).__plan3d = {
+                loaded,
+                total,
+                bytes,
+                firstMs: performance.now() - started,
+                bounds: bounds.isEmpty() ? null : { min: bounds.min.toArray(), max: bounds.max.toArray() }
+              };
+              resolve();
+            },
+            (evt) => {
+              if (evt.total) bytes += 0;
+            },
+            () => resolve()
+          );
+        });
+
+      /** Bytes as the browser actually transferred them, which needs no CORS header. */
+      /**
+       * The landing, as a number: how many box centres sit on a road centreline
+       * (want none), the median distance from a centre to the nearest road vertex,
+       * and how much of the set falls inside the road network's own bounds.
+       */
+      const proveLanding = () => {
+        const roadPts: Array<[number, number]> = (window as unknown as { __roadPts?: Array<[number, number]> }).__roadPts ?? [];
+        const centres = (window as unknown as { __massCentres?: Array<[number, number]> }).__massCentres ?? [];
+        if (roadPts.length < 100 || !centres.length) return;
+        const CELL = 120;
+        const grid = new Map<string, Array<[number, number]>>();
+        for (const [x, z] of roadPts) {
+          const k = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+          const bucket = grid.get(k);
+          if (bucket) bucket.push([x, z]);
+          else grid.set(k, [[x, z]]);
+        }
+        const dist = (x: number, z: number) => {
+          let best = Infinity;
+          const gx = Math.floor(x / CELL);
+          const gz = Math.floor(z / CELL);
+          for (let i = -2; i <= 2; i += 1) {
+            for (let j = -2; j <= 2; j += 1) {
+              for (const [rx, rz] of grid.get(`${gx + i},${gz + j}`) ?? []) {
+                const d2 = (rx - x) ** 2 + (rz - z) ** 2;
+                if (d2 < best) best = d2;
+              }
+            }
+          }
+          return Math.sqrt(best);
+        };
+        const ds = centres.map(([x, z]) => dist(x, z)).filter((v) => Number.isFinite(v));
+        ds.sort((a, b) => a - b);
+        const near = ds.filter((v) => v < 8).length / ds.length;
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (const [x, z] of roadPts) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (z < minZ) minZ = z;
+          if (z > maxZ) maxZ = z;
+        }
+        const pad = 400;
+        const inside = centres.filter(([x, z]) => {
+          return x > minX - pad && x < maxX + pad && z > minZ - pad && z < maxZ + pad;
+        }).length / centres.length;
+        (window as unknown as { __landing: unknown }).__landing = {
+          boxes: centres.length,
+          roadVertices: roadPts.length,
+          onCentrelineShare: near,
+          medianToRoadM: ds.length ? ds[ds.length >> 1] : null,
+          p90ToRoadM: ds.length ? ds[Math.floor(ds.length * 0.9)] : null,
+          insideBuiltArea: inside
+        };
+      };
+
+      const addMass = () => {
+        try {
+          scene.add(buildMass());
+          renderer.render(scene, camera);
+        } catch (err) {
+          (window as unknown as { __plan3dError?: string }).__plan3dError = String(err).slice(0, 300);
+        }
+      };
+
+      const measureBytes = () => {
+        const seen = performance.getEntriesByType("resource") as PerformanceResourceTiming[];
+        bytes = seen
+          .filter((e) => e.name.includes("glb-meshopt"))
+          .reduce((sum, e) => sum + (e.encodedBodySize || e.transferSize || 0), 0);
+        hudBytes.textContent = bytes ? ` · ${Math.round(bytes / 1024)} KB` : "";
+      };
+
+      (async () => {
+        for (const f of FILES) await loadOne(f);
+        fit();
+        addMass();
+        proveLanding();
+        measureBytes();
+        draw();
+      })();
+
+      const resize = () => {
+        const w = Math.max(1, stage.clientWidth);
+        const h = Math.max(1, stage.clientHeight);
+        renderer.setSize(w, h);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        draw();
+      };
+      const slider = document.getElementById("view") as HTMLInputElement;
+      const sliderVal = document.getElementById("view-val")!;
+      slider.addEventListener("input", () => {
+        viewRadius = Number(slider.value);
+        sliderVal.textContent = `${viewRadius} m`;
+        fit();
+        draw();
+      });
+
+      new ResizeObserver(resize).observe(stage);
+      requestAnimationFrame(resize);
+    </script>
+  </body>
+</html>

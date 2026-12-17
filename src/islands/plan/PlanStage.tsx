@@ -22,6 +22,7 @@ import { Post } from "../world/Post";
 import { world } from "../world/state";
 import { PlanBlocks } from "./PlanBlocks";
 import { PlanIndex } from "./PlanIndex";
+import { mountFlat } from "./flat";
 import { PlanEmissive } from "./PlanEmissive";
 import { PlanTowerLit } from "./PlanTowerLit";
 import { PlanRig } from "./PlanRig";
@@ -29,6 +30,8 @@ import { PlanRoofs } from "./PlanRoofs";
 import { PlanShadows } from "./PlanShadows";
 import { PlanSurface } from "./PlanSurface";
 import { PlanWall } from "./PlanWall";
+import { loadGapRoads, type GapLoad } from "./parcels";
+import { selectGapStreets } from "./plan";
 import { AIM, AZIMUTH_DEG, POSES, PUSH_S, TILT_DEG, pushAt, type V3 } from "./push";
 
 /** The city rides `world.alt` downward on the site and the descent owns it. */
@@ -44,6 +47,19 @@ const DEBUG = q.get("debug") === "1";
 /** `?only=roads` draws the network alone, so its count can be measured on a frame. */
 const ROADS_OFF = new URLSearchParams(window.location.search).get("only") === "nostreets";
 const ROADS_ONLY = q.get("only") === "roads";
+/** `?streets=gaps` draws the network the block gaps derive, not the traced one. */
+const GAPS = q.get("streets") === "gaps";
+/** `?lite=1` drops the post pass and every tier above the masses, so the route
+ *  paints one lit frame on a machine that cannot afford the full grade. It is
+ *  the fallback when the full route will not draw, not a second design. */
+const LITE = q.get("lite") === "1";
+/** `?raw=1` is the see-the-city switch: no post pass, pixel ratio 1, antialias off,
+ *  no shadows and no roof or emissive tiers — one instanced draw of the box set at
+ *  the plan pose. It exists so a machine that cannot afford the grade still shows
+ *  the geometry; it is not a second look. */
+const RAW = q.get("raw") === "1";
+/** `?radius=<metres>` around the park: the 2D projection's performance control. */
+const RADIUS = Math.min(2000, Math.max(200, Number(q.get("radius") ?? 400) || 400));
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
@@ -120,7 +136,7 @@ declare global {
   }
 }
 
-const host = window as unknown as { __plan?: PlanStats; __city?: unknown };
+const host = window as unknown as { __plan?: PlanStats; __city?: unknown; __plan2d?: unknown };
 
 /** The medallion's latched state, written by the stage and read by telemetry. */
 const latched: { hover: number | null; pick: number | null } = { hover: null, pick: null };
@@ -328,11 +344,138 @@ function Build({ setBuilt }: { setBuilt: (n: number) => void }) {
 /** The five keys of the medallion, in the order the wall lists the projects. */
 const INDEX_KEYS = [0, 1, 2, 3, 4] as const;
 
+/**
+ * What this machine's WebGL actually is, asked before the route builds anything.
+ * A software rasteriser draws the same picture at a frame every two minutes, so
+ * naming it here is the difference between a slow page and an honest fallback.
+ */
+const SOFTWARE = /swiftshader|llvmpipe|basic render|software rasterizer|microsoft basic/i;
+
+function probeGpu(): { ok: boolean; why: string } {
+  try {
+    const c = document.createElement("canvas");
+    const gl = (c.getContext("webgl2") || c.getContext("webgl")) as WebGLRenderingContext | null;
+    if (!gl) return { ok: false, why: "no WebGL context" };
+    const d = gl.getExtension("WEBGL_debug_renderer_info");
+    const name = d ? String(gl.getParameter(d.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER));
+    if (SOFTWARE.test(name)) return { ok: false, why: `software renderer: ${name}` };
+    return { ok: true, why: name };
+  } catch (err) {
+    return { ok: false, why: `WebGL threw: ${String(err)}` };
+  }
+}
+
+/**
+ * The plan pose on a 2D canvas: the same set, the same lens, no rasteriser.
+ * A radius around the park is the performance control — it is the first thing the
+ * route knows, and everything outside it is never projected at all.
+ */
+function FlatStage({ why }: { why: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const handle = useRef<{ setRadius: (m: number) => void; stop: () => void } | null>(null);
+  const [radius, setRadius] = useState(RADIUS);
+  const [count, setCount] = useState<number | null>(null);
+  const [ms, setMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!ref.current) return;
+    stats.ready = true;
+    const h = mountFlat(ref.current, {
+      radiusM: RADIUS,
+      onDone: (s) => {
+        host.__plan2d = s;
+        setCount(s.boxes);
+        setMs(s.done);
+      }
+    });
+    handle.current = h;
+    return () => h.stop();
+  }, []);
+
+  useEffect(() => {
+    console.info(`[plan] canvas-2D projection (${why})`);
+  }, [why]);
+
+  return (
+    <div style={{ position: "fixed", inset: 0 }}>
+      <canvas ref={ref} style={{ display: "block", width: "100%", height: "100%" }} />
+      <div
+        style={{
+          position: "absolute",
+          left: 16,
+          bottom: 16,
+          display: "flex",
+          alignItems: "center",
+          gap: 12,
+          font: '600 11px/1 "Chakra Petch", "Segoe UI", system-ui, sans-serif',
+          letterSpacing: "0.14em",
+          textTransform: "uppercase",
+          color: "#FFF4DC",
+          textShadow: "0 1px 2px #05060F, 0 0 6px #05060F"
+        }}
+      >
+        <label htmlFor="radius-slider">radius</label>
+        <input
+          id="radius-slider"
+          type="range"
+          min={200}
+          max={2000}
+          step={50}
+          value={radius}
+          onChange={(e) => {
+            const m = Number(e.target.value);
+            setRadius(m);
+            handle.current?.setRadius(m);
+          }}
+          style={{ width: 200, accentColor: "#35E0E0" }}
+        />
+        <span style={{ color: "#35E0E0", fontVariantNumeric: "tabular-nums" }}>{radius} m</span>
+        <span style={{ color: "#8A90B8", fontVariantNumeric: "tabular-nums" }}>
+          {count === null ? "…" : `${count.toLocaleString()} boxes`}
+          {ms === null ? "" : ` · ${Math.round(ms)} ms`}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+declare global {
+  interface Window {
+    __plan2d?: unknown;
+  }
+}
+
 export default function PlanStage() {
   const [built, setBuilt] = useState(INSTANT ? 4 : 1);
+  /**
+   * The 2D projection is mounted first and stays under the WebGL canvas. The probe
+   * runs in the background and the 3D scene is only revealed once it has painted a
+   * real frame — so a probe can never be the thing that leaves the stage black.
+   */
+  const [gpu] = useState(() => probeGpu());
+  const [webglLive, setWebglLive] = useState(false);
+
+  useEffect(() => {
+    console.info(gpu.ok ? `[plan] WebGL available: ${gpu.why}` : `[plan] WebGL refused: ${gpu.why}`);
+    if (!gpu.ok) return;
+    // A real draw call is the proof the 3D path is painting; a software renderer
+    // never gets one, which is exactly when the 2D picture must stay on top.
+    const poll = window.setInterval(() => {
+      if (stats.ready && stats.calls() > 0) {
+        setWebglLive(true);
+        window.clearInterval(poll);
+      }
+    }, 120);
+    const stop = window.setTimeout(() => window.clearInterval(poll), 15000);
+    return () => {
+      window.clearInterval(poll);
+      window.clearTimeout(stop);
+    };
+  }, [gpu]);
   /** The medallion's index: one key per project, and the wall lights what a key names. */
   const [picked, setPicked] = useState(-1);
   const [hovered, setHovered] = useState(-1);
+  const gapLoad = useGapNetwork();
 
   useEffect(() => {
     layers.built = built;
@@ -361,42 +504,112 @@ export default function PlanStage() {
 
   return (
     <>
-      {DEBUG ? <Debug /> : null}
+      <FlatStage why={gpu.ok ? "painted first, before the WebGL probe" : gpu.why} />
+      {RAW ? null : DEBUG ? <Debug /> : null}
+      {GAPS && gapLoad ? <GapReadout load={gapLoad} /> : null}
+      {/* A software renderer never gets mounted: its work would block the picture
+          that already painted. The probe decides, and the 2D frame stands either way. */}
+      {gpu.ok ? (
+      <div
+        style={{
+          position: "fixed",
+          inset: 0,
+          opacity: webglLive ? 1 : 0,
+          pointerEvents: webglLive ? "auto" : "none"
+        }}
+      >
       <Canvas
       dpr={1}
       camera={{ fov: FOV, near: 0.5, far: 20000 }}
-      gl={{ antialias: true, alpha: false, stencil: false, depth: true, powerPreference: "high-performance" }}
+      gl={{ antialias: !RAW, alpha: false, stencil: false, depth: true, powerPreference: "high-performance" }}
       onCreated={({ gl }) => {
         gl.info.autoReset = false;
       }}
     >
-      <PlanWall
-        name="Carter Lim"
-        line="Full-stack, mechatronics, founder."
-        litIndex={hovered >= 0 ? hovered : picked}
-      />
+      {RAW ? null : (
+        <PlanWall
+          name="Carter Lim"
+          line="Full-stack, mechatronics, founder."
+          litIndex={hovered >= 0 ? hovered : picked}
+        />
+      )}
       <PlanRig />
       <Ground y={-2} />
-      {built >= 1 && !ROADS_OFF ? <PlanSurface /> : null}
-      {built >= 2 && !ROADS_ONLY ? (
+      {built >= 1 && !ROADS_OFF && (!GAPS || gapLoad !== null) ? <PlanSurface /> : null}
+      {built >= 2 && !ROADS_ONLY && !RAW ? (
         <PlanIndex
           lit={INDEX_KEYS.map((i) => (i === picked ? 1 : 0))}
           onPick={setPicked}
           onHover={(i: number | null) => setHovered(i ?? -1)}
         />
       ) : null}
-      {built >= 2 && !GENERATED && !ROADS_ONLY ? <PlanShadows /> : null}
+      {built >= 2 && !GENERATED && !ROADS_ONLY && !LITE && !RAW ? <PlanShadows /> : null}
       {built >= 2 && !ROADS_ONLY ? (GENERATED ? <City /> : <PlanBlocks />) : null}
-      {built >= 3 && !ROADS_ONLY ? <PlanRoofs /> : null}
-      {built >= 3 && !ROADS_ONLY ? <PlanEmissive /> : null}
-      {built >= 3 && !ROADS_ONLY ? <PlanTowerLit /> : null}
+      {built >= 3 && !ROADS_ONLY && !LITE && !RAW ? <PlanRoofs /> : null}
+      {built >= 3 && !ROADS_ONLY && !LITE && !RAW ? <PlanEmissive /> : null}
+      {built >= 3 && !ROADS_ONLY && !LITE && !RAW ? <PlanTowerLit /> : null}
       <Eye />
       <Meter />
       <Hands />
       <Build setBuilt={setBuilt} />
-      <Post dpr={1} />
+      {LITE || RAW ? null : <Post dpr={1} />}
       </Canvas>
+      </div>
+      ) : null}
     </>
+  );
+}
+
+/**
+ * The gap network is a fetched payload, so the surface waits for it: nothing
+ * that reads `streets()` is built until the roads it will draw are known.
+ */
+function useGapNetwork(): GapLoad | null {
+  const [load, setLoad] = useState<GapLoad | null>(null);
+  useEffect(() => {
+    if (!GAPS) return;
+    let live = true;
+    loadGapRoads().then((r) => {
+      if (!live) return;
+      if (r.ok) selectGapStreets(true);
+      setLoad(r);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return load;
+}
+
+/**
+ * What the gap network did, said on the frame and only under the flag: a payload
+ * that is not there is a fallback, not an error, so the page names the roads it
+ * is drawing instead of failing into an empty plate.
+ */
+function GapReadout({ load }: { load: GapLoad }) {
+  const w = (v: number) => `${v.toFixed(1)} m`;
+  const line = !load.ok
+    ? `streets: gaps unavailable — ${load.why}. Drawing the traced roads.`
+    : load.widthSource === "gap"
+      ? `streets: gaps — ${load.streets} polylines, ${load.segments} segments, widths are the measured gaps`
+      : `streets: gaps — ${load.streets} polylines, ${load.segments} segments · width ${w(load.median)} median ` +
+        `(${w(load.p10)}–${w(load.p90)}) · ${load.classed} by class, ${load.defaulted} by default ${w(load.defaultM)}`;
+  return (
+    <div
+      style={{
+        position: "fixed",
+        left: 12,
+        bottom: 10,
+        zIndex: 4,
+        font: "12px/1.4 ui-monospace, monospace",
+        color: "#35e0e0",
+        opacity: 0.82,
+        textShadow: "0 1px 2px #000",
+        pointerEvents: "none"
+      }}
+    >
+      {line}
+    </div>
   );
 }
 

@@ -71,11 +71,27 @@ if (dev) {
     <section class="trace-fit" id="fitpanel" hidden>
       <h2>FIT THE DECODED LAYER</h2>
       <p class="trace-fit-note">
+        Solved is the transform the parcel table is built with. Carter's dial stays here,
+        selectable and unmodified, because it is what he judged by eye.
+      </p>
+      <p class="trace-fit-note">
         The dials move the Decoded layer only, live, with no reload. Rotation turns the layer about the map
         origin; dx is metres east and dz metres south. Road overlap is the share of decoded building
         footprint that lands on a road, weighted by footprint area: lower is better, and it will never reach
         zero because their tables stack several boxes inside one building.
       </p>
+      <p class="trace-fit-note">
+        The Decoded layer is every instance box that lands inside this map, drawn in their own frame:
+        their metres, each box's own yaw, and the placement carried as data beside them.
+        Each preset places those boxes once, so the switch changes the whole placement and nothing is
+        clipped on the way in. The ring around the park is what an earlier clipped excerpt lost, so every
+        preset counts it: 200, 400 and 600 m from the park centre, over the boxes that preset places.
+      </p>
+      <div class="trace-fit-ab">
+        <button id="fit-ab-dial" type="button" aria-pressed="true">Carter's own</button>
+        <button id="fit-ab-solved" type="button" aria-pressed="false">Plate fit</button>
+      </div>
+      <p class="trace-fit-ab-read" id="fit-ab-read">reading the two transforms...</p>
       <div class="trace-fit-grid">
         <label for="fit-rot">rotation</label>
         <input id="fit-rot" type="range" min="-180" max="180" step="0.05" value="0" aria-label="rotation, degrees" />
@@ -328,29 +344,132 @@ if (dev) {
         .then((tab) => {
           if (!tab?.instances) return;
           decodedTab = tab;
-          g.innerHTML = tab.instances
+          const scope = scopeRows(tab);
+          const drawn = scope.rows;
+          drawnCount = drawn.length;
+          scopeLabel = scope.label;
+          scopeTotal = tab.instances.length;
+          const outline = (tab.district_outline || [])
+            .map(([a2, b2]) => `M ${a2[0].toFixed(1)} ${a2[1].toFixed(1)} L ${b2[0].toFixed(1)} ${b2[1].toFixed(1)}`)
+            .join(" ");
+          g.innerHTML = drawn
             .map((b) => {
-              const a = (b.ry * Math.PI) / 180;
+              const a = (b[5] * Math.PI) / 180;
               const ca = Math.cos(a), sa = Math.sin(a);
-              const hw = b.w / 2, hd = b.d / 2;
+              const hw = b[2] / 2, hd = b[3] / 2;
               const pts = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]]
-                .map(([px, pz]) => `${(b.x + px * ca - pz * sa).toFixed(1)} ${(b.z + px * sa + pz * ca).toFixed(1)}`)
+                .map(([px, pz]) => `${(b[0] + px * ca - pz * sa).toFixed(1)} ${(b[1] + px * sa + pz * ca).toFixed(1)}`)
                 .join(" L ");
-              const t = Math.min(1, b.h / 200);
+              const t = Math.min(1, b[4] / 200);
               const fill = t > 0.5 ? "#FF2A5A" : t > 0.22 ? "#FFC24A" : "#7FB2FF";
               return `<path d="M ${pts} Z" fill="${fill}" fill-opacity="${(0.16 + 0.45 * t).toFixed(2)}" stroke="none"/>`;
             })
-            .join("");
+            .join("")
+            + (outline
+              ? ` <path d="${outline}" fill="none" stroke="#35E0E0" stroke-width="1.6" stroke-dasharray="7 6" stroke-opacity="0.9" vector-effect="non-scaling-stroke"/>`
+              : "");
           decodedCount = tab.count ?? tab.instances.length;
           decodedCells = tab.cells ?? 0;
           const box = document.querySelector('[data-layer="decoded"]');
           if (box) g.style.display = box.checked ? "" : "none";
           applyFit();
-          statusEl.textContent = `${latestDoc?.roads.length ?? 0} road ways · ${latestDoc?.blocks.length ?? 0} blocks · ${buildingsCount} drawn footprints · ${decodedCount} decoded boxes`;
+          statusEl.textContent = `${latestDoc?.roads.length ?? 0} road ways, ${latestDoc?.blocks.length ?? 0} blocks, ` + `${buildingsCount} drawn footprints, ${drawnCount.toLocaleString()} decoded boxes drawn of ${scopeTotal.toLocaleString()} (${scopeLabel})`;
         })
         .catch(() => {});
     };
 
+    let drawnCount = 0;
+    let scopeLabel = "";
+    let scopeTotal = 0;
+
+    /**
+     * The plan camera's own ground envelope: three authored poses from the path,
+     * fov 50 vertical, the frustum's four corner rays projected onto y = 0, at
+     * 16:9 and 21:9, grown 400 m. Poses match scripts/plan-pose-gate.mjs's report
+     * (r 1270 / 1054 / 793, tilt 46 off vertical, aim [0, 0, -900]).
+     */
+    const ENVELOPE_POSES = [[163.3, 882.2, -1.2], [135.6, 732.2, -154.0], [225.6, 550.9, -376.1]];
+    const ENVELOPE_AIM = [0, 0, -900];
+    const ENVELOPE_FOV = (50 * Math.PI) / 180;
+    const ENVELOPE_GROW = 400 / 1.18;
+
+    const envelopeQuads = () => {
+      const quads = [];
+      const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+      const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      const unit = (a) => { const n = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / n, a[1] / n, a[2] / n]; };
+      for (const pos of ENVELOPE_POSES) {
+        const fwd = unit(sub(ENVELOPE_AIM, pos));
+        const right = unit(cross(fwd, [0, 1, 0]));
+        const up = cross(right, fwd);
+        const ty = Math.tan(ENVELOPE_FOV / 2);
+        for (const aspect of [16 / 9, 21 / 9]) {
+          const tx = ty * aspect;
+          const quad = [];
+          for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+            const d = [0, 1, 2].map((i) => fwd[i] + sx * tx * right[i] + sy * ty * up[i]);
+            const k = -pos[1] / d[1];
+            quad.push([pos[0] + k * d[0], pos[2] + k * d[2]]);
+          }
+          const cx = quad.reduce((a, p) => a + p[0], 0) / 4;
+          const cz = quad.reduce((a, p) => a + p[1], 0) / 4;
+          quads.push(quad.map(([x, z]) => {
+            const vx = x - cx, vz = z - cz;
+            const n = Math.hypot(vx, vz) || 1;
+            return [x + (vx / n) * ENVELOPE_GROW, z + (vz / n) * ENVELOPE_GROW];
+          }));
+        }
+      }
+      return quads;
+    };
+
+    /** Site units back to the instance frame this layer was decoded in, on the pipeline's constants. */
+    const toInstance = ([px, pz]) => {
+      const st = PRESETS.dial;
+      const a = (st.rot * Math.PI) / 180;
+      const u = (px - st.dx) / st.fx / st.s;
+      const v = (pz - st.dz) / st.fz / st.s;
+      return [u * Math.cos(a) + v * Math.sin(a), -u * Math.sin(a) + v * Math.cos(a)];
+    };
+
+    // Built on first use: `toInstance` reads PRESETS, which this script declares further down.
+    let envelopeScope = null;
+    const envelopeOf = () => {
+      if (!envelopeScope) envelopeScope = envelopeQuads().map((q) => q.map(toInstance));
+      return envelopeScope;
+    };
+
+    const inPoly = (poly, x, z) => {
+      let area = 0;
+      for (let i = 0; i < poly.length; i += 1) {
+        const [x1, z1] = poly[i];
+        const [x2, z2] = poly[(i + 1) % poly.length];
+        area += x1 * z2 - x2 * z1;
+      }
+      const sign = area > 0 ? 1 : -1;
+      for (let i = 0; i < poly.length; i += 1) {
+        const [x1, z1] = poly[i];
+        const [x2, z2] = poly[(i + 1) % poly.length];
+        if (((x2 - x1) * (z - z1) - (z2 - z1) * (x - x1)) * sign < 0) return false;
+      }
+      return true;
+    };
+
+    /**
+     * What reaches the map by default: everything inside the camera's envelope,
+     * plus City Center, since the district alone covers 29 % of the plan frame.
+     * `?district=all` draws the whole payload; a district name draws that one.
+     */
+    const scopeRows = (tab) => {
+      const asked = new URLSearchParams(location.search).get("district") || "envelope";
+      const names = tab.districts || [];
+      if (asked === "all") return { rows: tab.instances, label: "every district" };
+      const at = names.indexOf(asked);
+      if (at >= 0) return { rows: tab.instances.filter((row) => row[6] === at), label: asked.replace(/_/g, " ") };
+      const cc = names.indexOf("city_center");
+      const rows = tab.instances.filter((row) => row[6] === cc || envelopeOf().some((q) => inPoly(q, row[0], row[1])));
+      return { rows, label: "camera envelope + city center" };
+    };
     let decodedCount = 0;
     let decodedCells = 0;
 
@@ -443,7 +562,16 @@ if (dev) {
     let decodedTab = null;
     let roadGrid = null;
     // Carter's own dial-in, from his screen: the page opens where he left it.
-    const fitState = { rot: -160.0, dx: -238.0, dz: -714.0, fx: -1, fz: 1, s: 1.0 };
+    // Two transforms, one switch: the dial Carter set by eye, and the one solved
+    // from the park circle and the map's own plates. The solved one is the default
+    // because it is the one being adopted; his is kept because he judged it.
+    const PRESETS = {
+      dial: { label: "Carter's hand-set", rot: -177.40, dx: 1181.0, dz: -124.0, fx: -1, fz: 1, s: 0.8200 },
+      solved: { label: "Plate fit", rot: -159.39, dx: 1005.0, dz: -482.5, fx: -1, fz: 1, s: 0.8156 }
+    };
+    let fitAb = "dial";
+    const fitState = { rot: PRESETS.solved.rot, dx: PRESETS.solved.dx, dz: PRESETS.solved.dz,
+      fx: PRESETS.solved.fx, fz: PRESETS.solved.fz, s: PRESETS.solved.s };
 
     const buildRoadGrid = (doc) => {
       const [x0, z0, x1, z1] = doc.extent;
@@ -493,18 +621,18 @@ if (dev) {
       let inside = 0;
       let total = 0;
       for (const b of decodedTab.instances) {
-        const area = b.w * b.d;
+        const area = b[2] * b[3];
         const weight = area / 16;
         total += area;
-        const cx = (b.x * ca - b.z * sa) * fitState.s;
-        const cz = (b.x * sa + b.z * ca) * fitState.s;
-        const ang = ((b.ry + fitState.rot) * Math.PI) / 180;
+        const cx = (b[0] * ca - b[1] * sa) * fitState.s;
+        const cz = (b[0] * sa + b[1] * ca) * fitState.s;
+        const ang = ((b[5] + fitState.rot) * Math.PI) / 180;
         const cb = Math.cos(ang);
         const sb = Math.sin(ang);
         for (const fx of FRAC) {
           for (const fz of FRAC) {
-            const ox = fx * b.w;
-            const oz = fz * b.d;
+            const ox = fx * b[2];
+            const oz = fz * b[3];
             const px = fitState.fx * (cx + ox * cb - oz * sb) + fitState.dx;
             const pz = fitState.fz * (cz + ox * sb + oz * cb) + fitState.dz;
             const i = Math.round((px - x0) / cell);
@@ -550,6 +678,84 @@ if (dev) {
         ? "reading..."
         : `${share.overlap.toFixed(2)} %` + (share.overlap <= best ? "  (better than the solve)" : "")
           + ` of the footprint inside the map, and ${share.covered.toFixed(1)} % of the city is on it`;
+    };
+
+    /** Decoded boxes whose transformed centre lands on the map, and the overlap. */
+    /** How many boxes land on the map under a transform. */
+    const scoreOf = (st) => {
+      if (!roadGrid || !decodedTab) return null;
+      const { x0, z0, cell, nx, nz } = roadGrid;
+      const x1 = x0 + (nx - 1) * cell;
+      const z1 = z0 + (nz - 1) * cell;
+      const a = (st.rot * Math.PI) / 180;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      let n = 0;
+      for (const bx of decodedTab.instances) {
+        const px = st.fx * ((bx[0] * ca - bx[1] * sa) * st.s) + st.dx;
+        const pz = st.fz * ((bx[0] * sa + bx[1] * ca) * st.s) + st.dz;
+        if (px >= x0 && px <= x1 && pz >= z0 && pz <= z1) n += 1;
+      }
+      return n;
+    };
+
+    /**
+     * Boxes within 200, 400 and 600 m of the park, placed by this transform.
+     * The ring is the thing the old clipped excerpt lost, so it is counted on
+     * every preset instead of assumed: if a preset loses the ring, this says so.
+     */
+    const ringOf = (st) => {
+      if (!decodedTab) return null;
+      const park = decodedTab.park || [0, 0];
+      const upm = (decodedTab.frame && decodedTab.frame.units_per_metre) || 1.18;
+      const a = (st.rot * Math.PI) / 180;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      return [200, 400, 600].map((m) => {
+        let n = 0;
+        for (const bx of decodedTab.instances) {
+          const px = st.fx * ((bx[0] * ca - bx[1] * sa) * st.s) + st.dx;
+          const pz = st.fz * ((bx[0] * sa + bx[1] * ca) * st.s) + st.dz;
+          if (Math.hypot(px - park[0], pz - park[1]) * upm <= m) n += 1;
+        }
+        return `${m} m ${n.toLocaleString()}`;
+      }).join(", ");
+    };
+
+    const abReadout = () => {
+      const el = document.getElementById("fit-ab-read");
+      if (!el) return;
+      if (!roadGrid || !decodedTab) { setTimeout(abReadout, 250); return; }
+      const keep = { ...fitState };
+      const line = (key) => {
+        const st = PRESETS[key];
+        const share = overlapShare.call(null, Object.assign(fitState, st));
+        const onMap = scoreOf(st);
+        const ring = ringOf(st);
+        return `${key === fitAb ? "> " : ""}${st.label}: rotation ${st.rot.toFixed(2)}, scale ${st.s.toFixed(4)}, `
+          + `dx ${st.dx.toFixed(1)}, dz ${st.dz.toFixed(1)} â€” `
+          + `${(onMap === null ? "?" : onMap.toLocaleString())} of ${decodedTab.instances.length.toLocaleString()} boxes are placed on the map, `
+          + `ring around the park: ${ring}, road overlap ` + (share && share.overlap !== null ? share.overlap.toFixed(2) + " %" : "?") + ` of that preset's own placed footprint`;
+      };
+      el.textContent = line("dial") + "\n" + line("solved");
+      Object.assign(fitState, keep);
+    };
+
+    const setAb = (key) => {
+      fitAb = key;
+      const st = PRESETS[key];
+      fitState.rot = st.rot;
+      fitState.dx = st.dx;
+      fitState.dz = st.dz;
+      fitState.fx = st.fx;
+      fitState.fz = st.fz;
+      fitState.s = st.s;
+      applyFit();
+      for (const k of ["dial", "solved"]) {
+        const el = document.getElementById(`fit-ab-${k}`);
+        if (el) el.setAttribute("aria-pressed", k === key ? "true" : "false");
+      }
+      abReadout();
     };
 
     const wireFit = (doc) => {
@@ -605,6 +811,9 @@ if (dev) {
         fitState.s = 1.0;
         applyFit();
       });
+      document.getElementById("fit-ab-dial").addEventListener("click", () => setAb("dial"));
+      document.getElementById("fit-ab-solved").addEventListener("click", () => setAb("solved"));
+      setAb("solved");
       document.getElementById("fit-solved").textContent =
         `solved, road overlap: rotation ${FIT_SOLVED.road.rotation_deg.toFixed(3)} deg, dx ${FIT_SOLVED.road.dx_m.toFixed(1)} m, `
         + `dz ${FIT_SOLVED.road.dz_m.toFixed(1)} m, overlap ${FIT_SOLVED.road.overlap.toFixed(2)} % (as shipped: rotation `
@@ -649,13 +858,51 @@ if (dev) {
         }
         statusEl.dataset.error = "";
       } catch (err) {
-        statusEl.dataset.error = String(err instanceof Error ? err.message : err);
-        statusEl.textContent = statusEl.dataset.error;
-        noteEl.hidden = false;
-        noteEl.textContent = "This build has no map layer: it is generated from the city map into a local, git-ignored file. Run scripts/ncn-map-export.py and reload.";
+        fetch(`${TRACED}?t=${Date.now()}`, { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((tab) => {
+            if (!tab) throw new Error("no shipped table");
+            renderShipped(tab);
+          })
+          .catch(() => {
+            statusEl.dataset.error = String(err instanceof Error ? err.message : err);
+            statusEl.textContent = statusEl.dataset.error;
+            noteEl.hidden = false;
+            noteEl.textContent = "This build has no map layer: it is generated from the city map into a local, git-ignored file. Run scripts/ncn-map-export.py and reload.";
+          });
       } finally {
         busy = false;
       }
+    };
+
+    /**
+     * The built route carries no local map layer (ncn-map.json is git-ignored and
+     * stripped from dist), so a page served from a build would otherwise paint an
+     * empty stage. This draws what does ship: the committed district table's own
+     * road lines and lots. Same stage, same viewBox, no fetch loop.
+     */
+    const renderShipped = (tab) => {
+      const roads = (tab.roads ?? []).map((r) => r.pts ?? r.p ?? []).filter((p) => p.length > 1);
+      const lots = (tab.parcels ?? []).map((p) => (Array.isArray(p.pts) && p.pts.length > 2 ? p.pts : null)).filter(Boolean);
+      const all = [...roads, ...lots].flat();
+      if (!all.length) return;
+      const xs = all.map((q) => q[0]);
+      const zs = all.map((q) => q[1]);
+      const x0 = Math.min(...xs);
+      const z0 = Math.min(...zs);
+      const x1 = Math.max(...xs);
+      const z1 = Math.max(...zs);
+      svg.setAttribute("viewBox", `${x0} ${z0} ${x1 - x0} ${z1 - z0}`);
+      svg.style.aspectRatio = `${(x1 - x0).toFixed(1)} / ${(z1 - z0).toFixed(1)}`;
+      const line = (p) => `M${p.map(([x, z]) => `${x.toFixed(1)} ${z.toFixed(1)}`).join("L")}`;
+      const body = lots.map((p) => `<path data-area="${Math.round(Math.abs(p.reduce((a, q, i) => a + q[0] * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * q[1], 0) / 2))}" d="${line(p)}Z" fill="#1A1F3C" stroke="#3A4270" stroke-width="${m2u(0.6)}"/>`).join("");
+      svg.innerHTML =
+        `<g class="layer-land"><rect x="${x0}" y="${z0}" width="${x1 - x0}" height="${z1 - z0}" fill="#111A2C"/></g>`
+        + `<g class="layer-roads" fill="none" stroke="#E892A2" stroke-opacity="0.75" stroke-width="${m2u(18)}" stroke-linejoin="round">${roads.map((p) => `<path d="${line(p)}"/>`).join("")}</g>`
+        + `<g class="layer-blocks">${body}</g>`;
+      statusEl.dataset.error = "";
+      statusEl.textContent = `shipped district table: ${lots.length} lots, ${roads.length} road lines (the full city map is generated locally into public/trace/ncn-map.json)`;
+      noteEl.hidden = true;
     };
 
     document.getElementById("refresh").addEventListener("click", load);
@@ -710,6 +957,11 @@ if (dev) {
     .trace-fit-flips label { display: inline-flex; gap: 6px; align-items: center; color: #fff4dc; }
     .trace-fit-live { font-size: 13px; color: #9aa0bd; margin: 10px 0 6px; }
     .trace-fit-live strong { color: #ffc24a; font-variant-numeric: tabular-nums; }
+    .trace-fit-ab { display: flex; gap: 0; margin: 0 0 8px; }
+    .trace-fit-ab button { font: inherit; font-size: 12px; padding: 5px 12px; background: transparent; color: #9aa0bd; border: 1px solid #3a3f5c; cursor: pointer; }
+    .trace-fit-ab button + button { border-left: 0; }
+    .trace-fit-ab button[aria-pressed="true"] { color: #05060f; background: #35e0e0; border-color: #35e0e0; }
+    .trace-fit-ab-read { font-size: 12px; color: #9aa0bd; margin: 0 0 10px; white-space: pre-line; font-variant-numeric: tabular-nums; }
     .trace-fit-values { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     .trace-fit-values code { flex: 1 1 320px; font-size: 12px; padding: 5px 8px; background: #05060f; border: 1px solid #232840; color: #fff4dc; user-select: all; }
     .trace-fit-values button { font: inherit; font-size: 12px; padding: 4px 10px; background: transparent; color: #fff4dc; border: 1px solid #3a3f5c; border-radius: 2px; cursor: pointer; }
