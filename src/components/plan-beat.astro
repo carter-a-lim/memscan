@@ -873,18 +873,38 @@
       // grade and before the haze, so it keeps the still's L* 63-71 instead of being
       // compressed with the wall it stands on. Each plate carries its own additive halo,
       // sized in world units, which is the bleed the still has and the post chain never gave.
+      // The still's bright pixels divide 66.1% ribbon, 5.8% disc, 33.9% signage; ours were
+      // 99.8% ribbon. This draws the emitters.
+      //
+      // A sign is a vertical plate on a facade - the first attempt drew camera-facing
+      // quads and they lay flat on the roofs, which reads as litter rather than as a city.
+      // The plate is a near-white core at the still's own top-decile colour (L* 93-98,
+      // C* 8-30, measured per bin) and the saturated bin median rides in the halo, which
+      // is what a neon tube actually is: a blown core with a coloured bleed. Premultiplied
+      // alpha carries both in one draw - the plate replaces, the halo adds - so overlapping
+      // plates cannot sum to white.
       const buildSignage = (inst: Inst[]) => {
         if (!NIGHT || !inst.length) return;
-        // The still's bin medians, converted back from Lab: pale mint is its yellow-green
-        // (L* 92.5 C* 16.6), teal its green-teal (77.2 / 33.7), magenta its magenta
-        // (48.6 / 26.1). Sodium is the one warm the plan asks for, from RAMP.
-        const PAL = [
-          [0.922, 0.925, 0.796],
-          [0.49, 0.812, 0.678],
-          [0.561, 0.4, 0.541],
-          [1.0, 0.761, 0.29]
+        // Plate: the still's top decile in L* per bin. Halo: the bin median, which is the
+        // saturated colour the still keeps in the dimmer pixels around each core.
+        const PLATE = [
+          [0.973, 0.914, 0.871],
+          [0.976, 0.988, 0.851],
+          [0.780, 0.988, 0.902],
+          [0.627, 0.992, 0.957],
+          [0.553, 0.765, 0.878],
+          [0.957, 0.875, 0.945]
         ];
-        const CUM = [0.25, 0.77, 0.97, 1.0];
+        const HALO = [
+          [0.698, 0.467, 0.365],
+          [0.922, 0.925, 0.796],
+          [0.490, 0.812, 0.678],
+          [0.396, 0.729, 0.737],
+          [0.298, 0.427, 0.584],
+          [0.561, 0.400, 0.541]
+        ];
+        // Shares follow the still's bins, weighted to the ones we are short of.
+        const CUM = [0.06, 0.31, 0.72, 0.86, 0.93, 1.0];
         const pick = (u: number) => {
           for (let i = 0; i < CUM.length; i += 1) if (u <= CUM[i]) return i;
           return CUM.length - 1;
@@ -903,31 +923,53 @@
           const u = Math.max(rnd(), 1e-6);
           return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rnd());
         };
+        // The still concentrates its signs: density falls away from the medallion. Weight
+        // the draw by distance from the mass centroid so the core is hot and the edge thin.
+        let cx = 0;
+        let cz = 0;
+        for (const b of inst) {
+          cx += b.x;
+          cz += b.z;
+        }
+        cx /= inst.length;
+        cz /= inst.length;
         const pos: number[] = [];
         const size: number[] = [];
+        const nrm: number[] = [];
         const col: number[] = [];
+        const hcol: number[] = [];
         const halo: number[] = [];
         for (const b of inst) {
-          if (b.h < 25) continue;
-          const n = rnd() < 0.70 ? 1 + Math.floor(rnd() * 2) : 0;
+          if (b.h < 20) continue;
+          const d = Math.hypot(b.x - cx, b.z - cz);
+          const w = Math.exp(-d / 900) * 0.85 + 0.15;
+          if (rnd() > w * 1.2) continue;
+          const n = 1 + Math.floor(rnd() * 2);
           for (let k = 0; k < n; k += 1) {
             // A sign cannot stand above its own roof, so the still's distribution is drawn
             // first and then clamped to the building rather than rejecting the draw.
             const h = Math.min(b.h - 1, Math.min(380, Math.max(5, Math.exp(MU + SIG * gauss()))));
             if (h < 4) continue;
-            const face = Math.floor(rnd() * 4);
-            const off = 0.6;
-            const px = b.x + (face === 0 ? b.hw + off : face === 1 ? -b.hw - off : (rnd() * 2 - 1) * b.hw);
-            const pz = b.z + (face === 2 ? b.hd + off : face === 3 ? -b.hd - off : (rnd() * 2 - 1) * b.hd);
+            // Put the plate on the face that looks away from the city centre: at the plan
+            // pose that is the face the camera can see, and the other three are back-facing
+            // and draw nothing.
+            const ax = b.x - cx;
+            const az = b.z - cz;
+            const nx = Math.abs(ax) > Math.abs(az) ? Math.sign(ax) : 0;
+            const nz = nx === 0 ? Math.sign(az) : 0;
+            const off = 0.9;
+            const px = b.x + nx * (b.hw + off) + (nx === 0 ? (rnd() * 2 - 1) * b.hw : 0);
+            const pz = b.z + nz * (b.hd + off) + (nz === 0 ? (rnd() * 2 - 1) * b.hd : 0);
             // Big boards 8-20 m, blade signs 3-8 m, crown accents thin - the plan's classes.
-            const w = h < 15 ? 17 + rnd() * 20 : h < 45 ? 14 + rnd() * 25 : h < 90 ? 36 + rnd() * 48 : 8 + rnd() * 17;
-            const hh = h < 15 ? 6 + rnd() * 6 : h < 45 ? 10 + rnd() * 20 : h < 90 ? 20 + rnd() * 36 : 4 + rnd() * 10;
+            const bw = h < 15 ? 14 + rnd() * 16 : h < 45 ? 11 + rnd() * 19 : h < 90 ? 24 + rnd() * 34 : 6 + rnd() * 11;
+            const bh = h < 15 ? 6 + rnd() * 6 : h < 45 ? 8 + rnd() * 15 : h < 90 ? 16 + rnd() * 26 : 3 + rnd() * 8;
             const ci = pick(rnd());
-            const gain = 0.85 + rnd() * 0.25;
             pos.push(px, h, pz);
-            size.push(w, hh);
-            col.push(PAL[ci][0] * gain, PAL[ci][1] * gain, PAL[ci][2] * gain);
-            halo.push(0.5 + rnd() * 0.5);
+            size.push(bw, bh);
+            nrm.push(nx, nz);
+            col.push(PLATE[ci][0], PLATE[ci][1], PLATE[ci][2]);
+            hcol.push(HALO[ci][0], HALO[ci][1], HALO[ci][2]);
+            halo.push(0.35 + rnd() * 0.45);
           }
         }
         if (!pos.length) return;
@@ -938,7 +980,9 @@
         g.attributes.uv = quad.attributes.uv;
         g.setAttribute("aPos", new THREE.InstancedBufferAttribute(new Float32Array(pos), 3));
         g.setAttribute("aSize", new THREE.InstancedBufferAttribute(new Float32Array(size), 2));
+        g.setAttribute("aNrm", new THREE.InstancedBufferAttribute(new Float32Array(nrm), 2));
         g.setAttribute("aCol", new THREE.InstancedBufferAttribute(new Float32Array(col), 3));
+        g.setAttribute("aHaloCol", new THREE.InstancedBufferAttribute(new Float32Array(hcol), 3));
         g.setAttribute("aHalo", new THREE.InstancedBufferAttribute(new Float32Array(halo), 1));
         g.instanceCount = pos.length / 3;
         const mat = new THREE.ShaderMaterial({
@@ -949,20 +993,31 @@
           vertexShader: [
             "attribute vec3 aPos;",
             "attribute vec2 aSize;",
+            "attribute vec2 aNrm;",
             "attribute vec3 aCol;",
+            "attribute vec3 aHaloCol;",
             "attribute float aHalo;",
             "varying vec2 vUv;",
             "varying vec3 vCol;",
+            "varying vec3 vHaloCol;",
             "varying float vHalo;",
             "varying vec3 vWD;",
             "void main() {",
             "  vUv = uv;",
             "  vCol = aCol;",
+            "  vHaloCol = aHaloCol;",
             "  vHalo = aHalo;",
             "  vWD = aPos;",
-            "  vec3 right = vec3(modelViewMatrix[0][0], modelViewMatrix[1][0], modelViewMatrix[2][0]);",
-            "  vec3 up = vec3(modelViewMatrix[0][1], modelViewMatrix[1][1], modelViewMatrix[2][1]);",
-            "  vec3 wp = aPos + right * (position.x * aSize.x) + up * (position.y * aSize.y);",
+            // A facade plate: width along the face tangent, height up the wall. Not a
+            // billboard - a billboard at this pitch lies flat on the roof.
+            // A plate leaning out over the street, on the face the camera can see. Dead
+            // vertical is edge-on at this 69 deg pitch and draws almost nothing; a square
+            // camera-facing quad reads as a patch lying on the roof. A sign angled up and
+            // out is what a roof board actually is, and it presents a face to a camera
+            // looking down.
+            "  vec3 tang = vec3(-aNrm.y, 0.0, aNrm.x);",
+            "  vec3 upv = normalize(vec3(aNrm.x * 0.8, 1.0, aNrm.y * 0.8));",
+            "  vec3 wp = aPos + tang * (position.x * aSize.x) + upv * ((position.y + 0.5) * aSize.y);",
             "  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);",
             "}"
           ].join(String.fromCharCode(10)),
@@ -971,6 +1026,7 @@
             "uniform vec2 uHaze;",
             "varying vec2 vUv;",
             "varying vec3 vCol;",
+            "varying vec3 vHaloCol;",
             "varying float vHalo;",
             "varying vec3 vWD;",
             "vec3 hazeOut(vec3 c) {",
@@ -980,17 +1036,20 @@
             "}",
             "void main() {",
             "  vec2 p = abs(vUv - 0.5) * 2.0;",
-            "  float plate = 1.0 - smoothstep(0.86, 1.0, max(p.x, p.y));",
+            "  float plate = 1.0 - smoothstep(0.80, 1.0, max(p.x, p.y));",
             "  float r = length(p);",
-            "  float halo = exp(-r * r * 2.2) * vHalo * (1.0 - plate);",
-            "  vec3 c = vCol * (1.0 + halo * 0.9);",
-            "  float a = clamp(plate + halo * 0.45, 0.0, 1.0);",
+            "  float halo = exp(-r * r * 1.2) * vHalo * (1.0 - plate);",
+            // Premultiplied: the plate replaces, the halo adds. One draw, no summing to white.
+            "  vec3 c = vCol * plate + vHaloCol * halo * 1.5;",
+            "  float a = clamp(plate + halo * 0.75, 0.0, 1.0);",
             "  gl_FragColor = vec4(hazeOut(c), a);",
             "}"
           ].join(String.fromCharCode(10)),
           transparent: true,
           depthWrite: false,
-          blending: THREE.NormalBlending
+          blending: THREE.CustomBlending,
+          blendSrc: THREE.OneFactor,
+          blendDst: THREE.OneMinusSrcAlphaFactor
         });
         const mesh = new THREE.Mesh(g, mat);
         mesh.frustumCulled = false;
