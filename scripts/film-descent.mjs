@@ -145,7 +145,7 @@ const FRAME_CONSTANTS = await (async () => {
       return m ? Number(m[1]) : null;
     };
     const blockMaxH = num(manifest, /export const BLOCK_MAX_H\s*=\s*(-?[\d.]+)/);
-    const alt = manifest.match(/export const ALT_SCALE\s*=\s*\(([^)]*)\)/);
+    const alt = manifest.match(/export const ALT_SCALE\s*=\s*([^;]+);/);
     const scale = alt && blockMaxH ? Function("BLOCK_MAX_H", `return ${alt[1]};`)(blockMaxH) : null;
     const street = num(frame, /export const STREET\s*=\s*(-?[\d.]+)/);
     const eye = num(frame, /export const EYE\s*=\s*(-?[\d.]+)/);
@@ -341,26 +341,36 @@ for (const s of inWindow) {
 }
 const peak = slopes.reduce((a, b) => (Math.abs(b.v) > Math.abs(a.v) ? b : a), { t: 0, v: 0 });
 const worst = inWindow.reduce((a, b) => (Math.abs(b.fov - contractFov(b.t)) > Math.abs(a.fov - contractFov(a.t)) ? b : a), inWindow[0]);
-const quantum = 0.005;
+/**
+ * The channel's own resolution, not a guess. `Drive` writes the camera's fov only
+ * when it has moved by more than 0.01 deg, and `telemetry()` reports it rounded to
+ * 0.01, so a sample can sit up to 0.015 deg off the curve it was drawn from.
+ */
+const quantum = 0.015;
 
-const secondStep = 0.2;
-const ends = {
+/**
+ * Two window lengths, because the second difference is a finite difference of a
+ * curve whose fourth derivative is not zero: at h it reports f''(t) plus an
+ * h^2/12 truncation term. The contract curve is differenced the same way at the
+ * same h, so the measurement is read against the shape rather than against zero.
+ */
+const STEPS = [0.2, 0.1];
+const ends = STEPS.map((step) => ({
+  step,
   start: {
-    t: DESCENT.from,
-    measured: secondDiffFwd(DESCENT.from, secondStep),
-    contract: contractSecondDiff(DESCENT.from, secondStep, true),
+    measured: secondDiffFwd(DESCENT.from, step),
+    contract: contractSecondDiff(DESCENT.from, step, true),
     slope1: (at(DESCENT.from + h)?.fov ?? NaN) - (at(DESCENT.from)?.fov ?? NaN),
-    slopeH: ((at(DESCENT.from + secondStep)?.fov ?? NaN) - (at(DESCENT.from)?.fov ?? NaN)) / secondStep
+    slopeH: ((at(DESCENT.from + step)?.fov ?? NaN) - (at(DESCENT.from)?.fov ?? NaN)) / step
   },
   end: {
-    t: DESCENT.to,
-    measured: secondDiff(DESCENT.to, secondStep),
-    contract: contractSecondDiff(DESCENT.to, secondStep, false),
+    measured: secondDiff(DESCENT.to, step),
+    contract: contractSecondDiff(DESCENT.to, step, false),
     slope1: (at(DESCENT.to)?.fov ?? NaN) - (at(DESCENT.to - h)?.fov ?? NaN),
-    slopeH: ((at(DESCENT.to)?.fov ?? NaN) - (at(DESCENT.to - secondStep)?.fov ?? NaN)) / secondStep
+    slopeH: ((at(DESCENT.to)?.fov ?? NaN) - (at(DESCENT.to - step)?.fov ?? NaN)) / step
   }
-};
-const quantumSecond = (4 * quantum) / (secondStep * secondStep);
+}));
+const quantumSecond = (4 * quantum) / (STEPS[0] * STEPS[0]);
 
 /* ---------------------------------------------------------------- the aim */
 
@@ -461,7 +471,7 @@ const sidecar = {
     peakSlope: { t: peak.t, value: Number(peak.v.toFixed(3)) },
     peakContract: Number(((DESCENT.fov1 - DESCENT.fov0) * 1.875 / (DESCENT.to - DESCENT.from)).toFixed(3)),
     worstDeviation: { t: worst.t, fov: worst.fov, contract: Number(contractFov(worst.t).toFixed(4)), delta: Number(Math.abs(worst.fov - contractFov(worst.t)).toFixed(5)) },
-    secondDifference: { step: secondStep, ends, quantumBound: Number(quantumSecond.toFixed(2)) }
+    secondDifference: { steps: STEPS, ends, quantumBoundAtLargestStep: Number(quantumSecond.toFixed(2)) }
   },
   frames: rows,
   film,
@@ -547,14 +557,18 @@ for (const s of fovSamples) {
 }
 console.log(`\nmax |dfov/dt|  ${Math.abs(peak.v).toFixed(3)} deg/s at t ${peak.t.toFixed(3)}  (contract peak ${((DESCENT.fov1 - DESCENT.fov0) * 1.875 / (DESCENT.to - DESCENT.from)).toFixed(3)})`);
 console.log(`worst deviation from the contract curve  ${Math.abs(worst.fov - contractFov(worst.t)).toFixed(5)} deg at t ${worst.t.toFixed(3)}  (driver rounding quantum ${quantum})`);
-console.log(`second difference at both ends, h = ${secondStep} s  (quantum bound +-${quantumSecond.toFixed(2)} deg/s^2)`);
-console.log(`| end | measured deg/s^2 | contract deg/s^2 | slope over 1 frame | slope over ${secondStep} s |`);
-console.log(`| --- | --- | --- | --- | --- |`);
-for (const [name, e] of Object.entries(ends)) {
-  console.log(
-    `| ${name} | ${e.measured === null ? "—" : e.measured.toFixed(3)} | ${e.contract.toFixed(3)} | ${e.slope1.toFixed(4)} deg | ${e.slopeH.toFixed(3)} deg/s |`
-  );
+console.log(`second difference at both ends  (channel resolution +-${quantum} deg; the contract is differenced the same way, so read the measurement against it)`);
+console.log(`| end | h s | measured deg/s^2 | contract deg/s^2 | gap | slope over 1 frame | slope over h |`);
+console.log(`| --- | --- | --- | --- | --- | --- | --- |`);
+for (const e of ends) {
+  for (const [name, v] of [["start", e.start], ["end", e.end]]) {
+    const gap = v.measured === null ? null : v.measured - v.contract;
+    console.log(
+      `| ${name} | ${e.step} | ${v.measured === null ? "-" : v.measured.toFixed(3)} | ${v.contract.toFixed(3)} | ${gap === null ? "-" : gap.toFixed(3)} | ${v.slope1.toFixed(4)} deg | ${v.slopeH.toFixed(3)} deg/s |`
+    );
+  }
 }
+console.log(`quantisation bound on the second difference  +-${quantumSecond.toFixed(2)} deg/s^2 at h=${STEPS[0]}, +-${((4 * quantum) / (STEPS[1] * STEPS[1])).toFixed(2)} at h=${STEPS[1]}`);
 if (seam) {
   console.log(
     `aim  calibration: at t ${DESCENT.to.toFixed(3)} the camera stands at cutscene y ${seam.eyeAtSeam.toFixed(3)} m against EYE ${FRAME_CONSTANTS.eye}  (delta ${Math.abs(seam.eyeAtSeam - FRAME_CONSTANTS.eye).toFixed(3)} m)`
