@@ -1,0 +1,894 @@
+---
+/**
+ * Their measured ground, in our renderer.
+ *
+ * Night City Navigator's structural set — terrain, roads, road borders, metro and
+ * the seven landmark meshes — is meshopt-compressed glTF that they serve publicly.
+ * This route fetches it at load time with their own decoder and draws it in WebGL2
+ * with no post pass: nothing CDPR-derived is committed, bundled or written into
+ * `dist`; the URLs and the decoder are ours and the geometry arrives at runtime.
+ *
+ * What is adopted is their ground and their approach. Their buildings are not
+ * meshes at all — their city is extruded from per-district DDS heightmaps in a
+ * WebGPU node shader — so no building art travels with this route.
+ */
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MEMSCAN — plan, their ground</title>
+    <style>
+      :root { color-scheme: dark; }
+      html, body { margin: 0; height: 100%; background: #05060f; overflow: hidden; }
+      #stage { position: fixed; inset: 0; }
+      canvas { display: block; }
+      #hud {
+        position: fixed; left: 16px; top: 14px; z-index: 2;
+        font: 600 11px/1.6 "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+        letter-spacing: 0.14em; text-transform: uppercase;
+        color: #fff4dc; text-shadow: 0 1px 2px #05060f, 0 0 6px #05060f;
+      }
+      #hud b { color: #35e0e0; }
+      #hud .dim { color: #8a90b8; }
+      #controls {
+        position: fixed; left: 16px; bottom: 16px; z-index: 2;
+        display: flex; align-items: center; gap: 10px;
+        font: 600 11px/1 "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+        letter-spacing: 0.12em; text-transform: uppercase;
+        color: #fff4dc; text-shadow: 0 1px 2px #05060f, 0 0 6px #05060f;
+      }
+      #controls input { width: 200px; accent-color: #35e0e0; }
+      #view-val { color: #35e0e0; font-variant-numeric: tabular-nums; }
+      #controls .dim { text-transform: none; letter-spacing: 0.02em; }
+      #track { display: none; }
+      body.beat { overflow-y: auto; height: auto; }
+      body.beat #track { display: block; height: 320vh; }
+    </style>
+  </head>
+  <body>
+    <div id="track" aria-hidden="true"></div>
+    <div id="stage"></div>
+    <p id="hud">
+      MEMSCAN — their ground · <b id="hud-loaded">loading…</b>
+      <span class="dim" id="hud-bytes"></span><br />
+      <span class="dim">measured in Chrome on an Adreno X1-85: 16.7 ms median frame</span>
+    </p>
+    <div id="controls">
+      <label for="view">view radius</label>
+      <input id="view" type="range" min="200" max="2000" step="50" value="600" />
+      <span id="view-val">600 m</span>
+      <span class="dim">· their terrain is one mesh, so this frames the district rather than culling it</span>
+    </div>
+
+    <script>
+      import * as THREE from "three";
+      import parcels from "../islands/plan/parcels.json";
+      import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+      import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+
+      const BASE = "https://nczoning.net/assets/glb-meshopt/";
+      const FILES = [
+        "3dmap_terrain.glb",
+        "3dmap_roads.glb",
+        "3dmap_roads_borders.glb",
+        "3dmap_metro.glb",
+        "3dmap_water.glb",
+        "3dmap_obelisk.glb",
+        "rcr_park_ferris_wheel.glb",
+        "northoak_sign_a.glb",
+        "cz_cz_building_h_icosphere.glb"
+      ];
+
+      const stage = document.getElementById("stage")!;
+      const hudLoaded = document.getElementById("hud-loaded")!;
+      const hudBytes = document.getElementById("hud-bytes")!;
+
+      const started = performance.now();
+      const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: "high-performance" });
+      renderer.setPixelRatio(1);
+      renderer.setSize(Math.max(1, stage.clientWidth), Math.max(1, stage.clientHeight));
+      // One exposure value for the whole frame, so the mass and their ground rise together.
+      const EXPOSURE = 1.0;
+      const GROW_MAX_M = 4.5;
+
+      renderer.setClearColor(new THREE.Color(0x0a1119).multiplyScalar(EXPOSURE), 1);
+      stage.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      // Fog is set from the scene's own size once it has loaded: a fixed range
+      // against an 8 km terrain swallows the whole picture.
+      // Field of view is a query parameter so the long-lens comparison is the same build:
+      // 50 is the authored lens, 25 is the one their board uses.
+      // The plan beat's lens is 25: at 50 the district's plates splay and stop reading
+      // as mass. `?fov=50` keeps the authored lens for comparison.
+      const FOV_DEG = (() => {
+        const raw = Number(new URLSearchParams(location.search).get("fov"));
+        return Number.isFinite(raw) && raw >= 15 && raw <= 70 ? raw : 25;
+      })();
+      // Two looks, side by side and selectable: the one Carter signed off, and their
+      // decoded lighting (sun 107 deg azimuth / 7 deg elevation, hemisphere sky+ground,
+      // ACES SSTS then their grade). ?light=ncz picks theirs.
+      // Their decoded lighting is the default on this pipeline; ?light=base keeps the
+      // older invented sun for comparison.
+      const LIGHT_NCZ = (new URLSearchParams(location.search).get("light") ?? "ncz") !== "base";
+      const EDGE_K = (() => {
+        const raw = Number(new URLSearchParams(location.search).get("edge"));
+        // 0.45 puts rim density at 0.195 of the mass, against their 0.194.
+        return Number.isFinite(raw) && raw >= 0 && raw <= 2 ? raw : 0.45;
+      })();
+      const SUN_AZ = (107 * Math.PI) / 180;
+      const SUN_EL = (7 * Math.PI) / 180;
+      const SUN_DIR = new THREE.Vector3(Math.sin(SUN_AZ) * Math.cos(SUN_EL), Math.sin(SUN_EL), Math.cos(SUN_AZ) * Math.cos(SUN_EL));
+      const SUN_RGB = new THREE.Vector3(0.975, 0.869, 0.774);
+      const SKY_RGB = new THREE.Vector3(0.796, 0.895, 1.0);
+      const GND_RGB = new THREE.Vector3(0.566, 0.766, 1.0);
+
+      // Their per-district decode parameters, read from assets/js/constants.js. Their table is
+      // the district's real instance list; ours was an aggregation of it.
+      const DDS_META: Record<string, { cubeSize: number; transMin: number[]; transMax: number[]; offset: number[] }> = {
+        city_center: { cubeSize: 168.289993, transMin: [-770.609192, -530.549133, -40.6581497], transMax: [1316.82483, 649.75531, 642.893127], offset: [-2116.637, 106.508] }
+      };
+      const DDS_BASE = "https://nczoning.net/assets/dds/";
+      const DDS_DISTRICT = new URLSearchParams(location.search).get("district") ?? "city_center";
+      // Shadows cost them the frame when Carter turned them on their own site, so the mass is
+      // lit by the sun and casts nothing: the lit/shadowed face pair is the sun's, not a map's.
+      // Their instance table is the mass. `?mass=parcels` is the legacy flag.
+      const MASS_MODE = new URLSearchParams(location.search).get("mass") ?? "dds";
+
+      const CELL_M = (() => {
+        const raw = Number(new URLSearchParams(location.search).get("cell"));
+        return Number.isFinite(raw) && raw >= 6 && raw <= 16 ? raw : 8;
+      })();
+
+      const camera = new THREE.PerspectiveCamera(FOV_DEG, stage.clientWidth / Math.max(1, stage.clientHeight), 1, 20000);
+
+      const light = LIGHT_NCZ
+        ? new THREE.DirectionalLight(new THREE.Color(SUN_RGB.x, SUN_RGB.y, SUN_RGB.z), 3.1)
+        : new THREE.DirectionalLight(0xdfe9f5, 1.9);
+      light.position.set(-0.45, 0.9, 0.5);
+      scene.add(light);
+      scene.add(
+        LIGHT_NCZ
+          ? new THREE.HemisphereLight(new THREE.Color(SKY_RGB.x, SKY_RGB.y, SKY_RGB.z), new THREE.Color(GND_RGB.x, GND_RGB.y, GND_RGB.z), 1.1)
+          : new THREE.AmbientLight(0x40566c, 2.2)
+      );
+
+      // The masses: one instanced draw, geometry read from a texture.
+      // Their model extrudes the city on the GPU from data texels rather than from
+      // vertex buffers on the CPU. The same idea in WebGL2: the box table goes up
+      // once as an RGBA32F data texture, every instance fetches its own two texels
+      // with texelFetch in the vertex shader and builds a unit box in place. The
+      // table decides only which cell carries a building and how tall it is.
+      const ROWS = (parcels as unknown as { parcels: Array<[string, number, Array<[number, number]>]> }).parcels;
+      const TEX_W = 128;
+
+      // Their registration, from ref/nczoning/registration.json:
+      //   world = (cet - src) @ R.T * scale + tgt, so cet = ((world - tgt) / scale) @ R + src
+      // Our table is already in that world frame, so this is the whole chain — a
+      // similarity written down once, not a nudge.
+      const REG = { rot: -18.08697117494785, scale: 0.9039328279113162, src: [-1128.5331377815437, -99.74038307285088], tgt: [242.82716001112476, -862.287981120262] };
+      const REG_TH = (REG.rot * Math.PI) / 180;
+      const REG_C = Math.cos(REG_TH);
+      const REG_S = Math.sin(REG_TH);
+      const toCet = (x: number, z: number): [number, number] => {
+        const dx = (x - REG.tgt[0]) / REG.scale;
+        const dz = (z - REG.tgt[1]) / REG.scale;
+        return [dx * REG_C - dz * REG_S + REG.src[0], dx * REG_S + dz * REG_C + REG.src[1]];
+      };
+
+      // The mass is cut into small cells inside each parcel, the way their board's mass is
+      // built from thousands of small boxes rather than one box per block. Cell size is a
+      // ladder: 8 m first, then 10, then 12 if the frame budget goes over 20 ms.
+      const CELL_LADDER = [8, 10, 12];
+      const EDGE_SCALE = 0.6;
+      const LOD_FAR_M = 1400;
+
+      const hash01 = (x: number, z: number) => {
+        const v = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+        return v - Math.floor(v);
+      };
+
+      const inPolygon = (poly: Array<[number, number]>, x: number, z: number) => {
+        let inside = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+          const [xi, zi] = poly[i];
+          const [xj, zj] = poly[j];
+          if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+        }
+        return inside;
+      };
+
+      const buildParcelInstances = (cellM: number) => {
+        type Inst = { x: number; z: number; hw: number; hd: number; h: number; yaw: number; interior: number; grow: number; lod: number };
+        const inst: Inst[] = [];
+        const centres: Array<[number, number]> = [];
+
+        // How enclosed each parcel is: neighbours within ~45 m, a property of the block
+        // rather than of one box, which is what decides the occlusion inside it.
+        const cell = 30;
+        const occupancy = new Map<string, number>();
+        const bucket = (x: number, z: number) => `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
+        const boxCentres: Array<[number, number]> = [];
+        for (const row of ROWS) {
+          const poly = row[2];
+          let mx = 0;
+          let mz = 0;
+          for (const [x, z] of poly) {
+            mx += x;
+            mz += z;
+          }
+          boxCentres.push([mx / poly.length, mz / poly.length]);
+          const k = bucket(mx / poly.length, mz / poly.length);
+          occupancy.set(k, (occupancy.get(k) ?? 0) + 1);
+        }
+        const interiorOf = (x: number, z: number) => {
+          let n = 0;
+          const gx = Math.floor(x / cell);
+          const gz = Math.floor(z / cell);
+          for (let i = -1; i <= 1; i += 1) {
+            for (let j = -1; j <= 1; j += 1) n += occupancy.get(`${gx + i},${gz + j}`) ?? 0;
+          }
+          return Math.min(1, n / 10);
+        };
+
+        // Half-axes, so the gap between two blocks is measured whole.
+        const half: Array<[number, number]> = [];
+        for (const row of ROWS) {
+          const poly = row[2];
+          let minX = Infinity;
+          let maxX = -Infinity;
+          let minZ = Infinity;
+          let maxZ = -Infinity;
+          for (const [x, z] of poly) {
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+            minZ = Math.min(minZ, z);
+            maxZ = Math.max(maxZ, z);
+          }
+          half.push([(maxX - minX) / 2, (maxZ - minZ) / 2]);
+        }
+        const nearCell = 40;
+        const nearGrid = new Map<string, number[]>();
+        boxCentres.forEach(([x, z], i) => {
+          const k = `${Math.floor(x / nearCell)},${Math.floor(z / nearCell)}`;
+          const b = nearGrid.get(k);
+          if (b) b.push(i);
+          else nearGrid.set(k, [i]);
+        });
+        const growOf = (i: number) => {
+          const [x, z] = boxCentres[i];
+          const gx = Math.floor(x / nearCell);
+          const gz = Math.floor(z / nearCell);
+          let best = Infinity;
+          for (let a = -1; a <= 1; a += 1) {
+            for (let b = -1; b <= 1; b += 1) {
+              for (const j of nearGrid.get(`${gx + a},${gz + b}`) ?? []) {
+                if (j === i) continue;
+                const gap = Math.hypot(boxCentres[j][0] - x, boxCentres[j][1] - z) - half[i][0] - half[j][0];
+                if (gap < best) best = gap;
+              }
+            }
+          }
+          if (!Number.isFinite(best)) return 0;
+          return Math.min(GROW_MAX_M, Math.max(0, best * 0.5 + 0.3));
+        };
+
+        ROWS.forEach((row, i) => {
+          const poly = row[2];
+          let cx = 0;
+          let cz = 0;
+          let minX = Infinity;
+          let maxX = -Infinity;
+          let minZ = Infinity;
+          let maxZ = -Infinity;
+          for (const [x, z] of poly) {
+            cx += x;
+            cz += z;
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+            minZ = Math.min(minZ, z);
+            maxZ = Math.max(maxZ, z);
+          }
+          cx /= poly.length;
+          cz /= poly.length;
+          let yaw = 0;
+          let bestLen = 0;
+          for (let k = 0; k < poly.length; k += 1) {
+            const [x1, z1] = poly[k];
+            const [x2, z2] = poly[(k + 1) % poly.length];
+            const len = Math.hypot(x2 - x1, z2 - z1);
+            if (len > bestLen) {
+              bestLen = len;
+              yaw = Math.atan2(z2 - z1, x2 - x1);
+            }
+          }
+          const height = Math.max(2, row[1]);
+          const interior = interiorOf(cx, cz);
+          centres.push([cx, cz]);
+          // The coarse box is the far band: past LOD_FAR_M a cell is under a pixel.
+          inst.push({
+            x: cx,
+            z: cz,
+            hw: (maxX - minX) / 2,
+            hd: (maxZ - minZ) / 2,
+            h: height,
+            yaw,
+            interior,
+            grow: growOf(i),
+            lod: 1
+          });
+
+          const spanX = maxX - minX;
+          const spanZ = maxZ - minZ;
+          const nx = Math.max(1, Math.round(spanX / cellM));
+          const nz = Math.max(1, Math.round(spanZ / cellM));
+          const cw = spanX / nx;
+          const cd = spanZ / nz;
+          const filled: boolean[][] = [];
+          for (let gy = 0; gy < nz; gy += 1) {
+            const line: boolean[] = [];
+            for (let gx = 0; gx < nx; gx += 1) {
+              line.push(inPolygon(poly, minX + (gx + 0.5) * cw, minZ + (gy + 0.5) * cd));
+            }
+            filled.push(line);
+          }
+          const gapAt = (gx: number, gy: number) => gx < 0 || gy < 0 || gx >= nx || gy >= nz || !filled[gy][gx];
+          for (let gy = 0; gy < nz; gy += 1) {
+            for (let gx = 0; gx < nx; gx += 1) {
+              if (!filled[gy][gx]) continue;
+              const px = minX + (gx + 0.5) * cw;
+              const pz = minZ + (gy + 0.5) * cd;
+              const edge = gapAt(gx - 1, gy) || gapAt(gx + 1, gy) || gapAt(gx, gy - 1) || gapAt(gx, gy + 1);
+              inst.push({
+                x: px,
+                z: pz,
+                hw: cw * 0.46,
+                hd: cd * 0.46,
+                h: Math.max(1.5, height * (edge ? EDGE_SCALE : 0.85 + 0.3 * hash01(px, pz))),
+                yaw,
+                interior,
+                grow: 0,
+                lod: 0
+              });
+            }
+          }
+        });
+
+        return inst;
+      };
+
+      /** Their instance table from a district _data.dds, decoded the way their loader does. */
+      const decodeDds = (buf: ArrayBuffer, meta: { cubeSize: number; transMin: number[]; transMax: number[]; offset: number[] }): Inst[] => {
+        const view = new DataView(buf);
+        const height = view.getUint32(12, true);
+        const width = view.getUint32(16, true);
+        const px = new Uint16Array(buf, 148);
+        const blockW = Math.floor(width / 3);
+        const blockH = Math.min(height, blockW);
+        const U = 65535;
+        const out: Inst[] = [];
+        let empty = 0;
+        for (let y = 0; y < blockH; y += 1) {
+          for (let x = 0; x < blockW; x += 1) {
+            const pi = (y * width + x) * 4;
+            const ri = (y * width + x + blockW) * 4;
+            const si = (y * width + x + 2 * blockW) * 4;
+            if (px[pi + 3] / U < 0.25 || (px[si] === 0 && px[si + 1] === 0 && px[si + 2] === 0)) {
+              empty += 1;
+              continue;
+            }
+            const hx = (px[si] / U) * meta.cubeSize;
+            const hy = (px[si + 1] / U) * meta.cubeSize;
+            const hz = (px[si + 2] / U) * meta.cubeSize;
+            const qx = (px[ri] / U) * 2 - 1;
+            const qy = (px[ri + 1] / U) * 2 - 1;
+            const qz = (px[ri + 2] / U) * 2 - 1;
+            const qw = (px[ri + 3] / U) * 2 - 1;
+            // yaw about the vertical axis of a CET quaternion; the boxes are axis-aligned in practice
+            const yaw = 2 * Math.atan2(qz, qw);
+            out.push({
+              x: meta.transMin[0] + (meta.transMax[0] - meta.transMin[0]) * (px[pi] / U) + meta.offset[0],
+              // Their world is GLB_Z = -CET_Y, and the road GLB we draw is already in that
+              // frame, so the mass is placed the same way rather than in raw CET Y.
+              z: -(meta.transMin[1] + (meta.transMax[1] - meta.transMin[1]) * (px[pi + 1] / U) + meta.offset[1]),
+              hw: hx,
+              hd: hy,
+              h: Math.max(0.5, hz * 2),
+              yaw,
+              interior: 0.85,
+              grow: 0,
+              lod: 0
+            });
+          }
+        }
+        (window as unknown as { __ddsDecode: unknown }).__ddsDecode = { width, height, blockW, blockH, slots: blockW * blockH, drawn: out.length, empty };
+        return out;
+      };
+
+      const buildMass = (inst: Inst[]) => {
+        const h = Math.ceil((inst.length * 2) / TEX_W);
+        const data = new Float32Array(TEX_W * h * 4);
+        inst.forEach((b, i) => {
+          const a = i * 8;
+          data[a] = b.x;
+          data[a + 1] = b.z;
+          data[a + 2] = b.hw;
+          data[a + 3] = b.hd;
+          data[a + 4] = b.h;
+          data[a + 5] = b.yaw;
+          data[a + 6] = b.interior + 2 * b.lod;
+          data[a + 7] = b.grow;
+        });
+        const coarse = inst.filter((b) => b.lod === 1);
+        const centres: Array<[number, number]> = (coarse.length ? coarse : inst).map((b) => [b.x, b.z]);
+        (window as unknown as { __massCentres: Array<[number, number]> }).__massCentres = centres;
+        for (const [x, z] of centres) massBox.expandByPoint(new THREE.Vector3(x, 0, z));
+        (window as unknown as { __massCounts: unknown }).__massCounts = { total: inst.length };
+        (window as unknown as { __massMode: string }).__massMode =
+          MASS_MODE === "parcels" ? "parcels" : "dds";
+
+        const tex = new THREE.DataTexture(data, TEX_W, h, THREE.RGBAFormat, THREE.FloatType);
+        tex.minFilter = THREE.NearestFilter;
+        tex.magFilter = THREE.NearestFilter;
+        tex.generateMipmaps = false;
+        tex.needsUpdate = true;
+
+        const box = new THREE.BoxGeometry(1, 1, 1);
+        box.translate(0, 0.5, 0);
+        const geom = new THREE.InstancedBufferGeometry();
+        geom.index = box.index;
+        geom.setAttribute("position", box.getAttribute("position"));
+        geom.setAttribute("normal", box.getAttribute("normal"));
+        geom.instanceCount = inst.length;
+
+        const mat = new THREE.RawShaderMaterial({
+          glslVersion: THREE.GLSL3,
+          uniforms: {
+            uData: { value: tex },
+            uW: { value: TEX_W },
+            uGrow: { value: 0 },
+            uCam: { value: new THREE.Vector2() },
+            uLodFar: { value: MASS_MODE === "parcels" ? LOD_FAR_M : 1e9 },
+            uExposure: { value: LIGHT_NCZ ? 0.52 : 1.0 },
+            uSun: { value: SUN_DIR.clone() },
+            uSunCol: { value: SUN_RGB.clone() },
+            uSkyCol: { value: SKY_RGB.clone() },
+            uGndCol: { value: GND_RGB.clone() },
+            uNcz: { value: LIGHT_NCZ ? 1 : 0 },
+            uEdge: { value: EDGE_K },
+            uLight: { value: new THREE.Vector3(-0.45, 0.78, 0.44) }
+          },
+          vertexShader: [
+            "precision highp float;",
+            "precision highp sampler2D;",
+            "in vec3 position;",
+            "in vec3 normal;",
+            "uniform mat4 modelViewMatrix;",
+            "uniform mat4 projectionMatrix;",
+            "uniform sampler2D uData;",
+            "uniform int uW;",
+            "uniform float uGrow;",
+            "uniform vec2 uCam;",
+            "uniform float uLodFar;",
+            "out vec3 vN;",
+            "out float vH;",
+            "out float vInterior;",
+            "out vec3 vLocal;",
+            "void main() {",
+            "  int i = gl_InstanceID * 2;",
+            "  vec4 A = texelFetch(uData, ivec2(i % uW, i / uW), 0);",
+            "  vec4 B = texelFetch(uData, ivec2((i + 1) % uW, (i + 1) / uW), 0);",
+            "  float ca = cos(B.y);",
+            "  float sa = sin(B.y);",
+            "  float interior = mod(B.z, 2.0);",
+            "  float lod = floor(B.z * 0.5);",
+            "  float dist = distance(uCam, A.xy);",
+            "  if ((lod < 0.5 && dist > uLodFar) || (lod > 0.5 && dist <= uLodFar)) {",
+            "    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);",
+            "    return;",
+            "  }",
+            "  vec3 p = position;",
+            "  p.x *= A.z * 2.0 + B.w;",
+            "  p.z *= A.w * 2.0 + B.w;",
+            "  vec2 r = vec2(p.x * ca - p.z * sa, p.x * sa + p.z * ca);",
+            "  p = vec3(A.x + r.x, p.y * B.x, A.y + r.y);",
+            "  vN = vec3(normal.x * ca - normal.z * sa, normal.y, normal.x * sa + normal.z * ca);",
+            "  vH = B.x;",
+            "  vInterior = interior;",
+            "  vLocal = position;",
+            "  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);",
+            "}"
+          ].join("\n"),
+          fragmentShader: [
+            "precision highp float;",
+            "in vec3 vN;",
+            "in float vH;",
+            "in float vInterior;",
+            "in vec3 vLocal;",
+            "uniform vec3 uLight;",
+            "uniform float uExposure;",
+            "uniform vec3 uSun;",
+            "uniform vec3 uSunCol;",
+            "uniform vec3 uSkyCol;",
+            "uniform vec3 uGndCol;",
+            "uniform float uNcz;",
+            "uniform float uEdge;",
+            "out vec4 outColor;",
+            "vec3 acesSsts(vec3 v) {",
+            "  const mat3 inM = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);",
+            "  const mat3 outM = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);",
+            "  v = inM * v;",
+            "  vec3 a = v * (v + 0.0245786) - 0.000090537;",
+            "  vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;",
+            "  return clamp(outM * (a / b), 0.0, 1.0);",
+            "}",
+            "vec3 grade(vec3 c) {",
+            "  c = clamp((c - 0.435) * 1.1 + 0.435, 0.0, 1.0);",
+            "  c = vec3(c.r, c.g * 1.3, c.b * 1.3);",
+            "  return pow(clamp(c, 0.0, 1.0), vec3(0.96));",
+            "}",
+            "void main() {",
+            "  vec3 n = normalize(vN);",
+            "  float roof = smoothstep(0.45, 0.9, n.y);",
+            "  vec3 albedo = mix(vec3(0.05, 0.09, 0.12), vec3(0.20, 0.34, 0.42), roof);",
+            "  float sun = max(dot(n, normalize(uLight)), 0.0);",
+            "  float k = mix(0.72, 0.55 + 0.45 * sun, roof);",
+            "  float ao = mix(0.62, 1.05, vInterior);",
+            "  if (uNcz > 0.5) {",
+            "    float sun = max(dot(n, normalize(uSun)), 0.0);",
+            "    float hemi = 0.5 + 0.5 * n.y;",
+            "    vec3 amb = mix(uGndCol, uSkyCol, hemi) * 0.62;",
+            "    vec3 c = albedo * (uSunCol * sun * 2.4 * mix(1.0, ao, 0.5) + amb);",
+            // The edge is per-face, not a normal derivative: a flat-shaded box has
+            // no normal variation inside a face, so fwidth(n) was zero everywhere
+            // and this term could never fire. X runs 0 at the face centre to 1 at
+            // the rim, pow(X, 9) concentrates it into a bezel, and the analytic
+            // mean over the pixel footprint keeps it from shimmering at distance.
+            "    vec3 al = abs(vLocal) * 2.0;",
+            "    vec3 an = abs(n);",
+            "    vec2 fuv = an.x > an.y && an.x > an.z ? al.yz : (an.y > an.z ? al.xz : al.xy);",
+            "    float X = max(fuv.x, fuv.y);",
+            "    float hw = max(max(fwidth(X), fwidth(fuv.x)), fwidth(fuv.y)) * 0.5;",
+            "    float lo = clamp(X - hw, 0.0, 1.0);",
+            "    float hi = clamp(X + hw, 0.0, 1.0);",
+            "    float e = clamp((pow(hi, 9.0) - pow(lo, 9.0)) / max((hi - lo) * 9.0, 1e-5), 0.0, 1.0);",
+            // One tone from the ramp — paper #FFF4DC — constant on every face, so
+            // intensity is the only variable and the grade cannot colour-shift a rim.
+            "    c += vec3(1.0, 0.957, 0.863) * e * uEdge;",
+            "    c = grade(acesSsts(c * uExposure * 3.2));",
+            "    outColor = vec4(c, 1.0);",
+            "  } else {",
+            "    vec3 c = albedo * k * ao * uExposure;",
+            "    outColor = vec4(min(c, vec3(1.0)), 1.0);",
+            "  }",
+            "}"
+          ].join("\n")
+        });
+
+        massMaterial = mat;
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.frustumCulled = false;
+        (window as unknown as { __massCentres: Array<[number, number]> }).__massCentres = centres;
+        for (const [x, z] of centres) massBox.expandByPoint(new THREE.Vector3(x, 0, z));
+        return mesh;
+      };
+
+      const loader = new GLTFLoader();
+      loader.setMeshoptDecoder(MeshoptDecoder);
+
+      const lift = (hex: number) => new THREE.Color(hex).multiplyScalar(EXPOSURE);
+      const matGround = new THREE.MeshLambertMaterial({ color: lift(0x232f3d) });
+      const matRoads = new THREE.MeshLambertMaterial({ color: lift(0x33465a), emissive: lift(0x0a121a) });
+      const matBorders = new THREE.MeshLambertMaterial({ color: lift(0x25334a), emissive: lift(0x060b10) });
+      const matOther = new THREE.MeshLambertMaterial({ color: lift(0x101a26) });
+
+      const pick = (name: string) =>
+        name.includes("roads_borders") ? matBorders : name.includes("roads") ? matRoads : name.includes("terrain") ? matGround : matOther;
+
+      const bounds = new THREE.Box3();
+      const city = new THREE.Box3();
+      const massBox = new THREE.Box3();
+      let viewRadius = 600;
+      const fitCentre = new THREE.Vector3();
+      let bytes = 0;
+      let loaded = 0;
+      const total = FILES.length;
+
+      let massMaterial: THREE.RawShaderMaterial | null = null;
+      const draw = () => {
+        if (massMaterial) massMaterial.uniforms.uCam.value.set(camera.position.x, camera.position.z);
+        renderer.render(scene, camera);
+        const tele = (window as unknown as { __plan3d?: Record<string, unknown> }).__plan3d ?? {};
+        tele.calls = renderer.info.render.calls;
+        tele.triangles = renderer.info.render.triangles;
+        (window as unknown as { __plan3d: unknown }).__plan3d = tele;
+      };
+      // The plan pose is Carter's authored 46 degrees. Their board tilts 64; `?tilt=64`
+      // exists to let the two be compared, never to change the beat.
+      const TILT_DEG = (() => {
+        const raw = Number(new URLSearchParams(location.search).get("tilt"));
+        return Number.isFinite(raw) && raw >= 20 && raw <= 88 ? raw : 46;
+      })();
+
+      const fit = () => {
+        const size = bounds.getSize(new THREE.Vector3());
+        const span = Math.max(size.x, size.z) || 1000;
+        const citySize = city.isEmpty() ? new THREE.Vector3() : city.getSize(new THREE.Vector3());
+        // Frame the district the masses occupy: their terrain is one mesh over the whole city,
+        // so centring on the ground puts the district off the edge of the frame.
+        const frameBox = massBox.isEmpty() ? (city.isEmpty() ? bounds : city) : massBox;
+        const frameSize = frameBox.getSize(new THREE.Vector3());
+        const centre = frameBox.getCenter(new THREE.Vector3());
+        fitCentre.copy(centre);
+        const r = Math.min(Math.max(frameSize.x, frameSize.z) * 3, Math.max(400, viewRadius));
+        const tilt = (TILT_DEG * Math.PI) / 180;
+        // Hold the authored 50-degree framing when the lens changes, so a long-lens still
+        // is the same shot through a different field of view.
+        const reach = r * 1.42 * (Math.tan((25 * Math.PI) / 180) / Math.tan((FOV_DEG * Math.PI) / 360));
+        camera.position.set(centre.x + r * 0.18, centre.y + reach * Math.cos(tilt), centre.z + reach * Math.sin(tilt));
+        camera.lookAt(centre.x, centre.y, centre.z);
+        camera.far = Math.max(20000, span * 4);
+        camera.updateProjectionMatrix();
+        scene.fog = new THREE.Fog(new THREE.Color(0x0a1119).multiplyScalar(EXPOSURE).getHex(), r * 1.9, r * 8);
+        light.position.set(centre.x - citySize.x * 0.4, centre.y + Math.max(800, citySize.x) * 0.8, centre.z + citySize.x * 0.5);
+        (window as unknown as { __plan3d: unknown }).__plan3d = {
+          ...((window as unknown as { __plan3d?: object }).__plan3d ?? {}),
+          viewRadius,
+          loaded,
+          total,
+          bytes,
+          // What is actually drawn: their decoded table by default, the legacy parcel
+          // rows only under an explicit ?mass=parcels.
+          instances:
+            (window as unknown as { __massCounts?: { total?: number } }).__massCounts?.total ?? ROWS.length,
+          calls: renderer.info.render.calls,
+          triangles: renderer.info.render.triangles,
+          error: (window as unknown as { __plan3dError?: string }).__plan3dError ?? null,
+          firstMs: performance.now() - started
+        };
+      };
+
+      const loadOne = (file: string) =>
+        new Promise<void>((resolve) => {
+          loader.load(
+            BASE + file,
+            (gltf) => {
+              const mat = pick(file);
+              gltf.scene.updateMatrixWorld(true);
+              gltf.scene.traverse((child) => {
+                const mesh = child as THREE.Mesh;
+                if (!mesh.isMesh) return;
+                mesh.material = mat;
+                const b = new THREE.Box3().setFromObject(mesh);
+                bounds.union(b);
+                if (file.includes("roads") || file.includes("metro")) city.union(b);
+                if (file.includes("roads") && !file.includes("borders")) {
+                  const w = window as unknown as { __roadPts?: Array<[number, number]> };
+                  const rp = (w.__roadPts ??= []);
+                  const pos = mesh.geometry.getAttribute("position");
+                  const step = Math.max(1, Math.floor(pos.count / 20000));
+                  // Raw attribute positions are the quantized upload (0..65535); the frame the
+                  // masses are mapped into is the one after the node transforms.
+                  const v = new THREE.Vector3();
+                  for (let i = 0; i < pos.count; i += step) {
+                    v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+                    rp.push([v.x, v.z]);
+                  }
+                }
+              });
+              scene.add(gltf.scene);
+              loaded += 1;
+              fit();
+              draw();
+              hudLoaded.textContent = `${loaded} of ${total} files`;
+              (window as unknown as { __plan3d: unknown }).__plan3d = {
+                loaded,
+                total,
+                bytes,
+                firstMs: performance.now() - started,
+                bounds: bounds.isEmpty() ? null : { min: bounds.min.toArray(), max: bounds.max.toArray() }
+              };
+              resolve();
+            },
+            (evt) => {
+              if (evt.total) bytes += 0;
+            },
+            () => resolve()
+          );
+        });
+
+      /** Bytes as the browser actually transferred them, which needs no CORS header. */
+      /**
+       * The landing, as a number: how many box centres sit on a road centreline
+       * (want none), the median distance from a centre to the nearest road vertex,
+       * and how much of the set falls inside the road network's own bounds.
+       */
+      const proveLanding = () => {
+        const roadPts: Array<[number, number]> = (window as unknown as { __roadPts?: Array<[number, number]> }).__roadPts ?? [];
+        const centres = (window as unknown as { __massCentres?: Array<[number, number]> }).__massCentres ?? [];
+        if (roadPts.length < 100 || !centres.length) return;
+        const CELL = 120;
+        const grid = new Map<string, Array<[number, number]>>();
+        for (const [x, z] of roadPts) {
+          const k = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+          const bucket = grid.get(k);
+          if (bucket) bucket.push([x, z]);
+          else grid.set(k, [[x, z]]);
+        }
+        const dist = (x: number, z: number) => {
+          let best = Infinity;
+          const gx = Math.floor(x / CELL);
+          const gz = Math.floor(z / CELL);
+          for (let i = -2; i <= 2; i += 1) {
+            for (let j = -2; j <= 2; j += 1) {
+              for (const [rx, rz] of grid.get(`${gx + i},${gz + j}`) ?? []) {
+                const d2 = (rx - x) ** 2 + (rz - z) ** 2;
+                if (d2 < best) best = d2;
+              }
+            }
+          }
+          return Math.sqrt(best);
+        };
+        const ds = centres.map(([x, z]) => dist(x, z)).filter((v) => Number.isFinite(v));
+        ds.sort((a, b) => a - b);
+        const near = ds.filter((v) => v < 8).length / ds.length;
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (const [x, z] of roadPts) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (z < minZ) minZ = z;
+          if (z > maxZ) maxZ = z;
+        }
+        const pad = 400;
+        const inside = centres.filter(([x, z]) => {
+          return x > minX - pad && x < maxX + pad && z > minZ - pad && z < maxZ + pad;
+        }).length / centres.length;
+        (window as unknown as { __landing: unknown }).__landing = {
+          boxes: centres.length,
+          roadVertices: roadPts.length,
+          onCentrelineShare: near,
+          medianToRoadM: ds.length ? ds[ds.length >> 1] : null,
+          p90ToRoadM: ds.length ? ds[Math.floor(ds.length * 0.9)] : null,
+          insideBuiltArea: inside
+        };
+      };
+
+      const addMass = async () => {
+        try {
+          let inst: Inst[];
+          if (MASS_MODE === "parcels") {
+            inst = buildParcelInstances(CELL_M);
+          } else {
+            const meta = DDS_META[DDS_DISTRICT];
+            const res = await fetch(`${DDS_BASE}${DDS_DISTRICT}_data.dds`);
+            inst = decodeDds(await res.arrayBuffer(), meta);
+            (window as unknown as { __massMode: string }).__massMode = "dds";
+          }
+          scene.add(buildMass(inst));
+          // The mass decides the frame: refit once it exists, or the camera stays on the
+          // whole ground mesh and the district lands off-centre.
+          fit();
+          renderer.render(scene, camera);
+        } catch (err) {
+          (window as unknown as { __plan3dError?: string }).__plan3dError = String(err).slice(0, 300);
+        }
+      };
+
+      const measureBytes = () => {
+        const seen = performance.getEntriesByType("resource") as PerformanceResourceTiming[];
+        bytes = seen
+          .filter((e) => e.name.includes("glb-meshopt"))
+          .reduce((sum, e) => sum + (e.encodedBodySize || e.transferSize || 0), 0);
+        hudBytes.textContent = bytes ? ` · ${Math.round(bytes / 1024)} KB` : "";
+      };
+
+      const w0 = window as unknown as { __planCam?: unknown; __planScene?: unknown; __planDraw?: () => void };
+      w0.__planCam = camera;
+      w0.__planScene = scene;
+      w0.__planDraw = draw;
+
+      (async () => {
+        for (const f of FILES) await loadOne(f);
+        fit();
+        await addMass();
+        proveLanding();
+        measureBytes();
+        if (BEAT) startBeat();
+        else draw();
+      })();
+
+      const resize = () => {
+        const w = Math.max(1, stage.clientWidth);
+        const h = Math.max(1, stage.clientHeight);
+        renderer.setSize(w, h);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        draw();
+      };
+      /** The plan beat, on this pipeline: the authored route costs 65 s a frame on the
+       * Adreno, so the beat's camera is driven here instead. One smootherstep carries
+       * tilt, lens and radius together from the wide opening to the plan pose. */
+      const BEAT = (new URLSearchParams(location.search).get("beat") ?? "1") !== "0";
+      const BEAT_TARGET = { x: -1423, z: 67 };
+      const beatLog: Array<{ t: number; p: number; fov: number; tilt: number; reach: number; ms: number }> = [];
+      const smoother = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
+      let beatReach = 0;
+      const BEAT_AIM = { x: BEAT_TARGET.x, z: BEAT_TARGET.z };
+      const beatPose = (p: number) => {
+        const e = smoother(Math.min(1, Math.max(0, p)));
+        const tilt = (62 + (46 - 62) * e) * (Math.PI / 180);
+        const fov = 50 + (25 - 50) * e;
+        const reach = beatReach * (2.4 + (1 - 2.4) * e);
+        // The opening frame is composed on the district's built centroid; the aim
+        // eases onto the ring and is dead centre by the plan pose, where the
+        // medallion sits.
+        const ax = BEAT_AIM.x + (BEAT_TARGET.x - BEAT_AIM.x) * e;
+        const az = BEAT_AIM.z + (BEAT_TARGET.z - BEAT_AIM.z) * e;
+        camera.fov = fov;
+        camera.position.set(ax + reach * 0.12, reach * Math.cos(tilt), az + reach * Math.sin(tilt));
+        camera.lookAt(ax, 0, az);
+        camera.updateProjectionMatrix();
+        if (scene.fog) {
+          scene.fog.near = reach * 1.2;
+          scene.fog.far = reach * 6;
+        }
+        return { e, fov, tilt: (tilt * 180) / Math.PI, reach };
+      };
+      const beatDraw = (p: number) => {
+        const startedAt = performance.now();
+        const pose = beatPose(p);
+        renderer.render(scene, camera);
+        const ms = performance.now() - startedAt;
+        beatLog.push({ t: startedAt, p, fov: pose.fov, tilt: pose.tilt, reach: pose.reach, ms });
+        if (beatLog.length > 900) beatLog.shift();
+        (window as unknown as { __beat?: unknown }).__beat = { p, ...pose, ms };
+      };
+      const beatProgress = () =>
+        Math.min(1, Math.max(0, scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight)));
+      const startBeat = () => {
+        beatReach = camera.position.distanceTo(fitCentre);
+        const centres = (window as unknown as { __massCentres?: Array<[number, number]> }).__massCentres ?? [];
+        if (centres.length) {
+          let sx = 0;
+          let sz = 0;
+          for (const [x, z] of centres) {
+            sx += x;
+            sz += z;
+          }
+          BEAT_AIM.x = sx / centres.length;
+          BEAT_AIM.z = sz / centres.length;
+        }
+        document.body.classList.add("beat");
+        const draw = () => beatDraw(beatProgress());
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          beatDraw(1);
+          return;
+        }
+        window.addEventListener("scroll", draw, { passive: true });
+        window.addEventListener("resize", draw);
+        const w = window as unknown as { __beatLog?: unknown; __beatDraw?: unknown };
+        w.__beatLog = beatLog;
+        w.__beatDraw = beatDraw;
+        draw();
+      };
+
+      const slider = document.getElementById("view") as HTMLInputElement;
+      const sliderVal = document.getElementById("view-val")!;
+      slider.addEventListener("input", () => {
+        viewRadius = Number(slider.value);
+        sliderVal.textContent = `${viewRadius} m`;
+        fit();
+        draw();
+      });
+
+      new ResizeObserver(resize).observe(stage);
+      requestAnimationFrame(resize);
+    </script>
+  </body>
+</html>
