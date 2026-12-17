@@ -49,14 +49,12 @@ for (const b of fromTable) {
   // The identity claim: the block the renderer builds is the placement the table
   // module produces — same centre, same yaw, and the same outline vertex for
   // vertex. His buildings are not square, so the outline is the contract.
-  const p = placed.reduce(
-    (best, q) => {
-      const d = Math.hypot(q.x - b.x, q.z - b.z);
-      return d < best.d ? { d, q } : best;
-    },
-    { d: Infinity, q: null }
-  );
-  if (!p.q || p.d > 0.5) continue;
+  // Match by row id. Two lots in a dense block sit within half a unit of each
+  // other, and a nearest-neighbour match then compares one lot's outline to its
+  // neighbour's, which reads as a 9-unit error that belongs to the gate.
+  const matched = b.id ? placed.find((r) => r.id === b.id) : null;
+  const p = { q: matched ?? null, d: matched ? Math.hypot(matched.x - b.x, matched.z - b.z) : Infinity };
+  if (!p.q) continue;
   const c = Math.cos(b.ry);
   const s = Math.sin(b.ry);
   const got = b.poly.map(([x, z]) => [b.x + x * c - z * s, b.z + x * s + z * c]);

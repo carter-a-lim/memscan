@@ -17,7 +17,6 @@ from matplotlib.path import Path
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 INST = os.path.join(ROOT, "ref", "nczoning", "instances.json")
-REG = os.path.join(ROOT, "ref", "nczoning", "registration.json")
 MAP = os.path.join(ROOT, "public", "trace", "ncn-map.json")
 OUT = os.path.join(ROOT, "public", "trace", "ncz-decoded.json")
 PNG = os.path.join(ROOT, "renders", "MEMS-31", "decoded-topdown.png")
@@ -26,14 +25,9 @@ MIN_AREA = 120.0   # m2: below this they are street furniture, not buildings
 MIN_HEIGHT = 6.0   # m
 
 doc = json.load(open(INST, encoding="utf-8"))
-reg = json.load(open(REG, encoding="utf-8"))
 mp = json.load(open(MAP, encoding="utf-8"))
 
-cs = np.array(reg["centre_src"])
-ct = np.array(reg["centre_tgt"])
-a = np.radians(reg["rotation_deg"])
-R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
-s = reg["scale"]
+import ncz_transform as X
 
 blocks = mp["blocks"]
 paths = [(b["id"], Path(b["poly"])) for b in blocks]
@@ -47,7 +41,7 @@ for name, d in doc.items():
         w, dd, h = b["w"], b["d"], b["h"]
         if w * dd < MIN_AREA or h < MIN_HEIGHT:
             continue
-        x, z = (np.array([b["x"], b["y"]]) - cs) @ R.T * s + ct
+        x, z = X.place(b["x"], b["y"])
         if not (x0 <= x <= x1 and z0 <= z <= z1):
             continue
         holder = None
@@ -56,8 +50,8 @@ for name, d in doc.items():
                 holder = bid
                 break
         rows.append({"x": round(float(x), 1), "z": round(float(z), 1),
-                     "w": round(float(w * s), 2), "d": round(float(dd * s), 2),
-                     "h": round(float(h * s), 1), "ry": round(float(b["yaw"] + reg["rotation_deg"]), 1),
+                     "w": round(float(w * X.SCALE), 2), "d": round(float(dd * X.SCALE), 2),
+                     "h": round(float(h * X.SCALE), 1), "ry": round(X.yaw(b["yaw"]), 1),
                      "src": name, "block": holder})
 
 hs = np.array([r["h"] for r in rows])

@@ -310,6 +310,9 @@ export interface Block {
 
   poly?: Array<[number, number]>;
 
+  /** The table row this block came from, so a gate can match by identity, not by distance. */
+  id?: string;
+
 }
 
 
@@ -569,6 +572,8 @@ function conforming(): Block[] {
       band: r < 271 * RADIAL ? 0 : r < 534 * RADIAL ? 1 : 2,
 
       poly: p.poly,
+
+      id: p.id,
 
       tower: p.tower
 
