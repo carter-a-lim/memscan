@@ -108,12 +108,27 @@
       // decoded lighting (sun 107 deg azimuth / 7 deg elevation, hemisphere sky+ground,
       // ACES SSTS then their grade). ?light=ncz picks theirs.
       const LIGHT_NCZ = (new URLSearchParams(location.search).get("light") ?? "") === "ncz";
+      const EDGE_K = (() => {
+        const raw = Number(new URLSearchParams(location.search).get("edge"));
+        return Number.isFinite(raw) && raw >= 0 && raw <= 2 ? raw : 0.3;
+      })();
       const SUN_AZ = (107 * Math.PI) / 180;
       const SUN_EL = (7 * Math.PI) / 180;
       const SUN_DIR = new THREE.Vector3(Math.sin(SUN_AZ) * Math.cos(SUN_EL), Math.sin(SUN_EL), Math.cos(SUN_AZ) * Math.cos(SUN_EL));
       const SUN_RGB = new THREE.Vector3(0.975, 0.869, 0.774);
       const SKY_RGB = new THREE.Vector3(0.796, 0.895, 1.0);
       const GND_RGB = new THREE.Vector3(0.566, 0.766, 1.0);
+
+      // Their per-district decode parameters, read from assets/js/constants.js. Their table is
+      // the district's real instance list; ours was an aggregation of it.
+      const DDS_META: Record<string, { cubeSize: number; transMin: number[]; transMax: number[]; offset: number[] }> = {
+        city_center: { cubeSize: 168.289993, transMin: [-770.609192, -530.549133, -40.6581497], transMax: [1316.82483, 649.75531, 642.893127], offset: [-2116.637, 106.508] }
+      };
+      const DDS_BASE = "https://nczoning.net/assets/dds/";
+      const DDS_DISTRICT = new URLSearchParams(location.search).get("district") ?? "city_center";
+      // Shadows cost them the frame when Carter turned them on their own site, so the mass is
+      // lit by the sun and casts nothing: the lit/shadowed face pair is the sun's, not a map's.
+      const MASS_MODE = new URLSearchParams(location.search).get("mass") ?? "dds";
 
       const CELL_M = (() => {
         const raw = Number(new URLSearchParams(location.search).get("cell"));
@@ -178,7 +193,7 @@
         return inside;
       };
 
-      const buildMass = (cellM: number) => {
+      const buildParcelInstances = (cellM: number) => {
         type Inst = { x: number; z: number; hw: number; hd: number; h: number; yaw: number; interior: number; grow: number; lod: number };
         const inst: Inst[] = [];
         const centres: Array<[number, number]> = [];
@@ -334,6 +349,56 @@
           }
         });
 
+        return inst;
+      };
+
+      /** Their instance table from a district _data.dds, decoded the way their loader does. */
+      const decodeDds = (buf: ArrayBuffer, meta: { cubeSize: number; transMin: number[]; transMax: number[]; offset: number[] }): Inst[] => {
+        const view = new DataView(buf);
+        const height = view.getUint32(12, true);
+        const width = view.getUint32(16, true);
+        const px = new Uint16Array(buf, 148);
+        const blockW = Math.floor(width / 3);
+        const blockH = Math.min(height, blockW);
+        const U = 65535;
+        const out: Inst[] = [];
+        let empty = 0;
+        for (let y = 0; y < blockH; y += 1) {
+          for (let x = 0; x < blockW; x += 1) {
+            const pi = (y * width + x) * 4;
+            const ri = (y * width + x + blockW) * 4;
+            const si = (y * width + x + 2 * blockW) * 4;
+            if (px[pi + 3] / U < 0.25 || (px[si] === 0 && px[si + 1] === 0 && px[si + 2] === 0)) {
+              empty += 1;
+              continue;
+            }
+            const hx = (px[si] / U) * meta.cubeSize;
+            const hy = (px[si + 1] / U) * meta.cubeSize;
+            const hz = (px[si + 2] / U) * meta.cubeSize;
+            const qx = (px[ri] / U) * 2 - 1;
+            const qy = (px[ri + 1] / U) * 2 - 1;
+            const qz = (px[ri + 2] / U) * 2 - 1;
+            const qw = (px[ri + 3] / U) * 2 - 1;
+            // yaw about the vertical axis of a CET quaternion; the boxes are axis-aligned in practice
+            const yaw = 2 * Math.atan2(qz, qw);
+            out.push({
+              x: meta.transMin[0] + (meta.transMax[0] - meta.transMin[0]) * (px[pi] / U) + meta.offset[0],
+              z: meta.transMin[1] + (meta.transMax[1] - meta.transMin[1]) * (px[pi + 1] / U) + meta.offset[1],
+              hw: hx,
+              hd: hy,
+              h: Math.max(0.5, hz * 2),
+              yaw,
+              interior: 0.85,
+              grow: 0,
+              lod: 0
+            });
+          }
+        }
+        (window as unknown as { __ddsDecode: unknown }).__ddsDecode = { width, height, blockW, blockH, slots: blockW * blockH, drawn: out.length, empty };
+        return out;
+      };
+
+      const buildMass = (inst: Inst[]) => {
         const h = Math.ceil((inst.length * 2) / TEX_W);
         const data = new Float32Array(TEX_W * h * 4);
         inst.forEach((b, i) => {
@@ -347,14 +412,12 @@
           data[a + 6] = b.interior + 2 * b.lod;
           data[a + 7] = b.grow;
         });
+        const coarse = inst.filter((b) => b.lod === 1);
+        const centres: Array<[number, number]> = (coarse.length ? coarse : inst).map((b) => [b.x, b.z]);
         (window as unknown as { __massCentres: Array<[number, number]> }).__massCentres = centres;
         for (const [x, z] of centres) massBox.expandByPoint(new THREE.Vector3(x, 0, z));
-        (window as unknown as { __massCounts: unknown }).__massCounts = {
-          cellM,
-          cells: inst.length - ROWS.length,
-          coarse: ROWS.length,
-          total: inst.length
-        };
+        (window as unknown as { __massCounts: unknown }).__massCounts = { total: inst.length };
+        (window as unknown as { __massMode: string }).__massMode = "parcels";
 
         const tex = new THREE.DataTexture(data, TEX_W, h, THREE.RGBAFormat, THREE.FloatType);
         tex.minFilter = THREE.NearestFilter;
@@ -377,13 +440,14 @@
             uW: { value: TEX_W },
             uGrow: { value: 0 },
             uCam: { value: new THREE.Vector2() },
-            uLodFar: { value: LOD_FAR_M },
+            uLodFar: { value: MASS_MODE === "parcels" ? LOD_FAR_M : 1e9 },
             uExposure: { value: LIGHT_NCZ ? 0.52 : 1.0 },
             uSun: { value: SUN_DIR.clone() },
             uSunCol: { value: SUN_RGB.clone() },
             uSkyCol: { value: SKY_RGB.clone() },
             uGndCol: { value: GND_RGB.clone() },
             uNcz: { value: LIGHT_NCZ ? 1 : 0 },
+            uEdge: { value: EDGE_K },
             uLight: { value: new THREE.Vector3(-0.45, 0.78, 0.44) }
           },
           vertexShader: [
@@ -437,6 +501,7 @@
             "uniform vec3 uSkyCol;",
             "uniform vec3 uGndCol;",
             "uniform float uNcz;",
+            "uniform float uEdge;",
             "out vec4 outColor;",
             "vec3 acesSsts(vec3 v) {",
             "  const mat3 inM = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);",
@@ -464,7 +529,7 @@
             "    vec3 amb = mix(uGndCol, uSkyCol, hemi) * 0.62;",
             "    vec3 c = albedo * (uSunCol * sun * 2.4 * mix(1.0, ao, 0.5) + amb);",
             "    float edge = clamp(length(fwidth(n)) * 2.5, 0.0, 1.0);",
-            "    c += vec3(1.0, 0.60, 0.65) * edge * 0.30;",
+            "    c += vec3(1.0, 0.60, 0.65) * step(0.02, edge) * uEdge;",
             "    c = grade(acesSsts(c * uExposure * 3.2));",
             "    outColor = vec4(c, 1.0);",
             "  } else {",
@@ -487,9 +552,9 @@
       loader.setMeshoptDecoder(MeshoptDecoder);
 
       const lift = (hex: number) => new THREE.Color(hex).multiplyScalar(EXPOSURE);
-      const matGround = new THREE.MeshLambertMaterial({ color: lift(0x0c1320) });
-      const matRoads = new THREE.MeshLambertMaterial({ color: lift(0x22303e), emissive: lift(0x070d14) });
-      const matBorders = new THREE.MeshLambertMaterial({ color: lift(0x18222e), emissive: lift(0x04080c) });
+      const matGround = new THREE.MeshLambertMaterial({ color: lift(0x232f3d) });
+      const matRoads = new THREE.MeshLambertMaterial({ color: lift(0x33465a), emissive: lift(0x0a121a) });
+      const matBorders = new THREE.MeshLambertMaterial({ color: lift(0x25334a), emissive: lift(0x060b10) });
       const matOther = new THREE.MeshLambertMaterial({ color: lift(0x101a26) });
 
       const pick = (name: string) =>
@@ -661,9 +726,18 @@
         };
       };
 
-      const addMass = () => {
+      const addMass = async () => {
         try {
-          scene.add(buildMass(CELL_M));
+          let inst: Inst[];
+          if (MASS_MODE === "parcels") {
+            inst = buildParcelInstances(CELL_M);
+          } else {
+            const meta = DDS_META[DDS_DISTRICT];
+            const res = await fetch(`${DDS_BASE}${DDS_DISTRICT}_data.dds`);
+            inst = decodeDds(await res.arrayBuffer(), meta);
+            (window as unknown as { __massMode: string }).__massMode = "dds";
+          }
+          scene.add(buildMass(inst));
           // The mass decides the frame: refit once it exists, or the camera stays on the
           // whole ground mesh and the district lands off-centre.
           fit();
@@ -684,7 +758,7 @@
       (async () => {
         for (const f of FILES) await loadOne(f);
         fit();
-        addMass();
+        await addMass();
         proveLanding();
         measureBytes();
         draw();
