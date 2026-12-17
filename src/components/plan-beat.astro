@@ -1832,6 +1832,30 @@
 
       const medallion = { cx: -1422.14, cz: 72.15, radius: 150, built: false, cleared: 0, crowns: 0 };
 
+      /**
+       * The park clearing, as a radius and as a rule about tables.
+       *
+       * `fitRing` measures the drawn plate at 119 m on their fixed table; the clearing has always
+       * carried a 2 % margin (the old `* 1.02`), which is 2.4 m as a distance — 119 + 2.4 =
+       * 121.38 m. It is a margin so a box standing on the rim goes with the plate while its
+       * neighbour just outside stays.
+       *
+       * The rule: every table that can put a box inside that disc is cleared, not only the
+       * district the beat is framed on. Their own arena fill — 706 boxes, all `my_district` —
+       * stands inside the plate, and the plate is one authored object: rings, six spokes,
+       * canopy, centre.
+       */
+      const PARK_CLEAR_MARGIN_M = 2.4;
+      const parkClearRadius = () => medallion.radius + PARK_CLEAR_MARGIN_M;
+      const clearPark = () => {
+        const ground = new URLSearchParams(location.search).get("clear") === "ground" ? 20 : 0;
+        for (const mat of massMaterials) {
+          mat.uniforms.uMed.value.set(medallion.cx, medallion.cz);
+          mat.uniforms.uMedR.value = parkClearRadius();
+          mat.uniforms.uMedY.value = ground;
+        }
+      };
+
       const fitRing = (inst: Inst[]) => {
         const aim = { x: medallion.cx, z: medallion.cz };
         const counts = new Array(40).fill(0);
@@ -2302,11 +2326,12 @@
           // neighbourhood table can never hold the beat back.
           fitRing(inst);
           buildMedallion();
-          frameMat.uniforms.uMed.value.set(medallion.cx, medallion.cz);
-          frameMat.uniforms.uMedR.value = medallion.radius * 1.02;
-          frameMat.uniforms.uMedY.value = new URLSearchParams(location.search).get("clear") === "ground" ? 20 : 0;
+          clearPark();
           await loadBoundary();
           if (MASS_MODE !== "parcels" && DISTRICTS > 1) await addNeighbours();
+          // Neighbours arrive after the framed district, so the rule is written again once
+          // their materials exist: this is the line that puts `my_district` under the clearing.
+          clearPark();
           // The mass decides the frame: refit once it exists, or the camera stays on the
           // whole ground mesh and the district lands off-centre.
           fit();
