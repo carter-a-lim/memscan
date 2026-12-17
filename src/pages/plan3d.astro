@@ -424,7 +424,8 @@
         (window as unknown as { __massCentres: Array<[number, number]> }).__massCentres = centres;
         for (const [x, z] of centres) massBox.expandByPoint(new THREE.Vector3(x, 0, z));
         (window as unknown as { __massCounts: unknown }).__massCounts = { total: inst.length };
-        (window as unknown as { __massMode: string }).__massMode = "parcels";
+        (window as unknown as { __massMode: string }).__massMode =
+          MASS_MODE === "parcels" ? "parcels" : "dds";
 
         const tex = new THREE.DataTexture(data, TEX_W, h, THREE.RGBAFormat, THREE.FloatType);
         tex.minFilter = THREE.NearestFilter;
