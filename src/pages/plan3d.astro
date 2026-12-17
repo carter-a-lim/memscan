@@ -383,7 +383,9 @@
             const yaw = 2 * Math.atan2(qz, qw);
             out.push({
               x: meta.transMin[0] + (meta.transMax[0] - meta.transMin[0]) * (px[pi] / U) + meta.offset[0],
-              z: meta.transMin[1] + (meta.transMax[1] - meta.transMin[1]) * (px[pi + 1] / U) + meta.offset[1],
+              // Their world is GLB_Z = -CET_Y, and the road GLB we draw is already in that
+              // frame, so the mass is placed the same way rather than in raw CET Y.
+              z: -(meta.transMin[1] + (meta.transMax[1] - meta.transMin[1]) * (px[pi + 1] / U) + meta.offset[1]),
               hw: hx,
               hd: hy,
               h: Math.max(0.5, hz * 2),
