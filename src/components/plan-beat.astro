@@ -904,6 +904,8 @@
         };
       };
 
+      const terrainMeshes: THREE.Mesh[] = [];
+
       const loadOne = (file: string) =>
         new Promise<void>((resolve) => {
           loader.load(
@@ -915,6 +917,7 @@
                 const mesh = child as THREE.Mesh;
                 if (!mesh.isMesh) return;
                 mesh.material = mat;
+                if (file.includes("terrain")) terrainMeshes.push(mesh);
                 const b = new THREE.Box3().setFromObject(mesh);
                 bounds.union(b);
                 if (file.includes("roads") || file.includes("metro")) city.union(b);
@@ -1113,10 +1116,10 @@
        * `__medallion` so a capture can measure against them instead of trusting the drawing.
        */
       const medallionEl = document.getElementById("medallion")!;
-      // The plate is a plinth, not a decal: it has to sit above the plaza's own low
-      // structures and the road surface to read as parkland with nothing drawn on it.
-      const MEDALLION_Y = 18;
-      const medallion = { cx: -1422.14, cz: 72.15, radius: 150, built: false, cleared: 0 };
+      // The plate is draped onto the terrain (see `buildMedallion`), so there is no plinth
+      // height to carry: 0.4 m of lift keeps it from z-fighting with the ground it follows.
+
+      const medallion = { cx: -1422.14, cz: 72.15, radius: 150, built: false, cleared: 0, crowns: 0 };
 
       const fitRing = (inst: Inst[]) => {
         const aim = { x: medallion.cx, z: medallion.cz };
@@ -1155,14 +1158,94 @@
         };
       };
 
+      /**
+       * The park's ground, sampled from their terrain. The plate is draped onto it rather
+       * than floated over it: a raised disc reads as an object with a shadow from any camera
+       * below the plan pose, which is the tell the Captain called. Heights come from
+       * raycasting the terrain mesh on a 33 × 33 grid over the disc, bilinearly sampled.
+       */
+      const medallionHeights = { min: 0, max: 0, grid: null as Float32Array | null, n: 33, x0: 0, z0: 0, step: 1 };
+      const sampleTerrain = () => {
+        const rc = new THREE.Raycaster();
+        rc.far = 4000;
+        const n = medallionHeights.n;
+        const R = medallion.radius;
+        medallionHeights.x0 = medallion.cx - R;
+        medallionHeights.z0 = medallion.cz - R;
+        medallionHeights.step = (2 * R) / (n - 1);
+        const grid = new Float32Array(n * n);
+        const origin = new THREE.Vector3();
+        const down = new THREE.Vector3(0, -1, 0);
+        let min = Infinity;
+        let max = -Infinity;
+        for (let j = 0; j < n; j += 1) {
+          for (let i = 0; i < n; i += 1) {
+            origin.set(medallionHeights.x0 + i * medallionHeights.step, 2000, medallionHeights.z0 + j * medallionHeights.step);
+            rc.set(origin, down);
+            const hit = rc.intersectObjects(terrainMeshes, false)[0];
+            const y = hit ? hit.point.y : 0;
+            grid[j * n + i] = y;
+            if (y < min) min = y;
+            if (y > max) max = y;
+          }
+        }
+        medallionHeights.grid = grid;
+        medallionHeights.min = min;
+        medallionHeights.max = max;
+      };
+      /** Bilinear terrain height under the plate, clamped at the sampled frame. */
+      const heightAt = (x: number, z: number) => {
+        const g = medallionHeights.grid;
+        if (!g) return 0;
+        const n = medallionHeights.n;
+        const fx = Math.min(n - 1, Math.max(0, (x - medallionHeights.x0) / medallionHeights.step));
+        const fz = Math.min(n - 1, Math.max(0, (z - medallionHeights.z0) / medallionHeights.step));
+        const i0 = Math.min(n - 2, Math.floor(fx));
+        const j0 = Math.min(n - 2, Math.floor(fz));
+        const tx = fx - i0;
+        const tz = fz - j0;
+        const a = g[j0 * n + i0];
+        const b = g[j0 * n + i0 + 1];
+        const c = g[(j0 + 1) * n + i0];
+        const d = g[(j0 + 1) * n + i0 + 1];
+        return (a * (1 - tx) + b * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz;
+      };
+
+      /** Deterministic, so a capture and a reload describe the same park. */
+      const rnd = (() => {
+        let seed = 0x9e3779b9;
+        return () => {
+          seed = (seed * 1664525 + 1013904223) >>> 0;
+          return seed / 4294967296;
+        };
+      })();
+
+      const PLATE_LIFT = 0.4;
+
       const buildMedallion = () => {
-        const geom = new THREE.CircleGeometry(medallion.radius, 192);
+        sampleTerrain();
+        const group = new THREE.Group();
+        group.name = "medallion";
+        const R = medallion.radius;
+
+        // A tessellated plane, clipped to a circle in the shader, so the surface can be
+        // draped onto the terrain vertex by vertex instead of floating as a flat disc.
+        const geom = new THREE.PlaneGeometry(R * 2, R * 2, 96, 96);
         geom.rotateX(-Math.PI / 2);
+        const pos = geom.getAttribute("position") as THREE.BufferAttribute;
+        for (let i = 0; i < pos.count; i += 1) {
+          const x = pos.getX(i) + medallion.cx;
+          const z = pos.getZ(i) + medallion.cz;
+          pos.setY(i, heightAt(x, z) + PLATE_LIFT);
+        }
+        pos.needsUpdate = true;
+        geom.computeVertexNormals();
+
         const mat = new THREE.RawShaderMaterial({
           glslVersion: THREE.GLSL3,
           uniforms: {
             uC: { value: new THREE.Vector2(medallion.cx, medallion.cz) },
-            uR: { value: medallion.radius }
+            uR: { value: R }
           },
           vertexShader: [
             "precision highp float;",
@@ -1188,29 +1271,135 @@
             "  float a = hash(i), b = hash(i + vec2(1.0, 0.0)), c = hash(i + vec2(0.0, 1.0)), d = hash(i + vec2(1.0, 1.0));",
             "  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);",
             "}",
+            // A band is a distance-to-centreline test with a 1-pixel-ish soft edge, so the
+            // line is the same weight on screen at any camera distance rather than a smear.
+            "float band(float d, float w) { return 1.0 - smoothstep(w - 0.35, w + 0.35, d); }",
             "void main() {",
-            "  float r = length(vWorld.xz - uC) / uR;",
-            // Parkland: two scales of value noise so the plate reads as ground, not as a
-            // flat decal — 46 m beds with 13 m break-up, the scale a park reads at from
-            // 1.8 km. No markings and no lane stripes: there is nothing to read inside it.
-            "  float n = vnoise(vWorld.xz / 46.0) * 0.65 + vnoise(vWorld.xz / 13.0) * 0.35;",
-            "  vec3 c = mix(vec3(0.415, 0.475, 0.415), vec3(0.545, 0.585, 0.495), n);",
-            // A pale kerb inside the rim, then one sodium line at the rim itself — the
-            // plate's edge, which is also where every avenue terminates.
-            "  float kerb = smoothstep(0.962, 0.974, r);",
-            "  c = mix(c, vec3(0.585, 0.605, 0.565), kerb);",
-            "  float rim = smoothstep(0.992, 0.996, r);",
+            "  vec2 d = vWorld.xz - uC;",
+            "  float r = length(d) / uR;",
+            "  if (r > 1.0) discard;",
+            "  float ang = atan(d.y, d.x);",
+            // Beds: two scales of value noise, so the park is patchwork ground.
+            "  float beds = vnoise(vWorld.xz / 21.0) * 0.6 + vnoise(vWorld.xz / 7.0) * 0.4;",
+            "  vec3 c = mix(vec3(0.392, 0.446, 0.388), vec3(0.470, 0.520, 0.444), beds);",
+            // The woven floor: six avenues at 60 degrees, two rings, and a fine lattice
+            // between them. Light paths, no plaza markings and no lane stripes.
+            "  float spoke = abs(mod(ang + 3.14159265 / 6.0, 3.14159265 / 3.0) - 3.14159265 / 6.0);",
+            "  float avenue = band(length(d) * spoke, 3.4) * smoothstep(0.20, 0.26, r);",
+            "  float rings = max(band(abs(length(d) - 0.56 * uR), 2.6), band(abs(length(d) - 0.83 * uR), 2.2));",
+            "  vec2 lat = abs(fract(vWorld.xz / 11.0) - 0.5);",
+            "  float weave = max(band(lat.x, 0.055), band(lat.y, 0.055)) * 0.35;",
+            "  float paths = clamp(max(max(avenue, rings), weave), 0.0, 1.0);",
+            "  c = mix(c, vec3(0.552, 0.564, 0.512), paths * 0.85);",
+            // The centre reads as a lit floor: one warm disc, brighter than the beds.
+            "  float floorLit = 1.0 - smoothstep(0.17, 0.20, r);",
+            "  c = mix(c, vec3(0.544, 0.532, 0.462), floorLit);",
+            // The rim: one sodium line, and the kerb just inside it.
+            "  float kerb = smoothstep(0.955, 0.968, r);",
+            "  c = mix(c, vec3(0.544, 0.556, 0.520), kerb);",
+            "  float rim = smoothstep(0.988, 0.994, r);",
             "  c = mix(c, vec3(1.0, 0.76, 0.29), rim);",
             "  outColor = vec4(c, 1.0);",
             "}"
           ].join("\n")
         });
-        const mesh = new THREE.Mesh(geom, mat);
-        mesh.position.set(medallion.cx, MEDALLION_Y, medallion.cz);
-        mesh.frustumCulled = false;
-        mesh.name = "medallion";
-        scene.add(mesh);
+        const plate = new THREE.Mesh(geom, mat);
+        plate.position.set(medallion.cx, 0, medallion.cz);
+        plate.frustumCulled = false;
+        plate.name = "medallion-plate";
+        group.add(plate);
+
+        /**
+         * Canopy masses: 520 low-poly crowns on the beds, skipping the avenues and rings so
+         * the paths stay clean, and all of them sitting on the terrain rather than a plane.
+         * Shaded by their own up-ness (unlit), which holds them in the same register as the
+         * plate: no crown darker than the gate's 100 luma.
+         */
+        const crown = new THREE.IcosahedronGeometry(1, 1);
+        const crownMat = new THREE.RawShaderMaterial({
+          glslVersion: THREE.GLSL3,
+          uniforms: {},
+          vertexShader: [
+            "precision highp float;",
+            "in vec3 position;",
+            "in vec3 normal;",
+            "in mat4 instanceMatrix;",
+            "uniform mat4 modelViewMatrix;",
+            "uniform mat4 projectionMatrix;",
+            "out vec3 vN;",
+            "out vec3 vWorld;",
+            "void main() {",
+            "  vec4 wp = instanceMatrix * vec4(position, 1.0);",
+            "  vN = normalize(mat3(instanceMatrix) * normal);",
+            "  vWorld = wp.xyz;",
+            "  gl_Position = projectionMatrix * modelViewMatrix * wp;",
+            "}"
+          ].join("\n"),
+          fragmentShader: [
+            "precision highp float;",
+            "in vec3 vN;",
+            "in vec3 vWorld;",
+            "out vec4 outColor;",
+            "void main() {",
+            // Flat facets, not a smooth blob: the crown is a mass in the same flat-shaded
+            // register as everything else on this map, and its facets catch a cyan edge
+            // where the face turns away — the ink that holds a silhouette here.
+            "  vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld))) * sign(vN.y);",
+            "  float up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);",
+            "  vec3 c = mix(vec3(0.338, 0.380, 0.338), vec3(0.508, 0.550, 0.472), up);",
+            "  c += vec3(0.0, 0.30, 0.34) * pow(1.0 - up, 6.0) * 0.55;",
+            "  outColor = vec4(c, 1.0);",
+            "}"
+          ].join("\n")
+        });
+        const N = 760;
+        const canopies = new THREE.InstancedMesh(crown, crownMat, N);
+        const m4 = new THREE.Matrix4();
+        const q = new THREE.Quaternion();
+        const v3 = new THREE.Vector3();
+        const s3 = new THREE.Vector3();
+        let placed = 0;
+        let guard = 0;
+        while (placed < N && guard < N * 40) {
+          guard += 1;
+          const a = rnd() * Math.PI * 2;
+          const rr = Math.sqrt(rnd()) * 0.93;
+          const x = medallion.cx + Math.cos(a) * rr * R;
+          const z = medallion.cz + Math.sin(a) * rr * R;
+          const dx = x - medallion.cx;
+          const dz = z - medallion.cz;
+          const ang = Math.atan2(dz, dx);
+          const spoke = Math.abs((((ang + Math.PI / 6) % (Math.PI / 3)) + Math.PI) % (Math.PI / 3) - Math.PI / 6);
+          const dist = Math.hypot(dx, dz);
+          const onAvenue = dist * spoke < 9 && rr > 0.2;
+          const onRing = Math.abs(dist - 0.56 * R) < 8 || Math.abs(dist - 0.83 * R) < 7;
+          if (onAvenue || onRing || rr < 0.19) continue;
+          const h = 9 + rnd() * 9;
+          const rad = 6.5 + rnd() * 6.5;
+          q.setFromAxisAngle(v3.set(0, 1, 0), rnd() * Math.PI * 2);
+          s3.set(rad, h * 0.55, rad);
+          m4.compose(new THREE.Vector3(x, heightAt(x, z) + h * 0.5, z), q, s3);
+          canopies.setMatrixAt(placed, m4);
+          placed += 1;
+        }
+        canopies.count = placed;
+        canopies.instanceMatrix.needsUpdate = true;
+        canopies.frustumCulled = false;
+        canopies.name = "medallion-canopy";
+        group.add(canopies);
+
+        scene.add(group);
         medallion.built = true;
+        medallion.crowns = placed;
+        (window as unknown as { __medallion: unknown }).__medallion = {
+          ...((window as unknown as { __medallion?: object }).__medallion ?? {}),
+          terrainMin: +medallionHeights.min.toFixed(2),
+          terrainMax: +medallionHeights.max.toFixed(2),
+          terrainRange: +(medallionHeights.max - medallionHeights.min).toFixed(2),
+          liftM: PLATE_LIFT,
+          crowns: placed,
+          crownTris: placed * 80
+        };
       };
 
       /**
@@ -1272,7 +1461,7 @@
       /** Pins the panel to the plate: the anchor is the projected centre of the medallion. */
       const anchorMedallion = (p: number) => {
         if (!medallion.built) return;
-        const v = new THREE.Vector3(medallion.cx, MEDALLION_Y, medallion.cz).project(camera);
+        const v = new THREE.Vector3(medallion.cx, heightAt(medallion.cx, medallion.cz) + 1, medallion.cz).project(camera);
         const x = (v.x * 0.5 + 0.5) * innerWidth;
         const y = (-v.y * 0.5 + 0.5) * innerHeight;
         const fade = smoother(Math.min(1, Math.max(0, (p - 0.42) / 0.38)));
@@ -1385,6 +1574,7 @@
       w0.__planCam = camera;
       w0.__planScene = scene;
       w0.__planDraw = draw;
+      (w0 as unknown as { __anchorMedallion?: (p: number) => void }).__anchorMedallion = anchorMedallion;
 
       (async () => {
         for (const f of FILES) await loadOne(f);
