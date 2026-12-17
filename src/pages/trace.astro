@@ -191,16 +191,25 @@ if (dev) {
       svg.setAttribute("viewBox", `${x0} ${z0} ${x1 - x0} ${z1 - z0}`);
       svg.style.aspectRatio = `${(x1 - x0).toFixed(1)} / ${(z1 - z0).toFixed(1)}`;
       const layers = [];
+      // Land under everything, as his export has: without it the ground the cells do
+      // not reach reads as a black stripe hugging every road.
+      layers.push(`<g class="layer-land"><rect x="${x0}" y="${z0}" width="${x1 - x0}" height="${z1 - z0}" fill="#111A2C"/></g>`);
 
       const blocks = doc.blocks
         .map((b) => `<path data-id="${b.id}" data-area="${b.area}" data-ry="${b.ry}" data-w="${b.w}" data-d="${b.d}" fill-rule="evenodd" d="${path(b.poly, true)}"/>`)
         .join("");
-      layers.push(`<g class="layer-blocks" fill="#1A1F3C" fill-opacity="0.92" stroke="#FFC24A" stroke-width="${m2u(2.4)}" stroke-opacity="0.45">${blocks}</g>`);
+      // The cells are cut from a raster of the same roads, so their edge sits a few
+      // metres inside the drawn casing. Stroking each cell with its own fill closes
+      // that sliver; a contrasting stroke would read as a second outline per road.
+      layers.push(`<g class="layer-blocks" fill="#1A1F3C" fill-opacity="0.92" stroke="#1A1F3C" stroke-opacity="0.92" stroke-width="${m2u(10)}" stroke-linejoin="round">${blocks}</g>`);
 
       const water = doc.areas.filter((a) => a.k === "water").map((a) => path(a.p, true)).join(" ");
       const green = doc.areas.filter((a) => a.k !== "water").map((a) => path(a.p, true)).join(" ");
-      layers.push(`<g class="layer-water"><path d="${water}" fill="#173244" fill-opacity="0.9"/></g>`);
-      layers.push(`<g class="layer-green"><path d="${green}" fill="#1B3B2A" fill-opacity="0.95"/></g>`);
+      // His export draws the bay as one path with the land knocked out of it, so the
+      // subpaths have to stay together under even-odd: split into separate polygons
+      // the outer ring floods the city and the knockouts paint over the cells.
+      layers.push(`<g class="layer-water"><path d="${water}" fill="#173244" fill-opacity="0.9" fill-rule="evenodd"/></g>`);
+      layers.push(`<g class="layer-green"><path d="${green}" fill="#1B3B2A" fill-opacity="0.95" fill-rule="evenodd"/></g>`);
 
       const byClass = new Map();
       for (const r of doc.roads) {
@@ -208,16 +217,19 @@ if (dev) {
         if (!byClass.has(r.k)) byClass.set(r.k, []);
         byClass.get(r.k).push(path(r.p, false));
       }
-      const roads = ORDER.filter((k) => byClass.has(k))
-        .map((k) => {
-          const c = CLASS[k];
-          const d = byClass.get(k).join(" ");
-          const casing = c.casing
-            ? `<path d="${d}" fill="none" stroke="${c.casing}" stroke-width="${m2u(c.w + 3.4)}" stroke-linecap="round" stroke-linejoin="round"/>`
-            : "";
-          return casing + `<path d="${d}" fill="none" stroke="${c.fill}" stroke-width="${m2u(c.w)}" stroke-linecap="round" stroke-linejoin="round"/>`;
-        })
-        .join("");
+      // Casing and fill stay concentric, and every casing is laid under every fill:
+      // a casing drawn after a neighbouring fill leaves a dark line inside that road,
+      // which reads as a doubled outline wherever two ways overlap.
+      const casingPaths = [];
+      const fillPaths = [];
+      for (const k of ORDER) {
+        if (!byClass.has(k)) continue;
+        const c = CLASS[k];
+        const d = byClass.get(k).join(" ");
+        if (c.casing) casingPaths.push(`<path d="${d}" fill="none" stroke="${c.casing}" stroke-width="${m2u(c.w + 4)}" stroke-linecap="butt" stroke-linejoin="round"/>`);
+        fillPaths.push(`<path d="${d}" fill="none" stroke="${c.fill}" stroke-width="${m2u(c.w + 2.2)}" stroke-linecap="butt" stroke-linejoin="round"/>`);
+      }
+      const roads = casingPaths.join("") + fillPaths.join("");
       layers.push(`<g class="layer-roads">${roads}</g>`);
 
       const districts = doc.districts.map((d) => `<path d="${path(d.p, false)}"/>`).join("");
