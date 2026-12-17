@@ -72,6 +72,12 @@ const num = (name, fallback) => {
 const HZ = num("hz", 400);
 const H = 1 / HZ;
 const SELFTEST = argv.includes("--selftest");
+/**
+ * Which move is under the lens. `film` is the cutscene's locked spine; `push` is
+ * the plan view's one move, read from `src/islands/plan/push.ts`, which is a
+ * single beat between two held poses rather than a table of bands.
+ */
+const MOTION = argv.includes("--motion") ? argv[argv.indexOf("--motion") + 1] : "film";
 
 const FPS = 60;
 const frameOf = (t) => 1 + Math.round(t * FPS);
@@ -82,9 +88,9 @@ const frameOf = (t) => 1 + Math.round(t * FPS);
  */
 const BAND = { descent: 2.6, run: 8.2, watch: 9.7, fall: 23.2, crash: 27.8 };
 const SPAN = { fall: 13.5, crash: 4.6, street: 2.6 };
-const TOTAL = BAND.crash + SPAN.street;
+let TOTAL = BAND.crash + SPAN.street;
 const CUT_FRAMES = [1393, 1669];
-const BEATS = [
+let BEATS = [
   { name: "descent", t0: 0, t1: BAND.descent },
   { name: "run", t0: BAND.descent, t1: BAND.watch },
   { name: "fall", t0: BAND.watch, t1: BAND.fall },
@@ -92,7 +98,7 @@ const BEATS = [
   { name: "street", t0: BAND.crash, t1: TOTAL }
 ];
 const CUTS = new Set(CUT_FRAMES.map((f) => Number(((f - 1) / FPS).toFixed(3))));
-const SEAMS = [...new Set([BAND.descent, BAND.run, BAND.watch, BAND.fall, BAND.crash, ...CUT_FRAMES.map((f) => (f - 1) / FPS)].map((t) => Number(t.toFixed(3))))];
+let SEAMS = [...new Set([BAND.descent, BAND.run, BAND.watch, BAND.fall, BAND.crash, ...CUT_FRAMES.map((f) => (f - 1) / FPS)].map((t) => Number(t.toFixed(3))))];
 
 /* ------------------------------------------------------------- arithmetic */
 
@@ -311,14 +317,35 @@ if (SELFTEST) {
   process.exit(ok ? 0 : 1);
 }
 
-const M = await import(pathToFileURL(join(process.cwd(), "src/islands/world/cutscene/motion.ts")).href);
-const cam = (t) => {
-  const s = M.shotAt(t);
-  return { pos: s.pos, look: s.look, fov: s.fov, roll: s.roll ?? 0, body: s.body ?? [0, 0, 0] };
-};
+const source =
+  MOTION === "push" ? "src/islands/plan/push.ts" : "src/islands/world/cutscene/motion.ts";
+const M = await import(pathToFileURL(join(process.cwd(), source)).href);
 
-console.log(`seam-c2  ${HZ} Hz   film ${TOTAL.toFixed(3)} s   ${Math.round(TOTAL * FPS)} frames`);
-console.log(`reading src/islands/world/cutscene/motion.ts — geometry, not a capture\n`);
+/**
+ * The push is one beat with no cuts and no body: its ends are its only seams, and
+ * both are held poses, so a step either side of them is a step against nothing
+ * moving. `pushAt` clamps outside 0..PUSH_S, which is what makes the calculation
+ * at t = 0 read a still frame on the left and a still frame on the right.
+ */
+if (MOTION === "push") {
+  TOTAL = M.PUSH_S;
+  BEATS = [{ name: "push", t0: 0, t1: TOTAL }];
+  SEAMS = [0, TOTAL];
+}
+
+const cam =
+  MOTION === "push"
+    ? (t) => {
+        const s = M.pushAt(t);
+        return { pos: s.pos, look: s.look, fov: 50, roll: 0 };
+      }
+    : (t) => {
+        const s = M.shotAt(t);
+        return { pos: s.pos, look: s.look, fov: s.fov, roll: s.roll ?? 0, body: s.body ?? [0, 0, 0] };
+      };
+
+console.log(`seam-c2  ${HZ} Hz   ${MOTION} ${TOTAL.toFixed(3)} s   ${Math.round(TOTAL * FPS)} frames`);
+console.log(`reading ${source} — geometry, not a capture\n`);
 
 const pad = (v, n, d = 2) => (typeof v === "number" ? v.toFixed(d) : String(v)).padStart(n);
 const head = ["seam", "frame", "dPos", "excess", "vIn", "vOut", "dV", "aIn", "aOut", "dA", "wIn", "wOut", "dW", "awIn", "awOut", "prIn", "prOut", "yawIn", "yawOut", "dFov", "dRoll"];
@@ -406,10 +433,10 @@ for (const r of rows) {
 // samples is a seam nobody declared.
 const dt = 1 / 240;
 const fovStep = [];
-let prevF = M.shotAt(0).fov;
+let prevF = cam(0).fov;
 const fovs = [];
 for (let t = dt; t <= TOTAL; t += dt) {
-  const f = M.shotAt(t).fov;
+  const f = cam(t).fov;
   fovs.push(Math.abs(f - prevF));
   prevF = f;
 }

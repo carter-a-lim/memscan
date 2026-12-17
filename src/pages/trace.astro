@@ -1,0 +1,303 @@
+---
+/**
+ * /trace — our lines over his still, live.
+ *
+ * Carter asked for the plan drawn on his own frame, and then asked for it to
+ * update itself while the district is being re-drawn: "can the /trace live
+ * update as the agents draw new lines".
+ *
+ * So nothing about the district is baked into this page at build time. The page
+ * is a static shell — the reference under our lines, a slider, a viewport — and
+ * every line comes from `/trace/district-parcels.json`, fetched at runtime and
+ * polled. The registration lives in that file too (`frame`), so a corrected
+ * transform moves the lines without a rebuild.
+ *
+ * The still is a third-party frame used locally as a reference only. It lives in
+ * `ref/`, which is git-ignored and never built: the image is inlined as a data
+ * URI in dev and omitted entirely from a production build, so no part of it can
+ * reach `dist` or a deployment.
+ */
+import Base from "../layouts/Base.astro";
+
+const dev = import.meta.env.DEV;
+let base = "";
+if (dev) {
+  try {
+    const { readFile } = await import("node:fs/promises");
+    const buf = await readFile(new URL("../../ref/city-plan-target.jpg", import.meta.url));
+    base = `data:image/jpeg;base64,${buf.toString("base64")}`;
+  } catch {
+    base = "";
+  }
+}
+---
+
+<Base title="MEMSCAN — trace" description="Our district drawn over the reference frame, live from the parcel table.">
+  <main class="trace">
+    <header class="trace-head">
+      <h1>TRACE — OUR LINES ON THE REFERENCE</h1>
+      <p>
+        Every parcel, road and anchor we believe is in that frame, drawn where our table says it is.
+        The table is read at runtime and polled, so corrected geometry lands here as it is written.
+        Wheel to zoom, drag to pan, double-click to reset.
+      </p>
+      {dev ? null : <p class="trace-note">The reference layer is local-only: it is not part of this build.</p>}
+    </header>
+
+    <div class="trace-controls">
+      <div class="trace-track">
+        <label for="opacity">Reference</label>
+        <input id="opacity" type="range" min="0" max="100" value="100" />
+        <output id="opacity-out">100 %</output>
+      </div>
+      <nav class="trace-layers" aria-label="Layers">
+        <label><input type="checkbox" data-layer="parcels" checked /> Parcels</label>
+        <label><input type="checkbox" data-layer="roads" checked /> Roads</label>
+        <label><input type="checkbox" data-layer="anchor" checked /> Anchor</label>
+        <label><input type="checkbox" data-layer="towers" checked /> Towers</label>
+      </nav>
+      <div class="trace-live">
+        <span id="status" class="trace-status" role="status" aria-live="polite">reading the table…</span>
+        <button id="refresh" type="button">refresh</button>
+      </div>
+    </div>
+
+    <figure class="trace-stage" id="stage" data-base={base}>
+      <div class="trace-frame" id="frame">
+        <img id="base" alt="Reference aerial frame, used locally as a layout reference" src={base} />
+        <svg class="trace-svg" id="lines" viewBox="0 0 1920 1080" preserveAspectRatio="none" aria-hidden="true"></svg>
+      </div>
+      <div class="trace-readout" id="readout" hidden></div>
+    </figure>
+  </main>
+
+  <script>
+    const TABLE = "/trace/district-parcels.json";
+    const POLL_MS = 2000;
+
+    const stage = document.getElementById("stage");
+    const frame = document.getElementById("frame");
+    const img = document.getElementById("base");
+    const svg = document.getElementById("lines");
+    const out = document.getElementById("opacity-out");
+    const slider = document.getElementById("opacity");
+    const statusEl = document.getElementById("status");
+    const readout = document.getElementById("readout");
+
+    /** The view is ours, not the table's: a redraw must never move it. */
+    const view = { s: 1, x: 0, y: 0 };
+    let stamp = "";
+    let latest = null;
+
+    const paint = () => {
+      const v = Number(slider.value);
+      img.style.opacity = String(v / 100);
+      out.textContent = v + " %";
+    };
+    slider.addEventListener("input", paint);
+    paint();
+
+    const applyView = () => {
+      frame.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
+    };
+
+    const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    stage.addEventListener(
+      "wheel",
+      (e) => {
+        if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaY) < 1) return;
+        e.preventDefault();
+        const r = stage.getBoundingClientRect();
+        const px = e.clientX - r.left;
+        const py = e.clientY - r.top;
+        const next = clamp(view.s * Math.exp(-e.deltaY * 0.0015), 0.5, 10);
+        // keep the pixel under the cursor still
+        view.x = px - ((px - view.x) * next) / view.s;
+        view.y = py - ((py - view.y) * next) / view.s;
+        view.s = next;
+        applyView();
+      },
+      { passive: false }
+    );
+
+    let drag = null;
+    stage.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      drag = { x: e.clientX - view.x, y: e.clientY - view.y };
+      stage.setPointerCapture(e.pointerId);
+      stage.classList.add("dragging");
+    });
+    stage.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      view.x = e.clientX - drag.x;
+      view.y = e.clientY - drag.y;
+      applyView();
+    });
+    const endDrag = () => {
+      drag = null;
+      stage.classList.remove("dragging");
+    };
+    stage.addEventListener("pointerup", endDrag);
+    stage.addEventListener("pointercancel", endDrag);
+    stage.addEventListener("dblclick", () => {
+      view.s = 1;
+      view.x = 0;
+      view.y = 0;
+      applyView();
+    });
+
+    /** World (x, z) in site units → px on the reference frame, by the file's own transform. */
+    const mapper = (f) => (x, z) => [
+      f.cx + (x - f.x0) * f.k,
+      f.cy + (z - f.z0) * f.k * f.squash
+    ];
+
+    const line = (pts, map, close) => {
+      const d = pts.map(([x, z]) => {
+        const [px, py] = map(x, z);
+        return `${px.toFixed(1)},${py.toFixed(1)}`;
+      });
+      return close ? `<polygon points="${d.join(" ")}"/>` : `<polyline points="${d.join(" ")}"/>`;
+    };
+
+    const render = (doc) => {
+      latest = doc;
+      const f = doc.frame;
+      const map = mapper(f);
+      const layers = [];
+
+      if (doc.roads?.length) {
+        const roads = doc.roads
+          .map((r) => (r.closed ? `<polygon points="${r.pts.map(([x, z]) => { const [px, py] = map(x, z); return `${px.toFixed(1)},${py.toFixed(1)}`; }).join(" ")}"/>` : line(r.pts, map, false)))
+          .join("");
+        layers.push(`<g class="layer-roads" fill="none" stroke="#FFC24A" stroke-width="1.1" stroke-opacity="0.7" vector-effect="non-scaling-stroke">${roads}</g>`);
+      }
+
+      if (doc.parcels?.length) {
+        // A lot is a rectangle measured off the frame: centre, two sides, an angle.
+        // A row that carries an outline uses it instead, so the page reads either
+        // shape without the table having to say which kind it is drawing.
+        const corners = (p) => {
+          if (Array.isArray(p.pts) && p.pts.length > 2) return p.pts;
+          const ry = ((p.ry ?? 0) * Math.PI) / 180;
+          const c = Math.cos(ry);
+          const s = Math.sin(ry);
+          const hw = (p.w ?? 0) / 2;
+          const hd = (p.d ?? 0) / 2;
+          return [
+            [-hw, -hd],
+            [hw, -hd],
+            [hw, hd],
+            [-hw, hd]
+          ].map(([x, z]) => [p.c[0] + x * c - z * s, p.c[1] + x * s + z * c]);
+        };
+        const body = doc.parcels
+          .map((p) => {
+            const [px, py] = map(p.c[0], p.c[1]);
+            const h = Math.round(p.height ?? 0);
+            const pts = corners(p)
+              .map(([x, z]) => {
+                const [a, b] = map(x, z);
+                return `${a.toFixed(1)},${b.toFixed(1)}`;
+              })
+              .join(" ");
+            return `<polygon data-id="${p.id}" data-area="${Math.round(p.area)}" data-height="${h}" data-plateau="${Math.round(p.plateau ?? 0)}" data-cx="${px.toFixed(0)}" data-cy="${py.toFixed(0)}" points="${pts}"/>`;
+          })
+          .join("");
+        layers.push(`<g class="layer-parcels" fill="#35E0E0" fill-opacity="0.05" stroke="#35E0E0" stroke-width="1.1" stroke-opacity="0.85" vector-effect="non-scaling-stroke">${body}</g>`);
+      }
+
+      if (doc.anchor?.pts?.length) {
+        layers.push(`<g class="layer-anchor" fill="none" stroke="#FFF4DC" stroke-width="1.6" stroke-opacity="0.95" vector-effect="non-scaling-stroke">${line(doc.anchor.pts, map, true)}</g>`);
+      }
+
+      if (doc.towers?.length) {
+        const body = doc.towers
+          .map((t) => {
+            const [px, py] = map(t.x, t.z);
+            return `<g><circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3" fill="none" stroke="#FF2A5A" stroke-width="1.2"/><text x="${(px + 6).toFixed(1)}" y="${(py - 5).toFixed(1)}" font-family="ui-monospace, monospace" font-size="11" fill="#FFF4DC">${t.id} #${t.rank}</text></g>`;
+          })
+          .join("");
+        layers.push(`<g class="layer-towers" fill="none" stroke="#FF2A5A" stroke-width="1.2" vector-effect="non-scaling-stroke">${body}</g>`);
+      }
+
+      svg.innerHTML = layers.join("");
+      for (const box of document.querySelectorAll("[data-layer]")) {
+        const group = svg.querySelector(`.layer-${box.dataset.layer}`);
+        if (group) group.style.display = box.checked ? "" : "none";
+      }
+      stamp = doc.generated ?? "";
+      const when = doc.generated ? new Date(doc.generated) : null;
+      const clock = when && !Number.isNaN(when.getTime())
+        ? when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+        : "—";
+      statusEl.textContent = `${doc.parcels?.length ?? 0} parcels · ${doc.roads?.length ?? 0} road lines · updated ${clock}`;
+    };
+
+    for (const box of document.querySelectorAll("[data-layer]")) {
+      box.addEventListener("change", () => {
+        const group = svg.querySelector(`.layer-${box.dataset.layer}`);
+        if (group) group.style.display = box.checked ? "" : "none";
+      });
+    }
+
+    let busy = false;
+    const load = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const res = await fetch(`${TABLE}?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(String(res.status));
+        const doc = await res.json();
+        if ((doc.generated ?? "") !== stamp) render(doc);
+        else statusEl.dataset.ok = "1";
+        statusEl.dataset.error = "";
+      } catch (err) {
+        statusEl.dataset.error = String(err instanceof Error ? err.message : err);
+        statusEl.textContent = `table unreadable (${statusEl.dataset.error}) — showing the last good one`;
+      } finally {
+        busy = false;
+      }
+    };
+
+    document.getElementById("refresh").addEventListener("click", load);
+    load();
+    setInterval(load, POLL_MS);
+
+    svg.addEventListener("pointerover", (e) => {
+      const p = e.target.closest?.("[data-id]");
+      if (!p) return;
+      p.style.fillOpacity = "0.28";
+      readout.hidden = false;
+      readout.textContent = `${p.dataset.id} · ${Number(p.dataset.area).toLocaleString()} u² · ${p.dataset.height} m`;
+    });
+    svg.addEventListener("pointerout", (e) => {
+      const p = e.target.closest?.("[data-id]");
+      if (!p) return;
+      p.style.fillOpacity = "";
+      readout.hidden = true;
+    });
+  </script>
+
+  <style>
+    .trace { max-width: 1500px; margin: 0 auto; padding: 24px; }
+    .trace-head h1 { font-size: 20px; letter-spacing: 0.04em; margin: 0 0 8px; }
+    .trace-head p { max-width: 72ch; color: var(--dim, #9aa0bd); font-size: 14px; margin: 0 0 6px; }
+    .trace-note { color: #ff2a5a; }
+    .trace-controls { display: flex; flex-wrap: wrap; gap: 22px; align-items: center; font-size: 13px; margin: 14px 0; }
+    .trace-track, .trace-layers { display: flex; gap: 10px; align-items: center; }
+    .trace-track input[type="range"] { width: 300px; }
+    .trace-layers label { display: inline-flex; gap: 6px; align-items: center; }
+    .trace-live { display: flex; gap: 10px; align-items: center; margin-left: auto; }
+    .trace-status { color: #35e0e0; font-variant-numeric: tabular-nums; }
+    .trace-status[data-error]:not([data-error=""]) { color: #ff2a5a; }
+    .trace-live button { font: inherit; font-size: 12px; padding: 3px 10px; background: transparent; color: #fff4dc; border: 1px solid #3a3f5c; border-radius: 2px; cursor: pointer; }
+    .trace-live button:hover { border-color: #35e0e0; }
+    .trace-stage { position: relative; overflow: hidden; margin: 0; border: 1px solid #232840; background: #05060f; touch-action: none; cursor: grab; }
+    .trace-stage.dragging { cursor: grabbing; }
+    .trace-frame { position: relative; transform-origin: 0 0; will-change: transform; }
+    .trace-frame img { display: block; width: 100%; }
+    .trace-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .trace-readout { position: absolute; left: 12px; bottom: 12px; padding: 4px 8px; background: rgba(5, 6, 15, 0.85); border: 1px solid #35e0e0; color: #fff4dc; font-size: 12px; font-variant-numeric: tabular-nums; }
+  </style>
+</Base>

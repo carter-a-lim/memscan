@@ -109,6 +109,7 @@ const MASS_FRAGMENT = /* glsl */ `
   uniform vec3 uOff;
   uniform vec3 uRim;
   uniform float uRimOn;
+  uniform float uEdgeOn;
   uniform float uScreenOn;
   uniform float uToneBase;
   uniform float uToneShadow;
@@ -431,7 +432,7 @@ const MASS_FRAGMENT = /* glsl */ `
     // attribute; ledges, plant and crowns are left alone.
     if (abs(vWorldN.y) < 0.5) {
       float capPx = vTopGap / max(fwidth(vWorldY), 1e-6) / max(uPxScale, 1e-3);
-      if (capPx > -0.8 && capPx < 2.2) col = band == 2.0 ? uLight : mix(uShade, uLight, 0.85);
+      if (uEdgeOn > 0.5 && capPx > -0.8 && capPx < 2.2) col = band == 2.0 ? uLight : mix(uShade, uLight, 0.85);
     }
 
     // Flat AO at the object's contact plane: a hard screen-space band at the
@@ -473,6 +474,13 @@ export interface MassOptions {
   ao?: boolean;
   aoPx?: number;
   rim?: string | null;
+  /**
+   * The lit roof line the mass shader draws along every top edge. On by default
+   * for the city; the plan view turns it off, because at this lens a line on
+   * every parapet outlines every building and a real city has no outlines — its
+   * edges read from a lit face against a black void.
+   */
+  edge?: boolean;
   cell?: number;
   /** Windows, floor slabs, plinth and parapet. Off for deliberate slabs. */
   facade?: boolean;
@@ -563,6 +571,7 @@ export function massMaterial(family: MassFamily | "L3" | "L4" | TriBand, opts: M
       uOff: { value: raw(VALUES.K0) },
       uRim: { value: opts.rim ? raw(opts.rim) : new Vector3() },
       uRimOn: { value: opts.rim ? 1 : 0 },
+      uEdgeOn: { value: opts.edge === false ? 0 : 1 },
       uScreenOn: { value: opts.screen === false ? 0 : 1 },
       uToneBase: { value: opts.toneBase ?? 0.96 },
       uToneShadow: { value: opts.toneShadow ?? 0.9 },

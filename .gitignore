@@ -7,3 +7,6 @@ dist/
 renders/
 scripts/paint/.work/
 __pycache__/
+
+# the Corpo Plaza reference frames: local reference only, never committed
+ref/
