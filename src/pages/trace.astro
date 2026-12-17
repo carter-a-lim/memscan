@@ -45,6 +45,7 @@ if (dev) {
         <label><input type="checkbox" data-layer="roads" checked /> Roads</label>
         <label><input type="checkbox" data-layer="blocks" checked /> Blocks</label>
         <label><input type="checkbox" data-layer="buildings" checked /> Buildings</label>
+        <label><input type="checkbox" data-layer="decoded" checked /> Decoded</label>
         <label><input type="checkbox" data-layer="lots" /> Lots</label>
         <label><input type="checkbox" data-layer="districts" checked /> Districts</label>
         <label><input type="checkbox" data-layer="traced" /> Traced frame table</label>
@@ -86,6 +87,7 @@ if (dev) {
     const MAP = "/trace/ncn-map.json";
     const LOTS = "/trace/ncn-lots.json";
     const BUILDINGS = "/trace/ncn-buildings.json";
+    const DECODED = "/trace/ncz-decoded.json";
     const TRACED = "/trace/district-parcels.json";
     const POLL_MS = 2000;
     const stage = document.getElementById("stage");
@@ -236,6 +238,7 @@ if (dev) {
       layers.push(`<g class="layer-districts" fill="none" stroke="#B9A8E0" stroke-width="${m2u(1.8)}" stroke-dasharray="${m2u(30)} ${m2u(20)}" stroke-opacity="0.75">${districts}</g>`);
 
       layers.push(`<g class="layer-buildings"></g>`);
+      layers.push(`<g class="layer-decoded"></g>`);
       layers.push(`<g class="layer-lots"></g>`);
 
       if (doc.traced) {
@@ -279,10 +282,43 @@ if (dev) {
         .catch(() => {});
     };
 
+    /** Their fabric, decoded: one rectangle per instance, shaded by height. */
+    const drawDecoded = () => {
+      const g = svg.querySelector(".layer-decoded");
+      if (!g) return;
+      fetch(`${DECODED}?t=${Date.now()}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((tab) => {
+          if (!tab?.instances) return;
+          g.innerHTML = tab.instances
+            .map((b) => {
+              const a = (b.ry * Math.PI) / 180;
+              const ca = Math.cos(a), sa = Math.sin(a);
+              const hw = b.w / 2, hd = b.d / 2;
+              const pts = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]]
+                .map(([px, pz]) => `${(b.x + px * ca - pz * sa).toFixed(1)} ${(b.z + px * sa + pz * ca).toFixed(1)}`)
+                .join(" L ");
+              const t = Math.min(1, b.h / 200);
+              const fill = t > 0.5 ? "#FF2A5A" : t > 0.22 ? "#FFC24A" : "#7FB2FF";
+              return `<path d="M ${pts} Z" fill="${fill}" fill-opacity="${(0.16 + 0.45 * t).toFixed(2)}" stroke="none"/>`;
+            })
+            .join("");
+          decodedCount = tab.count ?? tab.instances.length;
+          decodedCells = tab.cells ?? 0;
+          const box = document.querySelector('[data-layer="decoded"]');
+          if (box) g.style.display = box.checked ? "" : "none";
+          statusEl.textContent = `${latestDoc?.roads.length ?? 0} road ways · ${latestDoc?.blocks.length ?? 0} blocks · ${buildingsCount} drawn footprints · ${decodedCount} decoded boxes`;
+        })
+        .catch(() => {});
+    };
+
+    let decodedCount = 0;
+    let decodedCells = 0;
+
     let buildingsCount = 0;
     const stampBuildings = (generated) => {
       const clock = generated ? new Date(generated).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
-      statusEl.textContent = `${latestDoc?.roads.length ?? 0} road ways · ${latestDoc?.blocks.length ?? 0} blocks · ${buildingsCount} drawn footprints · updated ${clock}`;
+      statusEl.textContent = `${latestDoc?.roads.length ?? 0} road ways · ${latestDoc?.blocks.length ?? 0} blocks · ${buildingsCount} drawn footprints · ${decodedCount} decoded boxes`;
     };
 
     /** Lots: one rectangle per lot, at the block's own angle, coloured by height. */
@@ -382,6 +418,7 @@ if (dev) {
         }
         if (document.querySelector('[data-layer="traced"]').checked) drawTraced(doc);
         drawBuildings();
+        drawDecoded();
         drawLots(doc.extent);
         statusEl.dataset.error = "";
       } catch (err) {
