@@ -43,9 +43,13 @@
       #controls input { width: 200px; accent-color: #35e0e0; }
       #view-val { color: #35e0e0; font-variant-numeric: tabular-nums; }
       #controls .dim { text-transform: none; letter-spacing: 0.02em; }
+      #track { display: none; }
+      body.beat { overflow-y: auto; height: auto; }
+      body.beat #track { display: block; height: 320vh; }
     </style>
   </head>
   <body>
+    <div id="track" aria-hidden="true"></div>
     <div id="stage"></div>
     <p id="hud">
       MEMSCAN — their ground · <b id="hud-loaded">loading…</b>
@@ -566,6 +570,7 @@
       const city = new THREE.Box3();
       const massBox = new THREE.Box3();
       let viewRadius = 600;
+      const fitCentre = new THREE.Vector3();
       let bytes = 0;
       let loaded = 0;
       const total = FILES.length;
@@ -595,6 +600,7 @@
         const frameBox = massBox.isEmpty() ? (city.isEmpty() ? bounds : city) : massBox;
         const frameSize = frameBox.getSize(new THREE.Vector3());
         const centre = frameBox.getCenter(new THREE.Vector3());
+        fitCentre.copy(centre);
         const r = Math.min(Math.max(frameSize.x, frameSize.z) * 3, Math.max(400, viewRadius));
         const tilt = (TILT_DEG * Math.PI) / 180;
         // Hold the authored 50-degree framing when the lens changes, so a long-lens still
@@ -768,7 +774,8 @@
         await addMass();
         proveLanding();
         measureBytes();
-        draw();
+        if (BEAT) startBeat();
+        else draw();
       })();
 
       const resize = () => {
@@ -779,6 +786,60 @@
         camera.updateProjectionMatrix();
         draw();
       };
+      /** The plan beat, on this pipeline: the authored route costs 65 s a frame on the
+       * Adreno, so the beat's camera is driven here instead. One smootherstep carries
+       * tilt, lens and radius together from the wide opening to the plan pose. */
+      const BEAT = (new URLSearchParams(location.search).get("beat") ?? "") === "1";
+      const BEAT_TARGET = { x: -1423, z: 67 };
+      const beatLog: Array<{ t: number; p: number; fov: number; tilt: number; reach: number; ms: number }> = [];
+      const smoother = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
+      let beatReach = 0;
+      const beatPose = (p: number) => {
+        const e = smoother(Math.min(1, Math.max(0, p)));
+        const tilt = (62 + (46 - 62) * e) * (Math.PI / 180);
+        const fov = 50 + (25 - 50) * e;
+        const reach = beatReach * (2.4 + (1 - 2.4) * e);
+        camera.fov = fov;
+        camera.position.set(
+          BEAT_TARGET.x + reach * 0.12,
+          reach * Math.cos(tilt),
+          BEAT_TARGET.z + reach * Math.sin(tilt)
+        );
+        camera.lookAt(BEAT_TARGET.x, 0, BEAT_TARGET.z);
+        camera.updateProjectionMatrix();
+        if (scene.fog) {
+          scene.fog.near = reach * 1.2;
+          scene.fog.far = reach * 6;
+        }
+        return { e, fov, tilt: (tilt * 180) / Math.PI, reach };
+      };
+      const beatDraw = (p: number) => {
+        const startedAt = performance.now();
+        const pose = beatPose(p);
+        renderer.render(scene, camera);
+        const ms = performance.now() - startedAt;
+        beatLog.push({ t: startedAt, p, fov: pose.fov, tilt: pose.tilt, reach: pose.reach, ms });
+        if (beatLog.length > 900) beatLog.shift();
+        (window as unknown as { __beat?: unknown }).__beat = { p, ...pose, ms };
+      };
+      const beatProgress = () =>
+        Math.min(1, Math.max(0, scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight)));
+      const startBeat = () => {
+        beatReach = camera.position.distanceTo(fitCentre);
+        document.body.classList.add("beat");
+        const draw = () => beatDraw(beatProgress());
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          beatDraw(1);
+          return;
+        }
+        window.addEventListener("scroll", draw, { passive: true });
+        window.addEventListener("resize", draw);
+        const w = window as unknown as { __beatLog?: unknown; __beatDraw?: unknown };
+        w.__beatLog = beatLog;
+        w.__beatDraw = beatDraw;
+        draw();
+      };
+
       const slider = document.getElementById("view") as HTMLInputElement;
       const sliderVal = document.getElementById("view-val")!;
       slider.addEventListener("input", () => {
