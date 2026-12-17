@@ -3693,16 +3693,75 @@
        * authored beat continues from its own first frame. Nothing downstream of the seam is
        * changed except its scroll position.
        */
-      const EST = {
-        // MEMS-40's ruled establishing pose (handoffs/MEMS-40/pose.json at 94bfa67d): azimuth
-        // 95.237 deg, elevation 69.377 deg, polar 20.623 deg, reach 2823.70 m, roll -3.60 deg,
-        // lens pinned at 25. Not fitted by eye, and not to be re-fitted by eye.
-        pos: new THREE.Vector3(-1501.32, 2642.74, 1056.82),
-        target: new THREE.Vector3(-1410.55, 0, 66.4),
-        roll: (-3.6 * Math.PI) / 180,
+      /**
+       * Two members of the establishing pose, both from Carter's own alignment in the overlay.
+       *
+       * He pasted a camera position, a pivot 866 m up, and the polar terms of that pair. A pivot
+       * in the sky is not a target: the parallax dollies about it and the whole city swings, so
+       * both members below take their target off his own view ray where it meets the ground.
+       *
+       *   a — his pose exactly: his position, his view direction (roll 0, lens 25). Only the
+       *       pivot moves from the sky to the ground, so the frame is identical to his alignment.
+       *   b — the still's tilt: the ring's centre on the axis, his azimuth, the still's 69.377°
+       *       elevation, and the reach solved so our 119 m rim projects at the still's 95.14 px
+       *       minor radius. With the elevation that implies, the minor/major ratio is sin(69.377)
+       *       = 0.9359, the still's own 0.936.
+       */
+      const EST_CARTER = {
+        pos: new THREE.Vector3(-1437.965354, 3052.710784, 278.789916),
+        pivot: new THREE.Vector3(-1438.133318, 866.398001, 123.747976),
         fov: 25
       };
+      const EST_RING = { cx: -1422.14, cz: 72.15, r: 119, stillElevation: 69.377, stillMinorPx: 95.14, stillMajorPx: 101.65 };
+      // The still's ring is 101.65 / 95.14 px in a 1920x1080 frame. Every pixel comparison is
+      // normalised to that frame's height: 95.14 px there is 8.81 % of the height, which is
+      // 79.28 px in a 900-high viewport. A px number without its viewport is not a measurement.
+      const EST_PX_H = 1080;
+      const estGround = (pos: THREE.Vector3, toward: THREE.Vector3) => {
+        const d = toward.clone().sub(pos);
+        return pos.clone().addScaledVector(d, -pos.y / d.y);
+      };
+      // B is the shot: the still's tilt, solved so our rim lands on the still's 101.65 / 95.14 px.
+      // A is Carter's own hand alignment, kept as a member behind `?estpose=a` — a good plan view,
+      // not this shot.
+      const EST_MEMBER = (new URLSearchParams(location.search).get("estpose") ?? "b").toLowerCase() === "a" ? "a" : "b";
+      const estFocal = () => EST_PX_H / 2 / Math.tan((EST_CARTER.fov * Math.PI) / 360);
+      const EST_A_TARGET = estGround(EST_CARTER.pos, EST_CARTER.pivot);
+      const EST_AZ = (() => {
+        const a = (Math.atan2(EST_CARTER.pos.z - EST_A_TARGET.z, EST_CARTER.pos.x - EST_A_TARGET.x) * 180) / Math.PI;
+        return a < 0 ? a + 360 : a;
+      })();
+      const EST_B = (() => {
+        const e = (EST_RING.stillElevation * Math.PI) / 180;
+        const az = (EST_AZ * Math.PI) / 180;
+        const reach = (estFocal() * EST_RING.r * Math.sin(e)) / EST_RING.stillMinorPx;
+        const target = new THREE.Vector3(EST_RING.cx, 0, EST_RING.cz);
+        return {
+          reach,
+          target,
+          pos: new THREE.Vector3(
+            target.x + reach * Math.cos(e) * Math.cos(az),
+            reach * Math.sin(e),
+            target.z + reach * Math.cos(e) * Math.sin(az)
+          )
+        };
+      })();
+      const EST =
+        EST_MEMBER === "b"
+          ? { pos: EST_B.pos, target: EST_B.target, roll: 0, fov: EST_CARTER.fov }
+          : { pos: EST_CARTER.pos.clone(), target: EST_A_TARGET.clone(), roll: 0, fov: EST_CARTER.fov };
       const EST_REACH = EST.pos.distanceTo(EST.target);
+      (window as unknown as { __est?: unknown }).__est = {
+        member: EST_MEMBER,
+        pos: EST.pos.toArray().map((v) => +v.toFixed(6)),
+        target: EST.target.toArray().map((v) => +v.toFixed(6)),
+        reach: +EST_REACH.toFixed(6),
+        azimuth: +EST_AZ.toFixed(6),
+        elevation: +((Math.asin((EST.pos.y - EST.target.y) / EST_REACH) * 180) / Math.PI).toFixed(6),
+        fov: EST.fov,
+        ground: EST_A_TARGET.toArray().map((v) => +v.toFixed(6)),
+        b: { pos: EST_B.pos.toArray().map((v) => +v.toFixed(6)), target: EST_B.target.toArray().map((v) => +v.toFixed(6)), reach: +EST_B.reach.toFixed(6) }
+      };
       const EST_SPAN = (() => {
         const raw = Number(new URLSearchParams(location.search).get("est"));
         return Number.isFinite(raw) && raw >= 0.02 && raw <= 0.5 ? raw : 0.14;
