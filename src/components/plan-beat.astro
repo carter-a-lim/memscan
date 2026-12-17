@@ -330,6 +330,12 @@
       const LIGHT_NCZ = (new URLSearchParams(location.search).get("light") ?? "ncz") !== "base";
       // The night register: the mass loses its sun and is lit off the street plane instead.
       const NIGHT = new URLSearchParams(location.search).get("night") === "1";
+      // The kerb mask has two numbers and both are measured, not chosen: the distance at
+      // which the bounce reads as nothing, and the floor the ground between blocks keeps so
+      // the mass still has a silhouette. Defaults are the measured frame; ?kerb and
+      // ?kerbFloor exist so the next pass can sweep them without a rebuild.
+      const KERB_M = Number(new URLSearchParams(location.search).get("kerb") ?? 16);
+      const KERB_FLOOR = Number(new URLSearchParams(location.search).get("kerbFloor") ?? 0.92);
       const EDGE_K = (() => {
         const val = new URLSearchParams(location.search).get("edge");
         // A bare load has no ?edge at all, and Number(null) is 0 — which silently turned the
@@ -1221,6 +1227,13 @@
             uM: { value: new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1) },
             uMOn: { value: 0 },
             uMUvX: { value: new THREE.Vector4(0, 0, 1, 1) },
+            // Nearest road, rasterised once from the road sheet itself: 0 on asphalt,
+            // 1 at the far end of the falloff. Built by buildRoadField before the first draw.
+            uRoadF: { value: new THREE.DataTexture(new Uint8Array([0]), 1, 1) },
+            // Kerb falloff: metres of road distance at which the bounce is gone, and the
+            // fraction of it the ground between the blocks keeps so the mass keeps its shape.
+            uKerbM: { value: KERB_M },
+            uKerbFloor: { value: KERB_FLOOR },
             // Our street windows were authored against the old exposure; this keeps their
             // magnitude on the new scale (the tanh/1e-5 guard lives in the shader).
             uWin: { value: 3.2 }
@@ -1320,6 +1333,9 @@
             "in vec2 vMUv;",
             "uniform vec3 uLight;",
             "uniform sampler2D uM;",
+            "uniform sampler2D uRoadF;",
+            "uniform float uKerbM;",
+            "uniform float uKerbFloor;",
             "uniform float uMOn;",
             "uniform float uExposure;",
             "uniform vec3 uSun;",
@@ -1406,7 +1422,14 @@
             // it the mass became a hole: the still keeps its buildings as dark masses you can
             // read the shape of. A sky bounce on up-facing normals restores the silhouette
             // without putting sodium back on the plaza.
-            "      c += albedo * uSkyCol * uSkyGain * smoothstep(0.15, 0.85, n.y);",
+            // The bounce is the same street light one surface down, so it is masked by how far
+            // the surface is from a road: asphalt and the first metres of kerb keep it, the
+            // ground between the blocks goes black instead of reading as a pale sheet across
+            // the whole frame. Their `_m` cannot stand in for this - it is a district tone map
+            // and sits near 1 over this beat, so a mask driven by it measures as a no-op.
+            "      float rd = texture(uRoadF, clamp(vMUv, 0.0, 1.0)).r * 40.0;",
+            "      float kerb = 1.0 - smoothstep(0.0, uKerbM, rd);",
+            "      c += albedo * uSkyCol * uSkyGain * smoothstep(0.15, 0.85, n.y) * mix(1.0, mix(uKerbFloor, 1.0, kerb), uMOn);",
             "    }",
             // The edge is per-face, not a normal derivative: a flat-shaded box has
             // no normal variation inside a face, so fwidth(n) was zero everywhere
@@ -1555,6 +1578,122 @@
       const total = FILES.length + LATE_FILES.length + new Set(LANDMARK_META.map((m) => m.file)).size;
 
       const massMaterials: THREE.RawShaderMaterial[] = [];
+
+      // The still's ground is not a surface. It is black between the blocks and lit only
+      // where a street runs, and the pale sheet this frame carried was the sky bounce landing
+      // on every roof and plaza at once. The road sheet is already in the scene, so its own
+      // triangles give the network: nearest road is rasterised into a cell grid over the
+      // beat's district, a chamfer pass turns coverage into distance, and the mass samples it
+      // through the uv its district map already uses. One texture read, no extra draw.
+      const RF_N = 1024;
+      const RF_FAR_M = 40;
+
+      const buildRoadField = () => {
+        const t0 = performance.now();
+        const meta = metaOf(DDS_DISTRICT);
+        const ox = meta.transMin[0] + meta.offset[0];
+        const oy = meta.transMin[1] + meta.offset[1];
+        const sx = meta.transMax[0] - meta.transMin[0];
+        const sy = meta.transMax[1] - meta.transMin[1];
+        const cellM = (sx + sy) / (2 * RF_N);
+        const cov = new Uint8Array(RF_N * RF_N);
+        const v = new THREE.Vector3();
+        const p0 = [0, 0];
+        const p1 = [0, 0];
+        const p2 = [0, 0];
+        let tris = 0;
+        let roadMeshes = 0;
+        scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh || mesh.material !== matRoads) return;
+          const pos = mesh.geometry.getAttribute('position');
+          if (!pos) return;
+          roadMeshes += 1;
+          const idx = mesh.geometry.index;
+          const count = idx ? idx.count : pos.count;
+          mesh.updateWorldMatrix(true, false);
+          const mw = mesh.matrixWorld;
+          const at = (k: number, out: number[]) => {
+            v.fromBufferAttribute(pos, idx ? idx.getX(k) : k).applyMatrix4(mw);
+            out[0] = ((v.x - ox) / sx) * RF_N;
+            out[1] = ((-v.z - oy) / sy) * RF_N;
+          };
+          for (let i = 0; i + 2 < count; i += 3) {
+            tris += 1;
+            at(i, p0); at(i + 1, p1); at(i + 2, p2);
+            const det = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
+            if (Math.abs(det) < 1e-9) continue;
+            const minX = Math.max(0, Math.floor(Math.min(p0[0], p1[0], p2[0])));
+            const maxX = Math.min(RF_N - 1, Math.ceil(Math.max(p0[0], p1[0], p2[0])));
+            const minY = Math.max(0, Math.floor(Math.min(p0[1], p1[1], p2[1])));
+            const maxY = Math.min(RF_N - 1, Math.ceil(Math.max(p0[1], p1[1], p2[1])));
+            if (minX > maxX || minY > maxY) continue;
+            for (let y = minY; y <= maxY; y += 1) {
+              const py = y + 0.5;
+              for (let x = minX; x <= maxX; x += 1) {
+                const px = x + 0.5;
+                const w0 = ((p1[0] - px) * (p2[1] - py) - (p2[0] - px) * (p1[1] - py)) / det;
+                const w1 = ((p2[0] - px) * (p0[1] - py) - (p0[0] - px) * (p2[1] - py)) / det;
+                if (w0 < 0 || w1 < 0 || w0 + w1 > 1) continue;
+                cov[y * RF_N + x] = 1;
+              }
+            }
+          }
+        });
+        const dist = new Float32Array(RF_N * RF_N);
+        let hits = 0;
+        for (let i = 0; i < dist.length; i += 1) {
+          dist[i] = cov[i] ? 0 : 1e6;
+          if (cov[i]) hits += 1;
+        }
+        const D1 = 1;
+        const D2 = Math.SQRT2;
+        for (let y = 0; y < RF_N; y += 1) {
+          for (let x = 0; x < RF_N; x += 1) {
+            const i = y * RF_N + x;
+            let d = dist[i];
+            if (d === 0) continue;
+            if (x > 0) d = Math.min(d, dist[i - 1] + D1);
+            if (y > 0) {
+              d = Math.min(d, dist[i - RF_N] + D1);
+              if (x > 0) d = Math.min(d, dist[i - RF_N - 1] + D2);
+              if (x < RF_N - 1) d = Math.min(d, dist[i - RF_N + 1] + D2);
+            }
+            dist[i] = d;
+          }
+        }
+        for (let y = RF_N - 1; y >= 0; y -= 1) {
+          for (let x = RF_N - 1; x >= 0; x -= 1) {
+            const i = y * RF_N + x;
+            let d = dist[i];
+            if (d === 0) continue;
+            if (x < RF_N - 1) d = Math.min(d, dist[i + 1] + D1);
+            if (y < RF_N - 1) {
+              d = Math.min(d, dist[i + RF_N] + D1);
+              if (x < RF_N - 1) d = Math.min(d, dist[i + RF_N + 1] + D2);
+              if (x > 0) d = Math.min(d, dist[i + RF_N - 1] + D2);
+            }
+            dist[i] = d;
+          }
+        }
+        const px = new Uint8Array(RF_N * RF_N);
+        let far = 0;
+        for (let i = 0; i < px.length; i += 1) {
+          const m = (dist[i] * cellM) / RF_FAR_M;
+          px[i] = m >= 1 ? 255 : Math.round(m * 255);
+          if (px[i] === 255) far += 1;
+        }
+        const tex = new THREE.DataTexture(px, RF_N, RF_N, THREE.RedFormat, THREE.UnsignedByteType);
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = false;
+        tex.needsUpdate = true;
+        for (const mm of massMaterials) mm.uniforms.uRoadF.value = tex;
+        (window as unknown as { __roadField?: unknown }).__roadField = {
+          cell: +cellM.toFixed(2), tris, roadMeshes, hits, farPct: +((far / px.length) * 100).toFixed(1),
+          ms: +(performance.now() - t0).toFixed(1)
+        };
+      };
       /**
        * Every mass table's GPU payload, kept so the establishing pose can rewrite it: the
        * instances that pose keeps are packed to the front of the same data texture and the
@@ -2720,6 +2859,7 @@
         fit();
         await addLandmarks();
         await addMass();
+        buildRoadField();
         proveLanding();
         measureBytes();
         if (BEAT) startBeat();
