@@ -3693,16 +3693,39 @@
        * authored beat continues from its own first frame. Nothing downstream of the seam is
        * changed except its scroll position.
        */
-      const EST = {
+      const EST_SHEET = {
         // MEMS-40's ruled establishing pose (handoffs/MEMS-40/pose.json at 94bfa67d): azimuth
         // 95.237 deg, elevation 69.377 deg, polar 20.623 deg, reach 2823.70 m, roll -3.60 deg,
         // lens pinned at 25. Not fitted by eye, and not to be re-fitted by eye.
         pos: new THREE.Vector3(-1501.32, 2642.74, 1056.82),
         target: new THREE.Vector3(-1410.55, 0, 66.4),
+        reach: 2823.7,
         roll: (-3.6 * Math.PI) / 180,
         fov: 25
       };
-      const EST_REACH = EST.pos.distanceTo(EST.target);
+      /**
+       * The fov/reach family, measured off the sheet: 18 deg -> 3952 m, 25 -> 2824, 40 -> 1720,
+       * 50 -> 1343, with the ring's centre inside 1.24 px across all four. Distance is therefore
+       * bought with the lens and never with the ring: a member is the sheet's own offset scaled
+       * along its own sight line, keeping the target, azimuth, elevation and roll, so the plate
+       * lands at the same place and the same size in every member and only the compression and
+       * the amount of city around it change. `?estfov=18` selects the long-lens member.
+       */
+      const EST_FOV = (() => {
+        const raw = Number(new URLSearchParams(location.search).get("estfov"));
+        return raw === 18 ? 18 : 25;
+      })();
+      const EST_REACH = EST_FOV === 18 ? 3952 : 2823.7;
+      const EST = {
+        pos: EST_SHEET.pos
+          .clone()
+          .sub(EST_SHEET.target)
+          .multiplyScalar(EST_REACH / EST_SHEET.reach)
+          .add(EST_SHEET.target),
+        target: EST_SHEET.target,
+        roll: EST_SHEET.roll,
+        fov: EST_FOV
+      };
       const EST_SPAN = (() => {
         const raw = Number(new URLSearchParams(location.search).get("est"));
         return Number.isFinite(raw) && raw >= 0.02 && raw <= 0.5 ? raw : 0.14;
