@@ -86,7 +86,11 @@
       const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: "high-performance" });
       renderer.setPixelRatio(1);
       renderer.setSize(Math.max(1, stage.clientWidth), Math.max(1, stage.clientHeight));
-      renderer.setClearColor(0x101a26, 1);
+      // One exposure value for the whole frame, so the mass and their ground rise together.
+      const EXPOSURE = 1.0;
+      const GROW_MAX_M = 4.5;
+
+      renderer.setClearColor(new THREE.Color(0x0a1119).multiplyScalar(EXPOSURE), 1);
       stage.appendChild(renderer.domElement);
 
       const scene = new THREE.Scene();
@@ -126,6 +130,86 @@
         const h = Math.ceil((ROWS.length * 2) / TEX_W);
         const data = new Float32Array(TEX_W * h * 4);
         const centres: Array<[number, number]> = [];
+        // How enclosed each box is, before anything is drawn: neighbours within ~45 m.
+        // Their board darkens the mass at a street edge and keeps block interiors pale,
+        // which is a property of the block, not of the individual box.
+        const cell = 30;
+        const occupancy = new Map<string, number>();
+        const bucket = (x: number, z: number) => `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
+        for (const row of ROWS) {
+          const poly = row[2];
+          let mx = 0;
+          let mz = 0;
+          for (const [x, z] of poly) {
+            mx += x;
+            mz += z;
+          }
+          const k = bucket(mx / poly.length, mz / poly.length);
+          occupancy.set(k, (occupancy.get(k) ?? 0) + 1);
+        }
+        // Half-axes of each box, so a gap can be measured whole rather than centre to centre.
+        const half: Array<[number, number]> = ROWS.map((row) => {
+          const poly = row[2];
+          let minX = Infinity;
+          let maxX = -Infinity;
+          let minZ = Infinity;
+          let maxZ = -Infinity;
+          for (const [x, z] of poly) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (z < minZ) minZ = z;
+            if (z > maxZ) maxZ = z;
+          }
+          return [(maxX - minX) / 2, (maxZ - minZ) / 2];
+        });
+        const boxCentres: Array<[number, number]> = ROWS.map((row) => {
+          const poly = row[2];
+          let mx = 0;
+          let mz = 0;
+          for (const [x, z] of poly) {
+            mx += x;
+            mz += z;
+          }
+          return [mx / poly.length, mz / poly.length];
+        });
+        const nearCell = 40;
+        const nearGrid = new Map<string, number[]>();
+        boxCentres.forEach(([x, z], i) => {
+          const k = `${Math.floor(x / nearCell)},${Math.floor(z / nearCell)}`;
+          const b = nearGrid.get(k);
+          if (b) b.push(i);
+          else nearGrid.set(k, [i]);
+        });
+        const growOf = (i: number) => {
+          const [x, z] = boxCentres[i];
+          const gx = Math.floor(x / nearCell);
+          const gz = Math.floor(z / nearCell);
+          let best = Infinity;
+          for (let a = -1; a <= 1; a += 1) {
+            for (let b = -1; b <= 1; b += 1) {
+              for (const j of nearGrid.get(`${gx + a},${gz + b}`) ?? []) {
+                if (j === i) continue;
+                const dx = boxCentres[j][0] - x;
+                const dz = boxCentres[j][1] - z;
+                const gap = Math.hypot(dx, dz) - half[i][0] - half[j][0];
+                if (gap < best) best = gap;
+              }
+            }
+          }
+          if (!Number.isFinite(best)) return 0;
+          return Math.min(GROW_MAX_M, Math.max(0, best * 0.5 + 0.3));
+        };
+
+        const interiorOf = (x: number, z: number) => {
+          let n = 0;
+          const gx = Math.floor(x / cell);
+          const gz = Math.floor(z / cell);
+          for (let i = -1; i <= 1; i += 1) {
+            for (let j = -1; j <= 1; j += 1) n += occupancy.get(`${gx + i},${gz + j}`) ?? 0;
+          }
+          return Math.min(1, n / 10);
+        };
+
         ROWS.forEach((row, i) => {
           const poly = row[2];
           let cx = 0;
@@ -165,6 +249,8 @@
           data[a + 2] = (maxX - minX) / 2 / REG.scale;
           data[a + 3] = (maxZ - minZ) / 2 / REG.scale;
           data[a + 4] = Math.max(2, row[1]);
+          data[a + 6] = interiorOf(cx, cz);
+          data[a + 7] = growOf(i);
           data[a + 5] = yaw + REG_TH;
           centres.push([tx, tz]);
         });
@@ -187,6 +273,8 @@
           uniforms: {
             uData: { value: tex },
             uW: { value: TEX_W },
+            uGrow: { value: 0 },
+            uExposure: { value: 1.0 },
             uLight: { value: new THREE.Vector3(-0.45, 0.78, 0.44) }
           },
           vertexShader: [
@@ -198,8 +286,10 @@
             "uniform mat4 projectionMatrix;",
             "uniform sampler2D uData;",
             "uniform int uW;",
+            "uniform float uGrow;",
             "out vec3 vN;",
             "out float vH;",
+            "out float vInterior;",
             "void main() {",
             "  int i = gl_InstanceID * 2;",
             "  vec4 A = texelFetch(uData, ivec2(i % uW, i / uW), 0);",
@@ -207,12 +297,13 @@
             "  float ca = cos(B.y);",
             "  float sa = sin(B.y);",
             "  vec3 p = position;",
-            "  p.x *= A.z * 2.0;",
-            "  p.z *= A.w * 2.0;",
+            "  p.x *= A.z * 2.0 + B.w;",
+            "  p.z *= A.w * 2.0 + B.w;",
             "  vec2 r = vec2(p.x * ca - p.z * sa, p.x * sa + p.z * ca);",
             "  p = vec3(A.x + r.x, p.y * B.x, A.y + r.y);",
             "  vN = vec3(normal.x * ca - normal.z * sa, normal.y, normal.x * sa + normal.z * ca);",
             "  vH = B.x;",
+            "  vInterior = B.z;",
             "  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);",
             "}"
           ].join("\n"),
@@ -220,16 +311,19 @@
             "precision highp float;",
             "in vec3 vN;",
             "in float vH;",
+            "in float vInterior;",
             "uniform vec3 uLight;",
+            "uniform float uExposure;",
             "out vec4 outColor;",
             "void main() {",
             "  vec3 n = normalize(vN);",
-            "  float roof = smoothstep(0.55, 0.95, n.y);",
-            "  vec3 base = mix(vec3(0.10, 0.15, 0.21), vec3(0.30, 0.40, 0.50), roof);",
+            "  float roof = smoothstep(0.45, 0.9, n.y);",
+            "  vec3 albedo = mix(vec3(0.05, 0.09, 0.12), vec3(0.20, 0.34, 0.42), roof);",
             "  float sun = max(dot(n, normalize(uLight)), 0.0);",
-            "  float k = 0.55 + 0.45 * sun;",
-            "  float ao = clamp(vH / 22.0, 0.28, 1.0);",
-            "  outColor = vec4(base * k * ao, 1.0);",
+            "  float k = mix(0.72, 0.55 + 0.45 * sun, roof);",
+            "  float ao = mix(0.62, 1.05, vInterior);",
+            "  vec3 c = albedo * k * ao * uExposure;",
+            "  outColor = vec4(min(c, vec3(1.0)), 1.0);",
             "}"
           ].join("\n")
         });
@@ -244,10 +338,11 @@
       const loader = new GLTFLoader();
       loader.setMeshoptDecoder(MeshoptDecoder);
 
-      const matGround = new THREE.MeshLambertMaterial({ color: 0x141d29 });
-      const matRoads = new THREE.MeshLambertMaterial({ color: 0x38485a, emissive: 0x0a1018 });
-      const matBorders = new THREE.MeshLambertMaterial({ color: 0x2a3846, emissive: 0x070c12 });
-      const matOther = new THREE.MeshLambertMaterial({ color: 0x1c2836 });
+      const lift = (hex: number) => new THREE.Color(hex).multiplyScalar(EXPOSURE);
+      const matGround = new THREE.MeshLambertMaterial({ color: lift(0x0c1320) });
+      const matRoads = new THREE.MeshLambertMaterial({ color: lift(0x22303e), emissive: lift(0x070d14) });
+      const matBorders = new THREE.MeshLambertMaterial({ color: lift(0x18222e), emissive: lift(0x04080c) });
+      const matOther = new THREE.MeshLambertMaterial({ color: lift(0x101a26) });
 
       const pick = (name: string) =>
         name.includes("roads_borders") ? matBorders : name.includes("roads") ? matRoads : name.includes("terrain") ? matGround : matOther;
@@ -261,6 +356,12 @@
       const total = FILES.length;
 
       const draw = () => renderer.render(scene, camera);
+      // The plan pose is Carter's authored 46 degrees. Their board tilts 64; `?tilt=64`
+      // exists to let the two be compared, never to change the beat.
+      const TILT_DEG = (() => {
+        const raw = Number(new URLSearchParams(location.search).get("tilt"));
+        return Number.isFinite(raw) && raw >= 20 && raw <= 88 ? raw : 46;
+      })();
 
       const fit = () => {
         const size = bounds.getSize(new THREE.Vector3());
@@ -272,12 +373,12 @@
         const frameSize = frameBox.getSize(new THREE.Vector3());
         const centre = frameBox.getCenter(new THREE.Vector3());
         const r = Math.min(Math.max(frameSize.x, frameSize.z) * 3, Math.max(400, viewRadius));
-        const tilt = (46 * Math.PI) / 180;
+        const tilt = (TILT_DEG * Math.PI) / 180;
         camera.position.set(centre.x + r * 0.18, centre.y + r * 1.42 * Math.cos(tilt), centre.z + r * 1.42 * Math.sin(tilt));
         camera.lookAt(centre.x, centre.y, centre.z);
         camera.far = Math.max(20000, span * 4);
         camera.updateProjectionMatrix();
-        scene.fog = new THREE.Fog(0x101a26, r * 1.9, r * 8);
+        scene.fog = new THREE.Fog(new THREE.Color(0x0a1119).multiplyScalar(EXPOSURE).getHex(), r * 1.9, r * 8);
         light.position.set(centre.x - citySize.x * 0.4, centre.y + Math.max(800, citySize.x) * 0.8, centre.z + citySize.x * 0.5);
         (window as unknown as { __plan3d: unknown }).__plan3d = {
           ...((window as unknown as { __plan3d?: object }).__plan3d ?? {}),
