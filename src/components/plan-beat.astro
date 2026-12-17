@@ -507,14 +507,18 @@
 
       const camera = new THREE.PerspectiveCamera(FOV_DEG, stage.clientWidth / Math.max(1, stage.clientHeight), 1, 20000);
 
+      // The scene lights only reach the Lambert set — roads, ground, kerbs. In the night
+      // register they come down to a trace, because a sunlit blue tarmac was what kept the
+      // ribbon blue whatever colour its emissive was: the albedo under a 3.1 sun outranks
+      // any emissive value. What is left of the ribbon is then its own hex.
       const light = LIGHT_NCZ
-        ? new THREE.DirectionalLight(new THREE.Color(SUN_RGB.x, SUN_RGB.y, SUN_RGB.z), 3.1)
-        : new THREE.DirectionalLight(0xdfe9f5, 1.9);
+        ? new THREE.DirectionalLight(new THREE.Color(SUN_RGB.x, SUN_RGB.y, SUN_RGB.z), NIGHT ? 0.25 : 3.1)
+        : new THREE.DirectionalLight(0xdfe9f5, NIGHT ? 0.18 : 1.9);
       light.position.set(-0.45, 0.9, 0.5);
       scene.add(light);
       scene.add(
         LIGHT_NCZ
-          ? new THREE.HemisphereLight(new THREE.Color(SKY_RGB.x, SKY_RGB.y, SKY_RGB.z), new THREE.Color(GND_RGB.x, GND_RGB.y, GND_RGB.z), 1.1)
+          ? new THREE.HemisphereLight(new THREE.Color(SKY_RGB.x, SKY_RGB.y, SKY_RGB.z), new THREE.Color(GND_RGB.x, GND_RGB.y, GND_RGB.z), NIGHT ? 0.12 : 1.1)
           : new THREE.AmbientLight(0x40566c, 2.2)
       );
 
@@ -936,7 +940,7 @@
             uGndCol: { value: GND_RGB.clone() },
             uNight: { value: NIGHT ? 1 : 0 },
             uUpCol: { value: new THREE.Vector3(0.72, 0.66, 1.0) },
-            uUpGain: { value: 0.06 },
+            uUpGain: { value: 0.068 },
             uUpFloor: { value: 0.004 },
             uUpTail: { value: 4.5 },
             uAmbI: { value: AMB_I },
@@ -1255,11 +1259,17 @@
       const matGround = new THREE.MeshLambertMaterial({ color: lift(0x232f3d) });
       // The road sheet is the source in the night register, so it has to emit: in the
       // reference still 66.1 % of the pixels above L* 85 are the ribbon itself.
+      // The ribbon is the palette's own cyan, #35E0E0 — the hex the Register already
+      // names for a neon line — not a blue of our own. Its kerbs carry sodium, which is
+      // what gives the still's band a warm edge instead of one flat hue.
       const matRoads = new THREE.MeshLambertMaterial({
         color: lift(0x33465a),
-        emissive: NIGHT ? new THREE.Color(0x63dbe8).multiplyScalar(EXPOSURE * 1.2) : lift(0x0a121a),
+        emissive: NIGHT ? new THREE.Color(0x2ee8c4).multiplyScalar(EXPOSURE * 2.5) : lift(0x0a121a),
       });
-      const matBorders = new THREE.MeshLambertMaterial({ color: lift(0x25334a), emissive: lift(0x060b10) });
+      const matBorders = new THREE.MeshLambertMaterial({
+        color: lift(0x25334a),
+        emissive: NIGHT ? new THREE.Color(0xffc24a).multiplyScalar(EXPOSURE * 0.45) : lift(0x060b10),
+      });
       const matOther = new THREE.MeshLambertMaterial({ color: lift(0x101a26) });
 
       const pick = (name: string) =>
