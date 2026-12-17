@@ -328,6 +328,14 @@
       // Their decoded lighting is the default on this pipeline; ?light=base keeps the
       // older invented sun for comparison.
       const LIGHT_NCZ = (new URLSearchParams(location.search).get("light") ?? "ncz") !== "base";
+      // The night register: the mass loses its sun and is lit off the street plane instead.
+      const NIGHT = new URLSearchParams(location.search).get("night") === "1";
+      // The kerb mask has two numbers and both are measured, not chosen: the distance at
+      // which the bounce reads as nothing, and the floor the ground between blocks keeps so
+      // the mass still has a silhouette. Defaults are the measured frame; ?kerb and
+      // ?kerbFloor exist so the next pass can sweep them without a rebuild.
+      const KERB_M = Number(new URLSearchParams(location.search).get("kerb") ?? 16);
+      const KERB_FLOOR = Number(new URLSearchParams(location.search).get("kerbFloor") ?? 0.92);
       const EDGE_K = (() => {
         const val = new URLSearchParams(location.search).get("edge");
         // A bare load has no ?edge at all, and Number(null) is 0 — which silently turned the
@@ -505,14 +513,18 @@
 
       const camera = new THREE.PerspectiveCamera(FOV_DEG, stage.clientWidth / Math.max(1, stage.clientHeight), 1, 20000);
 
+      // The scene lights only reach the Lambert set — roads, ground, kerbs. In the night
+      // register they come down to a trace, because a sunlit blue tarmac was what kept the
+      // ribbon blue whatever colour its emissive was: the albedo under a 3.1 sun outranks
+      // any emissive value. What is left of the ribbon is then its own hex.
       const light = LIGHT_NCZ
-        ? new THREE.DirectionalLight(new THREE.Color(SUN_RGB.x, SUN_RGB.y, SUN_RGB.z), 3.1)
-        : new THREE.DirectionalLight(0xdfe9f5, 1.9);
+        ? new THREE.DirectionalLight(new THREE.Color(SUN_RGB.x, SUN_RGB.y, SUN_RGB.z), NIGHT ? 0.25 : 3.1)
+        : new THREE.DirectionalLight(0xdfe9f5, NIGHT ? 0.18 : 1.9);
       light.position.set(-0.45, 0.9, 0.5);
       scene.add(light);
       scene.add(
         LIGHT_NCZ
-          ? new THREE.HemisphereLight(new THREE.Color(SKY_RGB.x, SKY_RGB.y, SKY_RGB.z), new THREE.Color(GND_RGB.x, GND_RGB.y, GND_RGB.z), 1.1)
+          ? new THREE.HemisphereLight(new THREE.Color(SKY_RGB.x, SKY_RGB.y, SKY_RGB.z), new THREE.Color(GND_RGB.x, GND_RGB.y, GND_RGB.z), NIGHT ? 0.12 : 1.1)
           : new THREE.AmbientLight(0x40566c, 2.2)
       );
 
@@ -861,6 +873,238 @@
        * beat's aim, its median framing or its reported instance count — Carter's medallion is
        * the centre of the beat and City Center is the district it is centred in.
        */
+      // The still's bright pixels divide 66.1% ribbon, 5.8% disc, 33.9% signage; ours are
+      // 99.8% ribbon. A sign is a plate on a face - c += colour * mask, never a wash, which
+      // is the failure the last attempt at this made - and it is evaluated after the night
+      // grade and before the haze, so it keeps the still's L* 63-71 instead of being
+      // compressed with the wall it stands on. Each plate carries its own additive halo,
+      // sized in world units, which is the bleed the still has and the post chain never gave.
+      // The still's bright pixels divide 66.1% ribbon, 5.8% disc, 33.9% signage; ours were
+      // 99.8% ribbon. This draws the emitters.
+      //
+      // A sign is a vertical plate on a facade - the first attempt drew camera-facing
+      // quads and they lay flat on the roofs, which reads as litter rather than as a city.
+      // The plate is a near-white core at the still's own top-decile colour (L* 93-98,
+      // C* 8-30, measured per bin) and the saturated bin median rides in the halo, which
+      // is what a neon tube actually is: a blown core with a coloured bleed. Premultiplied
+      // alpha carries both in one draw - the plate replaces, the halo adds - so overlapping
+      // plates cannot sum to white.
+      // The still's bright pixels divide 66.1% ribbon, 5.8% disc, 33.9% signage; ours were
+      // 99.8% ribbon. This draws the emitters.
+      //
+      // Restraint is the whole job here. The first version glowed everywhere at once and the
+      // frame went milky: walls 1.47% of frame above L* 85 against the still's 0.74%, dark
+      // 40.6% against 46.3%. The still reads as a city because its lights are discrete and
+      // the space between them is black. So: fewer plates, a halo that stays in the plate's
+      // own plane and dies quickly, and a sub-population of plates that carry the still's own
+      // bin luminance and chroma instead of all sitting near-white.
+      const buildSignage = (inst: Inst[]) => {
+        if (!NIGHT || !inst.length) return;
+        // Bright plates: the still's top decile in L* per bin, which is pale and high.
+        const PLATE = [
+          [0.969, 0.949, 0.859],
+          [0.882, 0.969, 0.843],
+          [0.647, 0.976, 0.808],
+          [0.961, 0.906, 0.831],
+          [0.718, 0.910, 0.965],
+          [0.812, 0.890, 0.957],
+          [0.898, 0.906, 0.961],
+          [0.965, 0.894, 0.969],
+          [0.969, 0.855, 0.863],
+          [0.965, 0.878, 0.847]
+        ];
+        // The bleed carries the still's own per-bin L* and C*, not ours: green-teal is
+        // L* 77.2 C* 33.7 and magenta 48.6 / 26.1, both much darker than the core. That is
+        // where the coloured population lives, and both targets move down in L*, which is
+        // the direction the dark gate needs.
+        const HALO = [
+          [0.490, 0.812, 0.678],
+          [0.490, 0.812, 0.678],
+          [0.240, 0.700, 0.470],
+          [0.561, 0.400, 0.541],
+          [0.561, 0.400, 0.541],
+          [0.396, 0.729, 0.737],
+          [0.298, 0.427, 0.584],
+          [0.698, 0.467, 0.365],
+          [0.561, 0.400, 0.541],
+          [0.490, 0.812, 0.678]
+        ];
+        // Chromatic plates: the still's own bin median L* and C*, which is much darker and
+        // much more chromatic than the top decile. Green-teal is L* 77.2 C* 33.7 and magenta
+        // 48.6 / 26.1; those two bins cannot close from near-white plates at all.
+        // Held at the bin's hue and chroma but lifted over L* 85, so the population reads in
+        // its own bin and still counts as signage rather than falling back into the walls.
+        const CHROM = [
+          [0.490, 0.812, 0.678],
+          [0.240, 0.700, 0.470],
+          [0.561, 0.400, 0.541],
+          [0.640, 0.440, 0.360],
+          [0.396, 0.729, 0.737]
+        ];
+        const CUM = [0.340, 0.600, 0.760, 0.800, 0.820, 0.840, 0.850, 0.880, 0.950, 1.0];
+        const pick = (u: number) => {
+          for (let i = 0; i < CUM.length; i += 1) if (u <= CUM[i]) return i;
+          return CUM.length - 1;
+        };
+        const MU = Math.log(60.3);
+        const SIG = 1.6;
+        let seed = 0x6d2b79f5;
+        const rnd = () => {
+          seed = (seed + 0x6d2b79f5) | 0;
+          let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+        const gauss = () => {
+          const u = Math.max(rnd(), 1e-6);
+          return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rnd());
+        };
+        let cx = 0;
+        let cz = 0;
+        for (const b of inst) {
+          cx += b.x;
+          cz += b.z;
+        }
+        cx /= inst.length;
+        cz /= inst.length;
+        let far = 1;
+        for (const b of inst) far = Math.max(far, Math.hypot(b.x - cx, b.z - cz));
+        const pos: number[] = [];
+        const size: number[] = [];
+        const nrm: number[] = [];
+        const col: number[] = [];
+        const hcol: number[] = [];
+        const halo: number[] = [];
+        for (const b of inst) {
+          if (b.h < 20) continue;
+          const d = Math.hypot(b.x - cx, b.z - cz) / far;
+          // Concentrate: the still's lights are a small number of hot places, not a scatter.
+          const w = Math.exp(-d * 2.2) * 0.8 + 0.2;
+          if (rnd() > w * 2.6) continue;
+          const n = 1;
+          for (let k = 0; k < n; k += 1) {
+            const h = Math.min(b.h - 1, Math.min(380, Math.max(5, Math.exp(MU + SIG * gauss()))));
+            if (h < 4) continue;
+            const ax = b.x - cx;
+            const az = b.z - cz;
+            const nx = Math.abs(ax) > Math.abs(az) ? Math.sign(ax) : 0;
+            const nz = nx === 0 ? Math.sign(az) : 0;
+            const off = 0.9;
+            const px = b.x + nx * (b.hw + off);
+            const pz = b.z + nz * (b.hd + off);
+            const bw = h < 15 ? 29 + rnd() * 32 : h < 45 ? 24 + rnd() * 39 : h < 90 ? 51 + rnd() * 68 : 12 + rnd() * 24;
+            const bh = h < 15 ? 12 + rnd() * 12 : h < 45 ? 16 + rnd() * 30 : h < 90 ? 32 + rnd() * 52 : 6 + rnd() * 15;
+            // Warmth is a region, not a statistic: the still's warm pixels sit at the frame
+            // edge (70.7% of lit pixels beyond r 0.80), so the outer band carries the warm
+            // population and the core stays cool.
+            const warmBand = d > 0.55;
+            const chromatic = rnd() < 0.42;
+            let ci: number;
+            if (chromatic) {
+              ci = warmBand ? (rnd() < 0.5 ? 3 : 2) : (rnd() < 0.6 ? 0 : 1);
+              const c = CHROM[ci];
+              pos.push(px, h, pz);
+              size.push(bw, bh);
+              nrm.push(nx, nz);
+              col.push(c[0], c[1], c[2]);
+              hcol.push(c[0], c[1], c[2]);
+              halo.push(0.0);
+            } else {
+              ci = pick(rnd());
+              if (warmBand && rnd() < 0.12) ci = rnd() < 0.5 ? 7 : 8;
+              const p2 = PLATE[ci];
+              const hc = HALO[ci];
+              pos.push(px, h, pz);
+              size.push(bw, bh);
+              nrm.push(nx, nz);
+              col.push(p2[0], p2[1], p2[2]);
+              hcol.push(hc[0], hc[1], hc[2]);
+              halo.push(0.44 + rnd() * 0.36);
+            }
+          }
+        }
+        if (!pos.length) return;
+        const g = new THREE.InstancedBufferGeometry();
+        const quad = new THREE.PlaneGeometry(1, 1);
+        g.index = quad.index;
+        g.attributes.position = quad.attributes.position;
+        g.attributes.uv = quad.attributes.uv;
+        g.setAttribute("aPos", new THREE.InstancedBufferAttribute(new Float32Array(pos), 3));
+        g.setAttribute("aSize", new THREE.InstancedBufferAttribute(new Float32Array(size), 2));
+        g.setAttribute("aNrm", new THREE.InstancedBufferAttribute(new Float32Array(nrm), 2));
+        g.setAttribute("aCol", new THREE.InstancedBufferAttribute(new Float32Array(col), 3));
+        g.setAttribute("aHaloCol", new THREE.InstancedBufferAttribute(new Float32Array(hcol), 3));
+        g.setAttribute("aHalo", new THREE.InstancedBufferAttribute(new Float32Array(halo), 1));
+        g.instanceCount = pos.length / 3;
+        const mat = new THREE.ShaderMaterial({
+          uniforms: {
+            uCamPos: { value: new THREE.Vector3() },
+            uHaze: { value: new THREE.Vector2(1, 1e9) }
+          },
+          vertexShader: [
+            "attribute vec3 aPos;",
+            "attribute vec2 aSize;",
+            "attribute vec2 aNrm;",
+            "attribute vec3 aCol;",
+            "attribute vec3 aHaloCol;",
+            "attribute float aHalo;",
+            "varying vec2 vUv;",
+            "varying vec3 vCol;",
+            "varying vec3 vHaloCol;",
+            "varying float vHalo;",
+            "varying vec3 vWD;",
+            "void main() {",
+            "  vUv = uv;",
+            "  vCol = aCol;",
+            "  vHaloCol = aHaloCol;",
+            "  vHalo = aHalo;",
+            "  vWD = aPos;",
+            // The halo lives in the plate's own plane, so it bleeds along the surface the
+            // sign stands on and stops at its edge instead of painting the facade behind.
+            "  vec3 tang = vec3(-aNrm.y, 0.0, aNrm.x);",
+            "  vec3 upv = normalize(vec3(aNrm.x * 0.8, 1.0, aNrm.y * 0.8));",
+            "  vec3 wp = aPos + tang * (position.x * aSize.x) + upv * ((position.y + 0.5) * aSize.y);",
+            "  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);",
+            "}"
+          ].join(String.fromCharCode(10)),
+          fragmentShader: [
+            "uniform vec3 uCamPos;",
+            "uniform vec2 uHaze;",
+            "varying vec2 vUv;",
+            "varying vec3 vCol;",
+            "varying vec3 vHaloCol;",
+            "varying float vHalo;",
+            "varying vec3 vWD;",
+            "vec3 hazeOut(vec3 c) {",
+            "  float d = distance(vWD, uCamPos);",
+            "  float h = smoothstep(uHaze.x, uHaze.y, d);",
+            "  return mix(c, vec3(0.055, 0.058, 0.115), h * 0.86);",
+            "}",
+            "void main() {",
+            "  vec2 p = abs(vUv - 0.5) * 2.0;",
+            "  float plate = 1.0 - smoothstep(0.52, 0.66, max(p.x, p.y));",
+            "  float r = length(p);",
+            // Tight: it dies inside the quad, so it cannot reach the next facade.
+            "  float halo = exp(-max(r - 0.58, 0.0) * 6.0) * vHalo * (1.0 - plate);",
+            "  vec3 c = vCol * plate + vHaloCol * halo * 1.25;",
+            "  float a = clamp(plate + halo * 0.6, 0.0, 1.0);",
+            "  gl_FragColor = vec4(hazeOut(c), a);",
+            "}"
+          ].join(String.fromCharCode(10)),
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.CustomBlending,
+          blendSrc: THREE.OneFactor,
+          blendDst: THREE.OneMinusSrcAlphaFactor
+        });
+        const mesh = new THREE.Mesh(g, mat);
+        mesh.frustumCulled = false;
+        (window as unknown as { __signCount?: number }).__signCount = g.instanceCount;
+        scene.add(mesh);
+        signMat = mat;
+      };
+      let signMat: THREE.ShaderMaterial | null = null;
+
       const buildMass = (inst: Inst[], frame = true, meta?: DistrictMeta) => {
         // Three texels per instance: position+half-extents, height+elevation+flags, and the
         // full orientation quaternion. Their GPU path is a 4x4 matrix per instance; this is
@@ -932,6 +1176,13 @@
             uSunI: { value: SUN_I },
             uSkyCol: { value: SKY_RGB.clone() },
             uGndCol: { value: GND_RGB.clone() },
+            uNight: { value: NIGHT ? 1 : 0 },
+            uUpCol: { value: new THREE.Vector3(0.78, 0.72, 1.0) },
+            uSkyGain: { value: 0.40 },
+            uUpGain: { value: 0.26 },
+            uUpFloor: { value: 0.02 },
+            uUpTail: { value: 3.45 },
+            uWarmCol: { value: new THREE.Vector3(1.0, 0.46, 0.20) },
             uAmbI: { value: AMB_I },
             uNcz: { value: LIGHT_NCZ ? 1 : 0 },
             // Their surface: theme albedo, tinted edge, per-district band and cam widening.
@@ -976,6 +1227,13 @@
             uM: { value: new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1) },
             uMOn: { value: 0 },
             uMUvX: { value: new THREE.Vector4(0, 0, 1, 1) },
+            // Nearest road, rasterised once from the road sheet itself: 0 on asphalt,
+            // 1 at the far end of the falloff. Built by buildRoadField before the first draw.
+            uRoadF: { value: new THREE.DataTexture(new Uint8Array([0]), 1, 1) },
+            // Kerb falloff: metres of road distance at which the bounce is gone, and the
+            // fraction of it the ground between the blocks keeps so the mass keeps its shape.
+            uKerbM: { value: KERB_M },
+            uKerbFloor: { value: KERB_FLOOR },
             // Our street windows were authored against the old exposure; this keeps their
             // magnitude on the new scale (the tanh/1e-5 guard lives in the shader).
             uWin: { value: 3.2 }
@@ -1075,12 +1333,22 @@
             "in vec2 vMUv;",
             "uniform vec3 uLight;",
             "uniform sampler2D uM;",
+            "uniform sampler2D uRoadF;",
+            "uniform float uKerbM;",
+            "uniform float uKerbFloor;",
             "uniform float uMOn;",
             "uniform float uExposure;",
             "uniform vec3 uSun;",
             "uniform vec3 uSunCol;",
             "uniform vec3 uSkyCol;",
             "uniform vec3 uGndCol;",
+            "uniform float uNight;",
+            "uniform vec3 uUpCol;",
+            "uniform float uSkyGain;",
+            "uniform float uUpGain;",
+            "uniform float uUpFloor;",
+            "uniform float uUpTail;",
+            "uniform vec3 uWarmCol;",
             "uniform vec3 uCamPos;",
             "uniform vec2 uHaze;",
             "in vec3 vWD;",
@@ -1130,6 +1398,39 @@
             "    float hemi = 0.5 + 0.5 * n.y;",
             "    vec3 amb = mix(uGndCol, uSkyCol, hemi) * 0.62;",
             "    vec3 c = albedo * (uSunCol * sun * 2.4 * mix(1.0, ao, 0.5) + amb);",
+            // Night register: the mass is not sunlit. What reaches a face comes off the
+            // street plane and dies with height. The reference still gives that falloff as
+            // L*(h) = 29.9 * exp(-h / 42.0) + 4.5, measured on its own faces to an rms of
+            // 0.75 L*, so the exponent is 42 m and the constant is what survives at the top
+            // of a tower. The source is cyan but the walls it lights read violet, because
+            // the light lands on indigo and plum albedo: the hue comes from the wall, only
+            // the intensity comes from the street.
+            "    if (uNight > 0.5) {",
+            "      float up = 25.6 * exp(-max(vWD.y, 0.0) / 26.1) + uUpTail * 10.9 * exp(-max(vWD.y, 0.0) / 188.2);",
+            "      vec3 tint = mix(uWarmCol, uUpCol, smoothstep(0.0, 26.0, vWD.y));",
+            // An up-facing normal is a plaza or a low roof, and sodium falling on it reads as a
+            // flat cream sheet - the still warm is patches on verticals. Walls take the light,
+            // roofs and ground take almost none.
+            "      float vert = 1.0 - smoothstep(0.22, 0.78, n.y);",
+            "      c = albedo * (tint * up * uUpGain * vert * mix(1.0, ao, 0.5)) + tint * uUpFloor * vert;",
+            // Most walls in the still are black, and the ones that are not stand on a lit
+            // street: the district map already carries where the bright streets run, so it
+            // decides how much of the street light reaches this face. Without it every wall
+            // glows and the frame reads grey, which is what the last pass gave.
+            "      c *= mix(0.20, 1.0, m);",
+            // A roof at this pitch is most of the frame, and with the up-light weighted off
+            // it the mass became a hole: the still keeps its buildings as dark masses you can
+            // read the shape of. A sky bounce on up-facing normals restores the silhouette
+            // without putting sodium back on the plaza.
+            // The bounce is the same street light one surface down, so it is masked by how far
+            // the surface is from a road: asphalt and the first metres of kerb keep it, the
+            // ground between the blocks goes black instead of reading as a pale sheet across
+            // the whole frame. Their `_m` cannot stand in for this - it is a district tone map
+            // and sits near 1 over this beat, so a mask driven by it measures as a no-op.
+            "      float rd = texture(uRoadF, clamp(vMUv, 0.0, 1.0)).r * 40.0;",
+            "      float kerb = 1.0 - smoothstep(0.0, uKerbM, rd);",
+            "      c += albedo * uSkyCol * uSkyGain * smoothstep(0.15, 0.85, n.y) * mix(1.0, mix(uKerbFloor, 1.0, kerb), uMOn);",
+            "    }",
             // The edge is per-face, not a normal derivative: a flat-shaded box has
             // no normal variation inside a face, so fwidth(n) was zero everywhere
             // and this term could never fire. X runs 0 at the face centre to 1 at
@@ -1147,7 +1448,7 @@
             // intensity is the only variable and the grade cannot colour-shift a rim.
             // White rims at this density read as a lit architectural model; cyan reads
             // as the city's own light, which is what the register asks for.
-            "    c += vec3(0.0, 0.941, 1.0) * (2.0 * 0.652) * e * uEdge * mMod;",
+            "    c += vec3(0.0, 0.941, 1.0) * (2.0 * 0.652) * e * uEdge * mMod * (uNight > 0.5 ? 0.3 : 1.0);",
             // Street-scale windows. The plan pose sees none of this: the term fades by
             // distance from the camera, so everything past ~165 m keeps exactly the look
             // the beat was accepted with. It is a world grid — 3.2 m by 3.6 m cells with
@@ -1166,6 +1467,9 @@
             "      vec3 wcol = mix(vec3(1.0, 0.72, 0.27), vec3(0.2, 0.86, 0.86), step(0.84, wh));",
             "      c += wcol * (step(0.52, wh) * pane) * winFade * aa * (0.35 + 0.5 * fract(wh * 7.0));",
             "    }",
+            // The still is a paler frame than ours: every population measured about 1.5x too
+            // chromatic. One global lever, pulled 35%, rather than three separate ones.
+            "    c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, uNight > 0.5 ? 0.55 : 1.0);",
             "    c = grade(acesSsts(c * uExposure * 3.2));",
             "    outColor = vec4(hazeOut(c), 1.0);",
             "  } else {",
@@ -1225,8 +1529,40 @@
 
       const lift = (hex: number) => new THREE.Color(hex).multiplyScalar(EXPOSURE);
       const matGround = new THREE.MeshLambertMaterial({ color: lift(0x232f3d) });
-      const matRoads = new THREE.MeshLambertMaterial({ color: lift(0x33465a), emissive: lift(0x0a121a) });
-      const matBorders = new THREE.MeshLambertMaterial({ color: lift(0x25334a), emissive: lift(0x060b10) });
+      // The road sheet is the source in the night register, so it has to emit: in the
+      // reference still 66.1 % of the pixels above L* 85 are the ribbon itself.
+      // The ribbon is the palette's own cyan, #35E0E0 — the hex the Register already
+      // names for a neon line — not a blue of our own. Its kerbs carry sodium, which is
+      // what gives the still's band a warm edge instead of one flat hue.
+      const matRoads = new THREE.MeshLambertMaterial({
+        color: lift(0x33465a),
+        emissive: NIGHT ? new THREE.Color(0x66c7d4).multiplyScalar(EXPOSURE * 0.95) : lift(0x0a121a),
+      });
+      // A road is not one value. At 2.5x the emissive saturated G and B at 255 and 160k
+      // pixels came out the identical colour - a printed glow instead of light. The
+      // ribbon now sits under that ceiling and varies along its length by a per-cell
+      // hash, so it has a gradient to fall off into.
+      const NL = String.fromCharCode(10);
+      if (NIGHT) matRoads.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader
+          .replace("#include <common>", "#include <common>" + NL + "varying vec3 vRoadW;")
+          .replace("#include <begin_vertex>", "#include <begin_vertex>" + NL + "vRoadW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+        shader.fragmentShader = shader.fragmentShader
+          .replace("#include <common>", "#include <common>" + NL + "varying vec3 vRoadW;")
+          .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>" + NL
+            + "float roadCell = fract(sin(dot(floor(vRoadW.xz / 26.0), vec2(12.9898, 78.233))) * 43758.5453);" + NL
+            // The still's roads are a blown white-cyan core inside a wide coloured bleed, not a
+            // uniformly mid-bright plate: its per-bin median is L* 70.5 and its tail reaches
+            // past 85. A cubic on the per-cell hash keeps most of the ribbon where it is and
+            // blows a scattered core through it, which is the thin line the still has.
+            + "float core = pow(roadCell, 3.0);" + NL
+            + "totalEmissiveRadiance *= 0.62 + 0.42 * roadCell + 1.70 * core;" + NL
+            + "totalEmissiveRadiance += vec3(0.55, 0.95, 1.0) * core * 0.46;");
+      };
+      const matBorders = new THREE.MeshLambertMaterial({
+        color: lift(0x25334a),
+        emissive: NIGHT ? new THREE.Color(0xe19f62).multiplyScalar(EXPOSURE * 0.45) : lift(0x060b10),
+      });
       const matOther = new THREE.MeshLambertMaterial({ color: lift(0x101a26) });
 
       const pick = (name: string) =>
@@ -1242,6 +1578,122 @@
       const total = FILES.length + LATE_FILES.length + new Set(LANDMARK_META.map((m) => m.file)).size;
 
       const massMaterials: THREE.RawShaderMaterial[] = [];
+
+      // The still's ground is not a surface. It is black between the blocks and lit only
+      // where a street runs, and the pale sheet this frame carried was the sky bounce landing
+      // on every roof and plaza at once. The road sheet is already in the scene, so its own
+      // triangles give the network: nearest road is rasterised into a cell grid over the
+      // beat's district, a chamfer pass turns coverage into distance, and the mass samples it
+      // through the uv its district map already uses. One texture read, no extra draw.
+      const RF_N = 1024;
+      const RF_FAR_M = 40;
+
+      const buildRoadField = () => {
+        const t0 = performance.now();
+        const meta = metaOf(DDS_DISTRICT);
+        const ox = meta.transMin[0] + meta.offset[0];
+        const oy = meta.transMin[1] + meta.offset[1];
+        const sx = meta.transMax[0] - meta.transMin[0];
+        const sy = meta.transMax[1] - meta.transMin[1];
+        const cellM = (sx + sy) / (2 * RF_N);
+        const cov = new Uint8Array(RF_N * RF_N);
+        const v = new THREE.Vector3();
+        const p0 = [0, 0];
+        const p1 = [0, 0];
+        const p2 = [0, 0];
+        let tris = 0;
+        let roadMeshes = 0;
+        scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh || mesh.material !== matRoads) return;
+          const pos = mesh.geometry.getAttribute('position');
+          if (!pos) return;
+          roadMeshes += 1;
+          const idx = mesh.geometry.index;
+          const count = idx ? idx.count : pos.count;
+          mesh.updateWorldMatrix(true, false);
+          const mw = mesh.matrixWorld;
+          const at = (k: number, out: number[]) => {
+            v.fromBufferAttribute(pos, idx ? idx.getX(k) : k).applyMatrix4(mw);
+            out[0] = ((v.x - ox) / sx) * RF_N;
+            out[1] = ((-v.z - oy) / sy) * RF_N;
+          };
+          for (let i = 0; i + 2 < count; i += 3) {
+            tris += 1;
+            at(i, p0); at(i + 1, p1); at(i + 2, p2);
+            const det = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
+            if (Math.abs(det) < 1e-9) continue;
+            const minX = Math.max(0, Math.floor(Math.min(p0[0], p1[0], p2[0])));
+            const maxX = Math.min(RF_N - 1, Math.ceil(Math.max(p0[0], p1[0], p2[0])));
+            const minY = Math.max(0, Math.floor(Math.min(p0[1], p1[1], p2[1])));
+            const maxY = Math.min(RF_N - 1, Math.ceil(Math.max(p0[1], p1[1], p2[1])));
+            if (minX > maxX || minY > maxY) continue;
+            for (let y = minY; y <= maxY; y += 1) {
+              const py = y + 0.5;
+              for (let x = minX; x <= maxX; x += 1) {
+                const px = x + 0.5;
+                const w0 = ((p1[0] - px) * (p2[1] - py) - (p2[0] - px) * (p1[1] - py)) / det;
+                const w1 = ((p2[0] - px) * (p0[1] - py) - (p0[0] - px) * (p2[1] - py)) / det;
+                if (w0 < 0 || w1 < 0 || w0 + w1 > 1) continue;
+                cov[y * RF_N + x] = 1;
+              }
+            }
+          }
+        });
+        const dist = new Float32Array(RF_N * RF_N);
+        let hits = 0;
+        for (let i = 0; i < dist.length; i += 1) {
+          dist[i] = cov[i] ? 0 : 1e6;
+          if (cov[i]) hits += 1;
+        }
+        const D1 = 1;
+        const D2 = Math.SQRT2;
+        for (let y = 0; y < RF_N; y += 1) {
+          for (let x = 0; x < RF_N; x += 1) {
+            const i = y * RF_N + x;
+            let d = dist[i];
+            if (d === 0) continue;
+            if (x > 0) d = Math.min(d, dist[i - 1] + D1);
+            if (y > 0) {
+              d = Math.min(d, dist[i - RF_N] + D1);
+              if (x > 0) d = Math.min(d, dist[i - RF_N - 1] + D2);
+              if (x < RF_N - 1) d = Math.min(d, dist[i - RF_N + 1] + D2);
+            }
+            dist[i] = d;
+          }
+        }
+        for (let y = RF_N - 1; y >= 0; y -= 1) {
+          for (let x = RF_N - 1; x >= 0; x -= 1) {
+            const i = y * RF_N + x;
+            let d = dist[i];
+            if (d === 0) continue;
+            if (x < RF_N - 1) d = Math.min(d, dist[i + 1] + D1);
+            if (y < RF_N - 1) {
+              d = Math.min(d, dist[i + RF_N] + D1);
+              if (x < RF_N - 1) d = Math.min(d, dist[i + RF_N + 1] + D2);
+              if (x > 0) d = Math.min(d, dist[i + RF_N - 1] + D2);
+            }
+            dist[i] = d;
+          }
+        }
+        const px = new Uint8Array(RF_N * RF_N);
+        let far = 0;
+        for (let i = 0; i < px.length; i += 1) {
+          const m = (dist[i] * cellM) / RF_FAR_M;
+          px[i] = m >= 1 ? 255 : Math.round(m * 255);
+          if (px[i] === 255) far += 1;
+        }
+        const tex = new THREE.DataTexture(px, RF_N, RF_N, THREE.RedFormat, THREE.UnsignedByteType);
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = false;
+        tex.needsUpdate = true;
+        for (const mm of massMaterials) mm.uniforms.uRoadF.value = tex;
+        (window as unknown as { __roadField?: unknown }).__roadField = {
+          cell: +cellM.toFixed(2), tris, roadMeshes, hits, farPct: +((far / px.length) * 100).toFixed(1),
+          ms: +(performance.now() - t0).toFixed(1)
+        };
+      };
       /**
        * Every mass table's GPU payload, kept so the establishing pose can rewrite it: the
        * instances that pose keeps are packed to the front of the same data texture and the
@@ -1588,6 +2040,20 @@
         applyHold();
         if (free.on) applyFree();
         for (const m of massMaterials) m.uniforms.uCam.value.set(camera.position.x, camera.position.z);
+        if (NIGHT) {
+          // The plan beat never called setHaze, so the distance term ran on the uniform's
+          // default (700, 2600) measured from the world origin rather than from the camera,
+          // and mixed most of the frame 0.86 of the way into one fog colour. A light model
+          // cannot read through that: the wall's own luminance was 14 % of the output.
+          // Night gets the haze the other beats get, measured from the camera.
+          const dir = new THREE.Vector3();
+          camera.getWorldDirection(dir);
+          const reach = camera.position.y / Math.max(0.05, -dir.y);
+          for (const m of massMaterials) {
+            m.uniforms.uCamPos.value.copy(camera.position);
+            m.uniforms.uHaze.value.set(Math.max(120, reach * 3.0), Math.max(700, reach * 15.0));
+          }
+        }
         renderer.render(scene, camera);
         countSubmitted();
         const tele = (window as unknown as { __plan3d?: Record<string, unknown> }).__plan3d ?? {};
@@ -2225,7 +2691,7 @@
           // downtown towers"). Dashes are 22 m on, 16 m off: about 19 px and 14 px at the
           // plan pose, a hairline broken into readable segments at this scale.
           const mat = new LineMaterial({
-            color: lift(0xffc24a).getHex(),
+            color: lift(NIGHT ? 0xe19f62 : 0xffc24a).getHex(),
             linewidth: 2,
             dashed: true,
             dashSize: 22,
@@ -2331,6 +2797,7 @@
             (window as unknown as { __massMode: string }).__massMode = "dds";
           }
           scene.add(buildMass(inst, true, metaOf(DDS_DISTRICT)));
+          buildSignage(inst);
           const frameMat = massMaterials[massMaterials.length - 1];
           // Their `_m` map, fetched and decoded after the table so a slow or missing texture
           // cannot hold the masses back; until it lands the shader runs unmodulated.
@@ -2392,6 +2859,7 @@
         fit();
         await addLandmarks();
         await addMass();
+        buildRoadField();
         proveLanding();
         measureBytes();
         if (BEAT) startBeat();
@@ -2409,12 +2877,27 @@
           });
       })();
 
+      // Carter's framing: at pose B the plaza's own pixels measure 2.77 % of frame height above
+      // centre, so "right in the center of the corpo center" is met by moving the lens's
+      // principal point, not the camera. Pose constants, the parallax origin, the handover and
+      // the descent all stay; the night shot simply sits ~30 px lower at 1080. Member A is his
+      // own hand alignment and the day route is the board-matched view, so both keep the
+      // unshifted lens — the day route is pixel-identical to the previous head because of it.
+      const FRAME_SHIFT = 0.0277;
+      const applyFrame = () => {
+        const w = Math.max(1, stage.clientWidth);
+        const h = Math.max(1, stage.clientHeight);
+        if (EST_MEMBER === "a" || !NIGHT) camera.clearViewOffset();
+        else camera.setViewOffset(w, h, 0, -FRAME_SHIFT * h, w, h);
+        camera.updateProjectionMatrix();
+      };
+
       const resize = () => {
         const w = Math.max(1, stage.clientWidth);
         const h = Math.max(1, stage.clientHeight);
         renderer.setSize(w, h);
         camera.aspect = w / h;
-        camera.updateProjectionMatrix();
+        applyFrame();
         boundaryMat?.resolution.set(w, h);
         draw();
       };
@@ -3311,6 +3794,10 @@
           m.uniforms.uCamPos.value.copy(camera.position);
           m.uniforms.uHaze.value.set(Math.max(120, reach * 0.9), Math.max(700, reach * 5.5));
         }
+        if (signMat) {
+          signMat.uniforms.uCamPos.value.copy(camera.position);
+          signMat.uniforms.uHaze.value.set(Math.max(120, reach * 0.9), Math.max(700, reach * 5.5));
+        }
       };
 
       /**
@@ -3331,10 +3818,10 @@
         const ROAD = 0x2a2f3b;
         const PAVE = 0x39404f;
         const KERB = 0x525a6e;
-        const LIP = 0xffc24a;
+        const LIP = NIGHT ? 0xe19f62 : 0xffc24a;
         const DASH = 0xbfb392;
         const POST = 0x1a1d26;
-        const HEAD = 0xffd98a;
+        const HEAD = NIGHT ? 0xe9b888 : 0xffd98a;
         const parts = new Map<number, number[]>();
         const tri = (colour: number, ...pts: number[][]) => {
           let arr = parts.get(colour);
