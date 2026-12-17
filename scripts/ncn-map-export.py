@@ -20,7 +20,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy import ndimage
 from scipy.spatial import ConvexHull, cKDTree
 from scipy.optimize import minimize
@@ -35,6 +35,11 @@ os.makedirs(WORK, exist_ok=True)
 os.makedirs(os.path.join(ROOT, "public", "trace"), exist_ok=True)
 
 LAT0, LON0 = -0.00078, -0.01335  # Carter's map centre, Memorial Park
+# The district's bounds, in metres relative to the park: 3.4 x 4.0 km, 400 m north,
+# so the whole set of buildings his export draws falls inside it. The camera is not
+# tied to this: the shot keeps its own framing.
+WIN_X = (-1700.0, 1700.0)
+WIN_Z = (-2400.0, 1600.0)
 M_PER_UNIT = 1.18
 MPD = 111320.0
 COSL = np.cos(np.radians(LAT0))
@@ -322,85 +327,78 @@ def main():
         wm = [round(w * S, 1) for w in sorted(set(v["w_svg"]))]
         print("  %-14s %s  widths %s svg = %s m" % (k, v["colours"], sorted(set(v["w_svg"])), wm))
 
-    # ---- blocks: the complement of the road casings ------------------------
-    road_colours = {}
-    for cls, cnt in tally.items():
-        top = max(cnt.items(), key=lambda kv: kv[1])
-        if top[1] / sum(cnt.values()) > 0.6 and top[0] not in ("footway", "steps", "path", "cycleway"):
-            road_colours[cls] = top[0]
-    paths = []
-    for st in strokes:
-        cls = (tuple(st["stroke"]), round(st["w"], 1))
-        if cls not in road_colours or st["w"] < 3:
-            continue
-        for sub in st["subs"]:
-            if len(sub) < 2:
-                continue
-            dstr = "M " + " L ".join("%.3f %.3f" % (p[0], p[1]) for p in sub)
-            paths.append('<path d="%s" stroke="#000" fill="none" stroke-width="%.2f" stroke-linecap="round" stroke-linejoin="round"/>' % (dstr, st["w"]))
-    layer = ('<svg xmlns="http://www.w3.org/2000/svg" width="698" height="961" viewBox="0 0 698 961">'
-             '<rect width="698" height="961" fill="#fff"/>' + "".join(paths) + "</svg>")
-    layer_path = os.path.join(WORK, "roads-only.svg")
-    open(layer_path, "w", encoding="utf-8").write(layer)
-    K = 4
-    png = os.path.join(WORK, "roads-only.png")
-    subprocess.run(["node", os.path.join(ROOT, "scripts", "ncn-raster.mjs"), layer_path, png, str(K)],
-                   check=True, cwd=ROOT)
-    mask = np.array(Image.open(png).convert("L")) < 150
-    # what the export itself paints at a point: the only reliable water test,
-    # because the bay is drawn as one path with the land knocked out of it
-    full_png = os.path.join(WORK, "full.png")
-    subprocess.run(["node", os.path.join(ROOT, "scripts", "ncn-raster.mjs"),
-                    os.path.join(REF, "ncn-map.svg"), full_png, "2"], check=True, cwd=ROOT)
-    full = np.array(Image.open(full_png).convert("RGB"))
-    FK = full.shape[1] / 698.0
-    REFC = {(170, 211, 223): "water", (200, 250, 204): "park", (144, 193, 123): "park", (200, 215, 171): "park"}
+    # ---- blocks: the cells of the API's own street network -------------------
+    # The SVG export only carries the wide classes; the API carries the whole
+    # grid in the same site units, so the cells are rasterised from its ways at
+    # the width the export measures for each class.
+    U = M_PER_UNIT
+    PPM = 2.0  # raster pixels per site unit (~0.59 m)
+    CLASS_W_M = {"motorway": 24.2, "trunk": 24.2, "primary": 20.6, "secondary": 20.6,
+                 "tertiary": 20.6, "unclassified": 14.5, "residential": 12.0}
+    LINK_W_M = 15.3
+    DRIVE = set(CLASS_W_M) | {"motorway_link", "trunk_link", "primary_link",
+                              "secondary_link", "tertiary_link"}
+    sx0, sz0 = WIN_X[0] / U, WIN_Z[0] / U
+    sx1, sz1 = WIN_X[1] / U, WIN_Z[1] / U
+    MW, MH = int(round((sx1 - sx0) * PPM)), int(round((sz1 - sz0) * PPM))
 
-    def paint_at(u, v):
-        px, py = int(u * FK), int(v * FK)
-        win = full[max(0, py - 5):py + 6, max(0, px - 5):px + 6].reshape(-1, 3)
-        best, n = "block", 0
-        for ref, kind in REFC.items():
-            hit = int((np.abs(win.astype(int) - np.array(ref)).sum(axis=1) < 24).sum())
-            if hit > n:
-                best, n = kind, hit
-        return best if n >= 50 else "block"
-    # the drawn road polygons themselves, kept for the lot gates
-    np.savez_compressed(os.path.join(CACHE, "roads-mask.npz"), mask=mask, K=K, S=S,
+    def px(q):
+        return (((q[0] - origin[0]) / U - sx0) * PPM, ((q[1] - origin[1]) / U - sz0) * PPM)
+
+    img = Image.new("L", (MW, MH), 255)
+    dr = ImageDraw.Draw(img)
+    for w in ways:
+        if w.get("tags", {}).get("highway") not in DRIVE:
+            continue
+        p = way_m(w)
+        if len(p) < 2:
+            continue
+        wm = CLASS_W_M.get(w["tags"]["highway"], LINK_W_M)
+        dr.line([px(q) for q in p], fill=0, width=max(3, int(round(wm / U * PPM))), joint="curve")
+    mask = np.array(img) == 0
+    mpp = U / PPM
+    wet = Image.new("L", (MW, MH), 0)
+    wd = ImageDraw.Draw(wet)
+    for w in ways:
+        t = w.get("tags", {})
+        if not (t.get("natural") in ("water", "sand") or "water" in t
+                or t.get("leisure") == "park" or t.get("landuse") in ("grass", "forest", "park")):
+            continue
+        p = way_m(w)
+        if len(p) >= 3:
+            wd.polygon([px(q) for q in p], fill=255)
+    wet = np.array(wet) > 0
+    np.savez_compressed(os.path.join(CACHE, "roads-mask.npz"), mask=mask, K=PPM, S=S,
                         th=float(TH), tx=TX, tz=TZ, ox=origin[0], oz=origin[1])
     lab, n = ndimage.label(~mask, structure=np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]]))
+    edge = set(lab[0, :]) | set(lab[-1, :]) | set(lab[:, 0]) | set(lab[:, -1])
     objs = ndimage.find_objects(lab)
-    mpp = S / K
-    full = np.array(Image.open(png).convert("RGB"))
     blocks = []
     for i, sl in enumerate(objs, start=1):
-        if sl is None:
+        if sl is None or i in edge:
             continue
         m = lab[sl] == i
-        area_m2 = int(m.sum()) * mpp**2
-        if area_m2 < 1200:
+        area_m2 = int(m.sum()) * mpp ** 2
+        if area_m2 < 600 or area_m2 > 400000:
+            continue
+        if wet[sl][m].mean() > 0.5:
             continue
         pad = np.pad(ndimage.binary_closing(m, np.ones((3, 3))), 1)
         cnt = max(measure.find_contours(pad.astype(float), 0.5), key=len)
         cnt = cnt - 1 + np.array([sl[0].start, sl[1].start])
-        xy = svg_to_m(np.column_stack([cnt[:, 1] / K, cnt[:, 0] / K]))
+        xy = np.column_stack([sx0 + cnt[:, 1] / PPM, sz0 + cnt[:, 0] / PPM])
         simp = measure.approximate_polygon(xy, tolerance=0.5)
         if len(simp) > 3 and np.allclose(simp[0], simp[-1]):
             simp = simp[:-1]
         w, h, ang, rect_a = min_rect(simp)
         cx, cz = simp[:, 0].mean(), simp[:, 1].mean()
-        u = ((cx - TX) * np.cos(TH) + (cz - TZ) * np.sin(TH)) / S
-        v = (-(cx - TX) * np.sin(TH) + (cz - TZ) * np.cos(TH)) / S
-        kind = paint_at(u, v)
-        if kind != "block":
-            continue
         blocks.append({"id": "b%d" % i, "c": [cx, cz], "w": w, "d": h, "ry": ang,
                        "area_m2": area_m2, "fill": area_m2 / rect_a, "poly": simp})
     blocks.sort(key=lambda b: -b["area_m2"])
     areas = np.array([b["area_m2"] for b in blocks])
-    road_m2 = float(mask.sum()) * mpp**2
+    road_m2 = float(mask.sum()) * mpp ** 2
     block_m2 = float(areas.sum())
-    view_m2 = (698 * S) * (961 * S)
+    view_m2 = (WIN_X[1] - WIN_X[0]) * (WIN_Z[1] - WIN_Z[0])
     print("\nblocks %d: median %.0f m2, p10 %.0f, p90 %.0f, max %.0f" % (
         len(blocks), np.median(areas), np.percentile(areas, 10), np.percentile(areas, 90), areas.max()))
     print("road %.0f m2 (%.1f%% of view), block %.0f m2 (%.1f%%), road:block %.3f" % (
@@ -506,9 +504,8 @@ def main():
                 p = way_m(w)
                 if len(p) >= 2:
                     districts.append({"n": nm, "p": [[round((x - origin[0]) / M_PER_UNIT, 1), round((z - origin[1]) / M_PER_UNIT, 1)] for x, z in p]})
-    corners = svg_to_m([[0, 0], [698, 961]])
-    extent = [round((corners[0][0] - origin[0]) / M_PER_UNIT, 1), round((corners[0][1] - origin[1]) / M_PER_UNIT, 1),
-              round((corners[1][0] - origin[0]) / M_PER_UNIT, 1), round((corners[1][1] - origin[1]) / M_PER_UNIT, 1)]
+    extent = [round(WIN_X[0] / M_PER_UNIT, 1), round(WIN_Z[0] / M_PER_UNIT, 1),
+              round(WIN_X[1] / M_PER_UNIT, 1), round(WIN_Z[1] / M_PER_UNIT, 1)]
     out = {
         "source": "Night City Navigator's own map, via Carter's SVG export and the API's tags",
         "generated": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(timespec="seconds"),
