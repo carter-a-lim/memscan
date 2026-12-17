@@ -25,7 +25,7 @@
  * `--wait-for-scroll=<s>` turns it into a poll for a route that is still landing.
  *
  * What it writes, under <out>:
- *   frames/f####.png     one per step, viewport 1440x900, dsf 1
+ *   frames/f####.png     one per step, viewport 1440x900, dsf 1 (see --frames-dir)
  *   film.mp4             the frames at --fps, when ffmpeg is on PATH
  *   sheet.png            a contact sheet of the sweep, when magick is on PATH
  *   sidecar.json         head, dist staleness, the winning scroll mechanism, every
@@ -43,14 +43,23 @@
  *   --url        server root              http://127.0.0.1:4321
  *   --route      path, query included     /plan3d/
  *   --out        output directory         renders/scroll
+ *   --frames-dir where the PNGs go         <out>/frames
+ *                A frame sequence belongs on the machine, not in a drive: the crew
+ *                rule is that only the film, the sheet and the named stills go into
+ *                renders/, so point this at ~/.capy/work and leave --out to the film.
  *   --frames     steps across the sweep   240
  *   --fps        film frame rate          60
  *   --sweep      how far to scroll        end   (end | <n>px | <n>vh | <n>%)
  *   --settle     ms before each capture   250
  *   --size       viewport WxH             1440x900
  *   --probe      report the mechanism, no capture   0
- *   --wait-for-scroll  seconds to poll for a scroll  0
+ *   --wait-for-scroll  seconds to poll for a scroll  30
  *   --encode 0 | --sheet 0 | --headless 0
+ *   --built-head   the commit the served dist was built from
+ *                  A capture taken from another worktree's server is built from
+ *                  that worktree's head, not this one; name it, and the sidecar
+ *                  carries both, because a capture is only evidence for the commit
+ *                  whose code is in the picture.
  *   --allow-stale  accept a dist older than head
  */
 import { chromium } from "playwright";
@@ -68,7 +77,11 @@ const argv = (() => {
   const list = process.argv.slice(2);
   for (let i = 0; i < list.length; i += 1) {
     const arg = list[i].replace(/^--/, "");
-    const [k, v] = arg.split("=");
+    // Split on the FIRST = only: a query string carries its own equals signs and
+    // `--route=/plan3d/?beat=1` must not arrive as `--route=/plan3d/?beat`.
+    const eq = arg.indexOf("=");
+    const k = eq < 0 ? arg : arg.slice(0, eq);
+    const v = eq < 0 ? undefined : arg.slice(eq + 1);
     if (v !== undefined) out[k] = v;
     else if (list[i + 1] && !list[i + 1].startsWith("--")) out[k] = list[++i];
     else out[k] = "1";
@@ -80,17 +93,20 @@ const base = (argv.url || process.env.URL || "http://127.0.0.1:4321").replace(/\
 const route = argv.route || "/plan3d/";
 const outArg = argv.out || "renders/scroll";
 const out = isAbsolute(outArg) ? outArg : resolve(root, outArg);
+const framesArg = argv["frames-dir"];
+const framesRoot = framesArg ? (isAbsolute(framesArg) ? framesArg : resolve(root, framesArg)) : join(out, "frames");
 const frames = Number(argv.frames || 240);
 const fps = Number(argv.fps || 60);
 const sweepSpec = String(argv.sweep || "end");
 const settle = Number(argv.settle || 250);
 const [vw, vh] = (argv.size || "1440x900").split("x").map(Number);
 const probeOnly = argv.probe === "1";
-const waitForScroll = Number(argv["wait-for-scroll"] || 0);
+const waitForScroll = Number(argv["wait-for-scroll"] ?? 30);
 const encode = argv.encode !== "0";
 const sheet = argv.sheet !== "0";
 const headless = argv.headless !== "0";
 const allowStale = argv["allow-stale"] === "1";
+const builtHead = argv["built-head"] || null;
 
 const git = (args) => {
   try {
@@ -101,6 +117,8 @@ const git = (args) => {
 };
 const head = git(["rev-parse", "HEAD"]);
 const headTime = Number(git(["log", "-1", "--format=%ct", "HEAD"])) * 1000;
+const builtTime = builtHead ? Number(git(["log", "-1", "--format=%ct", builtHead])) * 1000 : headTime;
+const builtOk = builtHead ? builtTime > 0 : true;
 const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]);
 
 const outDirFor = (p) => {
@@ -110,7 +128,7 @@ const outDirFor = (p) => {
 const distIndex = outDirFor(route.split("?")[0]);
 const distStat = await stat(distIndex).catch(() => null);
 const distTime = distStat ? distStat.mtimeMs : 0;
-const stale = distTime < headTime;
+const stale = distTime < (builtOk ? builtTime : headTime);
 
 const magic = (() => {
   for (const p of [
@@ -135,6 +153,7 @@ const startedAt = new Date().toISOString();
 const t0 = Date.now();
 const browser = await chromium.launch({ channel: "chrome", headless, args });
 const errors = [];
+const httpErrors = [];
 const steps = [];
 const rafMs = [];
 const drawMs = [];
@@ -192,6 +211,10 @@ const INSTALL = () => {
       const { el } = els[i];
       return el.scrollHeight - el.clientHeight;
     },
+    /** What the element actually holds now, which is the only honest read-back. */
+    nowAt(i) {
+      return els[i].el.scrollTop;
+    },
     /** Put the winner in charge for the rest of the run. */
     install(kind, index) {
       const el = kind === "element" ? els[index].el : document.scrollingElement;
@@ -244,9 +267,13 @@ const INSTALL = () => {
 try {
   const page = await browser.newPage({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1 });
   page.on("console", (m) => {
-    // A route without a favicon asks for one 404 every load; that is not the page.
-    const url = m.location()?.url ?? "";
-    if (m.type() === "error" && !/favicon/i.test(`${url} ${m.text()}`)) errors.push(`console: ${m.text()}${url ? ` (${url})` : ""}`);
+    // A console line saying a resource failed always has a failing response behind
+    // it, and that response is the fact worth keeping. The bare line is not: the
+    // browser asks for a favicon no route owns and logs it on every load.
+    if (m.type() === "error" && !/Failed to load resource/i.test(m.text())) errors.push(`console: ${m.text()}`);
+  });
+  page.on("response", (r) => {
+    if (r.status() >= 400) httpErrors.push(`${r.status()} ${r.url()}`);
   });
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
 
@@ -335,7 +362,7 @@ try {
         window.__filmProbe.tryAt(k, Math.round(range * 0.5));
         const t0 = performance.now();
         while (performance.now() - t0 < settleMs) await new Promise((r) => requestAnimationFrame(r));
-        return window.__filmProbe.candidates[k].top;
+        return window.__filmProbe.nowAt(k);
       }, { k: i, settleMs: settle });
       const mid = await stableShot();
       const full = await page.evaluate(async ({ k, settleMs }) => {
@@ -343,14 +370,14 @@ try {
         window.__filmProbe.tryAt(k, range);
         const t0 = performance.now();
         while (performance.now() - t0 < settleMs) await new Promise((r) => requestAnimationFrame(r));
-        return { took: window.__filmProbe.candidates[k].top, range };
+        return { took: window.__filmProbe.nowAt(k), range };
       }, { k: i, settleMs: settle });
       const end = await stableShot();
       await page.evaluate(() => window.__filmProbe.resetAll());
       await page.waitForTimeout(200);
       const step1 = mid !== base;
       const step2 = end !== mid;
-      found.push({ ...cand, took: half, moved: step1 && step2, step1, step2 });
+      found.push({ ...cand, took: half, tookFull: full.took, moved: step1 && step2, step1, step2 });
     }
     // A page that accumulates wheel deltas has no range to test; the event is the
     // only thing it can answer, so it has to answer it twice.
@@ -369,12 +396,18 @@ try {
     return { before: base, wheelMoved: w1 !== w0 && w2 !== w1, wheelStep1: w1 !== w0, wheelStep2: w2 !== w1, found, count };
   };
 
-  let attempt = await discover();
+  /**
+   * A route that grows its scroll length after the scene lands is normal here — the
+   * beat's track only exists once the mass is built — so the probe polls the page it
+   * already has rather than reloading it, which would throw the loaded scene away.
+   */
   const deadline = Date.now() + waitForScroll * 1000;
+  let attempt = await discover();
+  let passes = 1;
   while (!attempt.found.some((f) => f.moved) && !attempt.wheelMoved && Date.now() < deadline) {
-    await page.reload({ waitUntil: "load" });
-    await page.waitForTimeout(4000);
+    await page.waitForTimeout(1200);
     attempt = await discover();
+    passes += 1;
   }
 
   const winner = attempt.found.find((f) => f.moved);
@@ -391,9 +424,10 @@ try {
   console.log(`gpu   ${gpu}`);
   console.log(`page  html ${geometry.htmlOverflow} / body ${geometry.bodyOverflow}  scrollHeight ${geometry.documentScrollHeight} vs body ${geometry.bodyScrollHeight}  innerHeight ${geometry.innerHeight}`);
   console.log(`\nscroll probe — ${attempt.count} candidate(s), ${attempt.found.length} with a range`);
-  console.log(`| candidate | range px | scrollTop took | half | full | picture moved |`);
+  console.log(`| candidate | range px | scrollTop read back | half | full | picture moved |`);
   console.log(`| --- | --- | --- | --- | --- | --- |`);
-  for (const p of attempt.found) console.log(`| ${p.why} | ${p.range} | ${p.took} | ${p.step1 ? "changed" : "same"} | ${p.step2 ? "changed" : "same"} | ${p.moved ? "yes" : "no"} |`);
+  for (const p of attempt.found)
+    console.log(`| ${p.why} | ${p.range} | ${p.took} -> ${p.tookFull} | ${p.step1 ? "changed" : "same"} | ${p.step2 ? "changed" : "same"} | ${p.moved ? "yes" : "no"} |`);
   console.log(`| wheel deltas at the stage centre | - | - | ${attempt.wheelStep1 ? "changed" : "same"} | ${attempt.wheelStep2 ? "changed" : "same"} | ${attempt.wheelMoved ? "yes" : "no"} |`);
 
   if (!mechanism) {
@@ -422,16 +456,21 @@ try {
             : Number(sweepSpec);
     if (!Number.isFinite(sweepLength) || sweepLength <= 0) sweepLength = range;
 
-    const framesDir = join(out, "frames");
+    const framesDir = framesRoot;
     await rm(framesDir, { recursive: true, force: true });
     await mkdir(framesDir, { recursive: true });
+    await mkdir(out, { recursive: true });
 
     const targets = Array.from({ length: frames }, (_, i) => Math.round((i / Math.max(1, frames - 1)) * sweepLength));
     const readState = () =>
       page.evaluate(() => {
         const cam = window.__planCam;
         const s = window.__plan3d ?? {};
+        // Whatever the page publishes about its own beat, kept verbatim: a camera
+        // euler triple cannot say which progress value produced it.
+        const beat = window.__beat ?? null;
         return {
+          beat: beat ? { p: beat.p ?? null, fov: beat.fov ?? null, tilt: beat.tilt ?? null, reach: beat.reach ?? null, ms: beat.ms ?? null } : null,
           scroll: window.__filmDrive?.read?.() ?? 0,
           pos: cam ? [cam.position.x, cam.position.y, cam.position.z].map((n) => Math.round(n * 1000) / 1000) : null,
           rot: cam ? [cam.rotation.x, cam.rotation.y, cam.rotation.z].map((n) => Math.round(n * 10000) / 10000) : null,
@@ -445,33 +484,58 @@ try {
     await page.evaluate(() => window.__filmDrive.reset());
     await page.waitForTimeout(settle);
 
-    // Pacing pass: the same sweep with no readback, so the frame times are the
-    // page's own. `rafMs` is one animation frame's interval at each step.
-    for (const target of targets) {
-      const t = await page.evaluate(
-        async ({ v, settleMs, timeDraw }) => {
+    /**
+     * Frame time is measured in one continuous scroll, not by stepping. A stepped
+     * sweep measures the harness — every step is a round trip across CDP and a
+     * settle — and a first version of this pass reported 18 hitches in 240 frames
+     * that the same page did not have: scrolled continuously for the same six
+     * seconds it never left 16.7 ms. So the pace pass runs inside one evaluate, one
+     * animation frame per scroll step, with no round trip between frames, and it is
+     * the distribution of that loop the gate reads.
+     */
+    rafMs.push(
+      ...(await page.evaluate(
+        async ({ seconds }) => {
           const drive = window.__filmDrive;
+          drive.reset();
+          const range = drive.range;
+          const raf = [];
           const t0 = performance.now();
-          drive.set(v);
-          const a = await new Promise((r) => requestAnimationFrame(r));
-          const b = await new Promise((r) => requestAnimationFrame(r));
-          let draw = null;
-          if (timeDraw && typeof window.__planDraw === "function") {
-            const d0 = performance.now();
-            try {
-              window.__planDraw();
-            } catch {
-              /* the page's own draw is allowed to refuse */
-            }
-            draw = performance.now() - d0;
-          }
-          await new Promise((r) => setTimeout(r, Math.max(0, settleMs - (performance.now() - t0))));
-          return { raf: b - a, draw, settled: performance.now() - t0 };
+          let last = t0;
+          await new Promise((resolve) => {
+            const step = () => {
+              const now = performance.now();
+              raf.push(now - last);
+              last = now;
+              const u = Math.min(1, (now - t0) / (seconds * 1000));
+              drive.set(Math.round(u * range));
+              if (u >= 1) resolve();
+              else requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          });
+          return raf.slice(1);
         },
-        { v: target, settleMs: settle, timeDraw: true }
-      );
-      rafMs.push(t.raf);
-      if (t.draw !== null) drawMs.push(t.draw);
+        { seconds: Math.max(1, frames / fps) }
+      ))
+    );
+
+    // What one render costs at rest, five times across the beat: the page's own
+    // draw, timed, with no scroll in flight.
+    for (const v of [0, 0.25, 0.5, 0.75, 1].map((u) => Math.round(u * sweepLength))) {
+      const ms = await page.evaluate(async (value) => {
+        window.__filmDrive.set(value);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        if (typeof window.__planDraw !== "function") return null;
+        const t0 = performance.now();
+        try {
+          window.__planDraw();
+        } catch {
+          return null;
+        }
+        return performance.now() - t0;
+      }, v);
+      if (ms !== null) drawMs.push(ms);
     }
 
     await page.evaluate(() => window.__filmDrive.reset());
@@ -500,8 +564,15 @@ try {
     };
     const raf = at(rafMs);
     const draw = at(drawMs);
-    const median = draw.median ?? raf.median ?? 0;
-    const over = [...drawMs, ...drawMs.length ? [] : rafMs].filter((v) => median > 0 && v > 2 * median).length;
+    /**
+     * A hitch is a frame that took half again the median again. The median frame is
+     * what the page costs when it is keeping up, so the count over 1.5x it is the
+     * number of frames an eye can catch, and the worst frame is where to look for it.
+     */
+    const hitchAt = raf.median ? raf.median * 1.5 : 0;
+    const hitchSteps = rafMs.map((v, i) => ({ v, i })).filter((r) => r.v > hitchAt).map((r) => r.i);
+    const worstRaf = Math.max(...rafMs);
+    const worstStep = rafMs.indexOf(worstRaf);
 
     let film = null;
     if (encode) {
@@ -537,6 +608,11 @@ try {
       cadence: { steps: frames, fps, settleMs: settle, sweep: sweepSpec, sweepPx: sweepLength },
       head,
       headShort: head.slice(0, 7),
+      /** The commit whose code is in the frames. Equal to `head` when this repo served the dist. */
+      builtHead: builtHead ?? head,
+      builtHeadShort: (builtHead ?? head).slice(0, 7),
+      builtHeadSource: builtHead ? "flag" : "this repo's head",
+      builtHeadKnown: builtOk,
       branch,
       distIndex,
       distMtime: new Date(distTime).toISOString(),
@@ -549,8 +625,16 @@ try {
       wheelMoved: attempt.wheelMoved,
       wheelSteps: { first: attempt.wheelStep1, second: attempt.wheelStep2 },
       distinctFrames: distinct,
-      frameTime: { drawMs: draw, rafMs: raf, overTwiceMedian: over },
+      frameTime: {
+        drawMs: draw,
+        rafMs: raf,
+        hitches: { thresholdMs: Number(hitchAt.toFixed(2)), count: hitchSteps.length, steps: hitchSteps },
+        worstFrame: { step: worstStep, rafMs: worstRaf, drawMs: drawMs[worstStep] ?? null, scroll: steps[worstStep]?.scroll ?? null, fov: steps[worstStep]?.fov ?? null },
+        samples: { rafMs, drawMs }
+      },
       errors,
+      httpErrors,
+      probePasses: passes,
       film,
       sheet: sheetPath,
       startedAt,
@@ -560,13 +644,13 @@ try {
     };
     await writeFile(join(out, "sidecar.json"), JSON.stringify(sidecar, null, 1) + "\n");
     const NL = String.fromCharCode(10);
-    const cols = ["i", "target", "scroll", "fov", "x", "y", "z", "rotX", "rotY", "rotZ", "calls", "sha256"];
+    const cols = ["i", "target", "scroll", "beat_p", "beat_tilt", "beat_reach", "fov", "x", "y", "z", "rotX", "rotY", "rotZ", "calls", "sha256"];
     await writeFile(
       join(out, "steps.tsv"),
       [cols.join("\t")]
         .concat(
           steps.map((s) =>
-            [s.i, s.target, s.scroll, s.fov, s.pos?.[0] ?? "", s.pos?.[1] ?? "", s.pos?.[2] ?? "", s.rot?.[0] ?? "", s.rot?.[1] ?? "", s.rot?.[2] ?? "", s.calls ?? "", s.sha256].join("\t")
+            [s.i, s.target, s.scroll, s.beat?.p ?? "", s.beat?.tilt ?? "", s.beat?.reach ?? "", s.fov, s.pos?.[0] ?? "", s.pos?.[1] ?? "", s.pos?.[2] ?? "", s.rot?.[0] ?? "", s.rot?.[1] ?? "", s.rot?.[2] ?? "", s.calls ?? "", s.sha256].join("\t")
           )
         )
         .join(NL) + NL
@@ -578,8 +662,9 @@ try {
       console.log(`| ${s.i} | ${s.scroll} | ${s.fov ?? "-"} | ${s.pos?.[1] ?? "-"} | ${s.calls ?? "-"} |`);
     }
     console.log(`\ndistinct frames by sha256  ${distinct} of ${steps.length}${distinct === steps.length ? "  (every frame differs)" : "  ** REPEATED FRAMES **"}`);
-    if (draw.n) console.log(`frame time, draw    median ${draw.median} ms  p95 ${draw.p95} ms  worst ${draw.worst} ms  (${draw.n} samples, ${over} over twice the median)`);
+    if (draw.n) console.log(`frame time, draw    median ${draw.median} ms  p95 ${draw.p95} ms  worst ${draw.worst} ms  (render cost, ${draw.n} samples)`);
     if (raf.n) console.log(`frame time, raf     median ${raf.median} ms  p95 ${raf.p95} ms  worst ${raf.worst} ms  (${raf.n} samples)`);
+    if (raf.n) console.log(`hitches             ${hitchSteps.length} of ${raf.n} frames over ${hitchAt.toFixed(1)} ms; worst ${worstRaf} ms at step ${worstStep} (scroll ${steps[worstStep]?.scroll ?? "-"}, fov ${steps[worstStep]?.fov ?? "-"})`);
     console.log(`\nsidecar ${join(out, "sidecar.json")}`);
     if (film) console.log(`film    ${film}`);
     if (sheetPath) console.log(`sheet   ${sheetPath}`);
