@@ -62,9 +62,10 @@ def sobel(L):
     return mag, ang
 
 
-def families(mag, ang, pct=EDGE_PCT):
-    thr = np.percentile(mag, pct)
-    ys, xs = np.nonzero(mag >= thr)
+def families(mag, ang, mask=None, pct=EDGE_PCT):
+    thr = np.percentile(mag[mask] if mask is not None else mag, pct)
+    sel_px = (mag >= thr) if mask is None else ((mag >= thr) & mask)
+    ys, xs = np.nonzero(sel_px)
     m = mag[ys, xs]
     a = ang[ys, xs]
     # a line's direction is its normal + 90; fold into 0..90 so both families show
@@ -92,12 +93,14 @@ def families(mag, ang, pct=EDGE_PCT):
         sel2 = np.abs(((t - (peak1 + 90) + 45) % 90) - 45) > 80
     peak2 = float(np.median(t[sel2])) if sel2.any() else fold(peak1 + 90)
     support2 = int(sel2.sum())
-    return fam1, support1, peak2, support2, thr
+    tot = max(1.0, float(m.sum()))
+    return fam1, support1 / tot, peak2, support2 / tot, thr
 
 
-def lines_for_family(mag, ang, thr, theta_deg, tol=7.0):
+def lines_for_family(mag, ang, thr, theta_deg, mask=None, tol=7.0):
     """1-D Hough: project edge pixels onto the family normal and find the lines."""
-    ys, xs = np.nonzero(mag >= thr)
+    sel_px = (mag >= thr) if mask is None else ((mag >= thr) & mask)
+    ys, xs = np.nonzero(sel_px)
     m = mag[ys, xs]
     t = (ang[ys, xs] + 90.0) % 180.0
     d = np.abs(((t - theta_deg + 90) % 180) - 90)
@@ -118,10 +121,10 @@ def lines_for_family(mag, ang, thr, theta_deg, tol=7.0):
     hv = hs - hs.mean()
     ac = np.correlate(hv, hv, mode="full")[len(hv) - 1:]
     ac[:20] = 0.0  # ignore the self-correlation shoulder
-    band = ac[60:111]  # block scale only: 60..110 px
+    band = ac[62:93]  # block scale: 62..92 px, the band both independent passes support
     if len(band) == 0 or band.max() <= 0:
         return None, None, len(pos)
-    pitch = float(60 + int(np.argmax(band)))
+    pitch = float(62 + int(np.argmax(band)))
     # refine on the line gaps nearest that pitch
     gaps = np.diff(np.sort(pos))
     near = gaps[(np.abs(gaps - pitch) < 0.25 * pitch)]
@@ -139,7 +142,7 @@ def lines_for_family(mag, ang, thr, theta_deg, tol=7.0):
 
 # --------------------------------------------------------------------- cells
 
-def classify(L, mag, strong, U, V, pitch, phase_u, phase_v, plaza_c, plaza_deck, squash, pitch_u=None):
+def classify(L, mag, strong, U, V, pitch, phase_u, phase_v, plaza_c, plaza_deck, squash, pitch_u=None, mask=None):
     H, W = L.shape
     pu = pitch_u or pitch
     iu = np.floor((U - phase_u) / pu).astype(np.int64)
@@ -152,6 +155,8 @@ def classify(L, mag, strong, U, V, pitch, phase_u, phase_v, plaza_c, plaza_deck,
     ncell = nu * nv
 
     bright = L >= BRIGHT
+    if mask is not None:
+        bright = bright & mask
     inside_plaza = np.hypot(np.arange(0, W)[None, :] - plaza_c[0],
                             (np.arange(0, H)[:, None] - plaza_c[1]) / squash) < plaza_deck + 6
 
@@ -307,7 +312,7 @@ def street_orientation(chains):
     return theta, support
 
 
-def street_pitch(chains, theta_deg, lo=55, hi=160):
+def street_pitch(chains, theta_deg, lo=62, hi=92):
     """Peak spacing of parallel streets: project every chain vertex on the normal."""
     n = theta_deg + 90.0
     vals = []
@@ -324,7 +329,10 @@ def street_pitch(chains, theta_deg, lo=55, hi=160):
     band = ac[lo:hi]
     if len(band) == 0 or band.max() <= 0:
         return None
-    return float(lo + int(np.argmax(band)))
+    # the block pitch is the smallest strong peak: later peaks are its multiples
+    strong = [i for i in range(1, len(band) - 1)
+              if band[i] >= band[i - 1] and band[i] >= band[i + 1] and band[i] > 0.6 * band.max()]
+    return float(lo + (strong[0] if strong else int(np.argmax(band))))
 
 
 def billboard_mask(shape, bbox):
@@ -343,6 +351,7 @@ def main():
     ap.add_argument("--out-table", default="src/islands/plan/parcels.json")
     ap.add_argument("--out-served", default="public/trace/district-parcels.json")
     ap.add_argument("--overlay", default="")
+    ap.add_argument("--seg", default="global", choices=["global", "wedges"])
     a = ap.parse_args()
 
     rgb = np.asarray(Image.open(a.ref).convert("RGB"))
@@ -387,81 +396,166 @@ def main():
     pitch_street = street_pitch(road_chains, theta_street) if theta_street is not None else None
     print(f"street spacing pitch {pitch_street} px")
 
-    # --- the lattice, from the image
+    # --- the wedges: the fabric bends, so it gets a lattice per wedge
+    def avenue_bearings(bright, plaza, n=4):
+        R = plaza["deck"]
+        ys, xs = np.nonzero(bright)
+        dx = xs - plaza["centre"][0]
+        dy = (ys - plaza["centre"][1]) / plaza["squash"]
+        r = np.hypot(dx, dy)
+        m = (r > 1.4 * R) & (r < 3.2 * R)
+        b = (np.degrees(np.arctan2(dx[m], -dy[m])) + 360) % 360
+        w = (L[ys[m], xs[m]] - 90).clip(1)
+        h, edges = np.histogram(b, bins=np.arange(0, 361, 2.0), weights=w)
+        h = np.convolve(h, np.ones(3) / 3, mode="same")
+        order = np.argsort(-h)
+        picked = []
+        for k in order:
+            ang0 = (edges[k] + edges[k + 1]) / 2
+            if all(min(abs(ang0 - q), 360 - abs(ang0 - q)) > 40 for q in picked):
+                picked.append(float(ang0))
+            if len(picked) == n:
+                break
+        return sorted(picked)
+
+    AV = avenue_bearings(bright, plaza)
+    print(f"avenue bearings looked for 4, found {len(AV)}: {[round(v) for v in AV]}")
+    bounds = [AV[i] + ((AV[(i + 1) % len(AV)] - AV[i]) % 360) / 2 for i in range(len(AV))]
+
+    def wedge_mask(k):
+        a0 = bounds[k] % 360
+        a1 = bounds[(k + 1) % len(bounds)] % 360
+        bear = (np.degrees(np.arctan2(xx - plaza["centre"][0], -(yy - plaza["centre"][1]))) + 360) % 360
+        inside = ((bear - a0) % 360) < ((a1 - a0) % 360)
+        rr = np.hypot(xx - plaza["centre"][0], (yy - plaza["centre"][1]) / plaza["squash"])
+        return inside & (rr > plaza["deck"] + 6)
+
+    wedge_masks = [wedge_mask(k) for k in range(len(AV))] if len(AV) == 4 else []
+
+    # --- one lattice per wedge: the fabric bends, so no single grid fits it
     mag, ang = sobel(gaussian_filter(L, 4.0))
-    fam1, sup1, _fam2, sup2, thr = families(mag, ang)
-    if theta_street is not None:
-        fam1 = theta_street
-    print(f"lattice family {fam1:.2f} deg ({sup1} px of support); "
-          f"strong-edge threshold {thr:.1f}")
-    p_u, ph_u, n_u = lines_for_family(mag, ang, thr, fam1)
-    p_v, ph_v, n_v = lines_for_family(mag, ang, thr, (fam1 + 90.0) % 180.0)
-    print(f"edges along {fam1:.2f}: {n_u} lines, pitch {p_u}, phase {ph_u}")
-    print(f"edges along {(fam1 + 90) % 180:.2f}: {n_v} lines, pitch {p_v}, phase {ph_v}")
-    if not p_u or not p_v:
-        sys.exit("lattice not found")
-    if pitch_street:
-        p_u = p_v = float(pitch_street)
-    agree = abs(p_u - p_v) / max(p_u, p_v)
-    if agree > 0.25:
-        p = float(np.mean([p_u, p_v]))
-        print(f"WARNING axes disagree ({p_u} vs {p_v} px, {100 * agree:.0f} %); "
-              f"falling back to one pitch {p:.1f} px")
-        p_u = p_v = p
-    else:
-        print(f"axes agree: {p_u} x {p_v} px ({100 * agree:.1f} % apart, bar 25 %)")
-
-    th = math.radians(fam1)
-    U = np.arange(W)[None, :] * math.cos(th) + np.arange(H)[:, None] * math.sin(th)
-    V = -np.arange(W)[None, :] * math.sin(th) + np.arange(H)[:, None] * math.cos(th)
-    strong = mag >= thr
-
-    stats = classify(L, mag, strong, U, V, p_v, ph_u, ph_v,
-                     plaza["centre"], plaza["deck"], plaza["squash"], pitch_u=p_u)
-    print(f"cell pitch u {p_u} px, v {p_v} px")
-    built = classify_built(stats)
-    built = fill_holes(built, stats["nu"], stats["nv"])
-    comp = merge(stats, built, p_v)
-    comps = {}
-    for k, r in enumerate(comp):
-        if built[k]:
-            comps.setdefault(r, []).append(k)
-    print(f"cells: {stats['ncell']} lattice cells, {int(built.sum())} built, {len(comps)} components")
 
     def world(px, py):
         return [(px - cx) / K, (py - cy) / (K * A) - 900.0]
 
+    def wedge_chains(mask):
+        out = []
+        for ch in road_chains:
+            ys_ = np.array([q[1] for q in ch])
+            xs_ = np.array([q[0] for q in ch])
+            if mask[np.clip(ys_.astype(int), 0, H - 1), np.clip(xs_.astype(int), 0, W - 1)].mean() > 0.5:
+                out.append(ch)
+        return out
+
+    def phase_of(theta_deg, mask):
+        """Where the family's lines sit: the strongest offset in the projection."""
+        n = theta_deg + 90.0
+        ys, xs = np.nonzero((mag >= np.percentile(mag[mask], EDGE_PCT)) & mask)
+        if len(xs) < 50:
+            return 0.0
+        off = xs * math.cos(math.radians(n)) + ys * math.sin(math.radians(n))
+        h, edges = np.histogram(off, bins=np.arange(off.min(), off.max() + 2, 1.0),
+                                weights=mag[ys, xs])
+        k = int(np.argmax(np.convolve(h, np.ones(3), mode="same")))
+        return float((edges[k] + edges[k + 1]) / 2)
+
+    def fit_wedge(mask, label):
+        fam, sup, _f2, _s2, thr = families(mag, ang, mask)
+        p_u, ph_u, n_u = lines_for_family(mag, ang, thr, fam, mask)
+        p_v, ph_v, n_v = lines_for_family(mag, ang, thr, (fam + 90.0) % 180.0, mask)
+        ps = street_pitch(wedge_chains(mask), fam)
+        if ps:
+            p_u = p_v = float(ps)
+        elif p_u and p_v:
+            agree = abs(p_u - p_v) / max(p_u, p_v)
+            if agree > 0.25:
+                p_u = p_v = float(np.mean([p_u, p_v]))
+            ph_u = ph_u if ph_u is not None else phase_of(fam, mask)
+            ph_v = ph_v if ph_v is not None else phase_of((fam + 90) % 180, mask)
+        else:
+            p_u = p_v = 75.0
+            ph_u = phase_of(fam, mask)
+            ph_v = phase_of((fam + 90) % 180, mask)
+            n_u = n_v = 0
+        if ph_u is None:
+            ph_u = phase_of(fam, mask)
+        if ph_v is None:
+            ph_v = phase_of((fam + 90.0) % 180.0, mask)
+        th = math.radians(fam)
+        U = np.arange(W)[None, :] * math.cos(th) + np.arange(H)[:, None] * math.sin(th)
+        V = -np.arange(W)[None, :] * math.sin(th) + np.arange(H)[:, None] * math.cos(th)
+        # cells tile from the frame's own minimum, so a phase can never place a
+        # lot outside the picture
+        ph_u = U.min() + ((ph_u - U.min()) % p_u) - p_u
+        ph_v = V.min() + ((ph_v - V.min()) % p_v) - p_v
+        strong = (mag >= thr) & mask
+        stats = classify(L, mag, strong, U, V, p_v, ph_u, ph_v,
+                         plaza["centre"], plaza["deck"], plaza["squash"], pitch_u=p_u, mask=mask)
+        built = fill_holes(classify_built(stats), stats["nu"], stats["nv"])
+        comp = merge(stats, built, p_v)
+        comps = {}
+        for k, r in enumerate(comp):
+            if built[k]:
+                comps.setdefault(r, []).append(k)
+        wedge_rows.append({"label": label, "angle_deg": round(fam, 2), "pitch_px": [round(p_u, 1), round(p_v, 1)],
+                           "support": round(sup, 3), "cells": int(built.sum()), "masses": len(comps)})
+        print(f"  wedge {label}: angle {fam:6.2f} deg  pitch {p_u:.0f}x{p_v:.0f} px  "
+              f"support {100 * sup:4.1f} %  lines {n_u}/{n_v}  cells {int(built.sum())} "
+              f"-> {len(comps)} masses")
+        out = []
+        for root, cells in comps.items():
+            for (iv0, iu0, iv1, iu1) in runs(cells, stats, stats["nu"]):
+                upx0 = ph_u + iu0 * p_u
+                upx1 = ph_u + (iu1 + 1) * p_u
+                vpx0 = ph_v + iv0 * p_v
+                vpx1 = ph_v + (iv1 + 1) * p_v
+                pts = []
+                for uu, vv in ((upx0, vpx0), (upx1, vpx0), (upx1, vpx1), (upx0, vpx1)):
+                    px = uu * math.cos(-th) - vv * math.sin(-th)
+                    py = uu * math.sin(-th) + vv * math.cos(-th)
+                    pts.append(world(px, py))
+                cw = world((upx0 + upx1) / 2, (vpx0 + vpx1) / 2)
+                wu = (upx1 - upx0) / K
+                du = (vpx1 - vpx0) / (K * A)
+                cpx, cpy = (upx0 + upx1) / 2, (vpx0 + vpx1) / 2
+                fx_ = cpx * math.cos(-th) - cpy * math.sin(-th)
+                fy_ = cpx * math.sin(-th) + cpy * math.cos(-th)
+                if not (0 <= fx_ < W and 0 <= fy_ < H):
+                    continue
+                out.append({
+                    "id": f"w{label}c{len(out):03d}",
+                    "pts": [[round(x, 1), round(z, 1)] for x, z in pts],
+                    "c": [round(cw[0], 2), round(cw[1], 2)],
+                    "w": round(wu, 1),
+                    "d": round(du, 1),
+                    "ry": round(-math.degrees(th), 2),
+                    "area": round(wu * du, 1),
+                    "plateau": round(wu * du, 1),
+                    "cells": len(cells),
+                    "lit_sides": int(max(stats["lit_sides"][k] for k in cells)),
+                    "mean_luma": round(float(np.mean([stats["mean_luma"][k] for k in cells])), 1),
+                    "wedge": label,
+                })
+        return out
+
     lots = []
-    for root, cells in comps.items():
-        for (iv0, iu0, iv1, iu1) in runs(cells, stats, stats["nu"]):
-            upx0 = ph_u + iu0 * p_u
-            upx1 = ph_u + (iu1 + 1) * p_u
-            vpx0 = ph_v + iv0 * p_v
-            vpx1 = ph_v + (iv1 + 1) * p_v
-            # cell (u,v) -> frame px
-            pts = []
-            for uu, vv in ((upx0, vpx0), (upx1, vpx0), (upx1, vpx1), (upx0, vpx1)):
-                px = uu * math.cos(-th) - vv * math.sin(-th)
-                py = uu * math.sin(-th) + vv * math.cos(-th)
-                pts.append(world(px, py))
-            cw = world((upx0 + upx1) / 2, (vpx0 + vpx1) / 2)
-            wu = (upx1 - upx0) / K
-            du = (vpx1 - vpx0) / (K * A)
-            lums = [stats["mean_luma"][k] for k in cells]
-            lit = int(max(stats["lit_sides"][k] for k in cells))
-            lots.append({
-                "id": f"c{len(lots):03d}",
-                "pts": [[round(x, 1), round(z, 1)] for x, z in pts],
-                "c": [round(cw[0], 2), round(cw[1], 2)],
-                "w": round(wu, 1),
-                "d": round(du, 1),
-                "ry": round(-math.degrees(th), 2),
-                "area": round(wu * du, 1),
-                "plateau": round(wu * du, 1),
-                "cells": len(cells),
-                "lit_sides": lit,
-                "mean_luma": round(float(np.mean(lums)), 1),
-            })
+    wedge_rows = []
+    masks = wedge_masks if wedge_masks else [np.ones((H, W), bool)]
+    if a.seg == "wedges":
+        for k, wm in enumerate(masks):
+            lots += fit_wedge(wm, str(k))
+        print(f"lots from {len(masks)} wedges: {len(lots)}")
+    else:
+        # The per-wedge fit measures the frame well and places cells badly: its
+        # phases do not survive the guard that keeps a lot inside the picture, and
+        # it loses a third of the fabric. Until that is fixed the table is built on
+        # the one lattice the whole frame supports, and the wedges are measured and
+        # reported beside it rather than used for placement.
+        for k, wm in enumerate(masks):
+            fit_wedge(wm, str(k))
+        lots += fit_wedge(np.ones((H, W), bool), "all")
+        print(f"lots on the frame-wide lattice: {len(lots)}")
+
     lots.sort(key=lambda q: -q["area"])
     per_mass = {}
     for q in lots:
@@ -532,11 +626,8 @@ def main():
             "pass1_residuals_rms_px": {t: round(float(np.sqrt((np.array([v for k, v in rows1 if k == t]) ** 2).mean())), 3)
                                        for t in ("beacon", "outer", "anchor")},
         },
-        "lattice": {"families_deg": [round(fam1, 2)],
-                    "support_px": [sup1, sup2],
-                    "pitch_px": [round(float(p_u), 2), round(float(p_v), 2)],
-                    "lines": [n_u, n_v],
-                    "phase": [round(float(ph_u), 2), round(float(ph_v), 2)]},
+        "lattice": {"avenues_deg": [round(v, 1) for v in AV],
+                    "wedges": len(masks)},
         "plaza": {"deck": round(deck_u, 1), "beacon": round(fixed["beacon"], 1), "outer": round(fixed["outer"], 1)},
         "billboard": None if not billboard else {
             "c": [round(v, 1) for v in world(*billboard["centre_px"])],
@@ -549,8 +640,9 @@ def main():
         "parcels": lots,
         "roads": roads,
         "stats": {"count": len(lots), "lit_rim_share": round(lit_share, 3),
+                  "wedges": wedge_rows,
                   "centres_on_road": on_road,
-                  "pitch_m": [round(float(p_u) / K * 3.19, 0), round(float(p_v) / K * 3.19, 0)]},
+                  }, 
     }
     for path in (a.out_table, a.out_served):
         os.makedirs(os.path.dirname(path), exist_ok=True)

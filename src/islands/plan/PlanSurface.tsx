@@ -803,6 +803,61 @@ function Marks({ items }: { items: Mark[] }) {
   );
 }
 
+
+/**
+ * The deck: his plaza is a lit floor, not a disc of ground.
+ *
+ * Measured off the reference — the woven web inside `r < 1.0 R` is 92 % of pixels
+ * at or above 100 luma with a mean around 132, and it is the brightest thing in
+ * the frame after the billboard wall. So the floor is drawn as a floor: a warm
+ * base, radial lanes, concentric rings, and the beacon row on the rim, all flat
+ * and unlit by the scene, so its value is its own.
+ */
+function Deck() {
+  const R = PLAN.core;
+  const lanes = useMemo(() => {
+    const out: Array<{ x: number; z: number; a: number }> = [];
+    for (let i = 0; i < 24; i += 1) {
+      const a = (i / 24) * Math.PI * 2;
+      out.push({ x: (Math.cos(a) * R) / 2, z: (Math.sin(a) * R) / 2, a });
+    }
+    return out;
+  }, [R]);
+  return (
+    <group position={[PLAN.cx, 0, PLAN.cz]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.06, 0]}>
+        <circleGeometry args={[R, 64]} />
+        <meshBasicMaterial color={DECK_WARM} toneMapped={false} />
+      </mesh>
+      {lanes.map((l, i) => (
+        <mesh key={`lane-${i}`} rotation={[-Math.PI / 2, 0, -l.a]} position={[l.x, 0.09, l.z]}>
+          <planeGeometry args={[R, 1.9]} />
+          <meshBasicMaterial color={HOT} toneMapped={false} />
+        </mesh>
+      ))}
+      {[0.34, 0.58, 0.8, 0.97].map((f, i) => (
+        <mesh key={`ring-${i}`} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.085, 0]}>
+          <ringGeometry args={[R * f - 0.9, R * f + 0.9, 96]} />
+          <meshBasicMaterial color={HOT} toneMapped={false} />
+        </mesh>
+      ))}
+      {Array.from({ length: 48 }).map((_, i) => {
+        const a = (i / 48) * Math.PI * 2;
+        return (
+          <mesh
+            key={`beacon-${i}`}
+            rotation={[-Math.PI / 2, 0, 0]}
+            position={[Math.cos(a) * R, 0.1, Math.sin(a) * R]}
+          >
+            <planeGeometry args={[2.6, 2.6]} />
+            <meshBasicMaterial color={HOT} toneMapped={false} />
+          </mesh>
+        );
+      })}
+    </group>
+  );
+}
+
 export function PlanSurface() {
   const { bed, marks } = useMemo(() => {
     const list = blocks();
@@ -820,10 +875,7 @@ export function PlanSurface() {
     <>
       <Batched items={bed} />
       <Marks items={marks} />
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[PLAN.cx, 0.05, PLAN.cz]}>
-        <circleGeometry args={[PLAN.core, 48]} />
-        <meshBasicMaterial color={DECK} toneMapped={false} />
-      </mesh>
+      <Deck />
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[PLAN.cx, 0.15, PLAN.cz]}>
         <circleGeometry args={[2.7, 20]} />
         <meshBasicMaterial color={HOT} toneMapped={false} />
