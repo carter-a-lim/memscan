@@ -1577,13 +1577,18 @@
           medallion.cz = sz / n;
         }
         medallion.radius = radius;
-        medallion.cleared = inst.filter((b) => Math.hypot(b.x - medallion.cx, b.z - medallion.cz) < radius * 1.02).length;
+        const inPlate = inst.filter((b) => Math.hypot(b.x - medallion.cx, b.z - medallion.cz) < radius * 1.02);
+        medallion.cleared = inPlate.length;
+        // `?clear=ground` keeps the boxes whose base already sits above the plate, so a tower
+        // rises out of the parkland instead of vanishing. Count them for the ruling.
+        const keptGround = inPlate.filter((b) => b.y - b.h * 0.5 >= 20).length;
         (window as unknown as { __medallion: unknown }).__medallion = {
           cx: +medallion.cx.toFixed(2),
           cz: +medallion.cz.toFixed(2),
           radius,
           bandCounts: counts.slice(10, 26),
           cleared: medallion.cleared,
+          keptGround,
           bandMinM: bandMin * 10
         };
       };
