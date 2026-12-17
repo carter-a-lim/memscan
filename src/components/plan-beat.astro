@@ -936,8 +936,9 @@
             uGndCol: { value: GND_RGB.clone() },
             uNight: { value: NIGHT ? 1 : 0 },
             uUpCol: { value: new THREE.Vector3(0.72, 0.66, 1.0) },
-            uUpGain: { value: 2.8 },
-            uUpFloor: { value: 0.13 },
+            uUpGain: { value: 0.06 },
+            uUpFloor: { value: 0.004 },
+            uUpTail: { value: 4.5 },
             uAmbI: { value: AMB_I },
             uNcz: { value: LIGHT_NCZ ? 1 : 0 },
             // Their surface: theme albedo, tinted edge, per-district band and cam widening.
@@ -1091,6 +1092,7 @@
             "uniform vec3 uUpCol;",
             "uniform float uUpGain;",
             "uniform float uUpFloor;",
+            "uniform float uUpTail;",
             "uniform vec3 uCamPos;",
             "uniform vec2 uHaze;",
             "in vec3 vWD;",
@@ -1148,8 +1150,13 @@
             // the light lands on indigo and plum albedo: the hue comes from the wall, only
             // the intensity comes from the street.
             "    if (uNight > 0.5) {",
-            "      float up = exp(-max(vWD.y, 0.0) / 42.0);",
+            "      float up = 25.6 * exp(-max(vWD.y, 0.0) / 26.1) + uUpTail * 10.9 * exp(-max(vWD.y, 0.0) / 188.2);",
             "      c = albedo * (uUpCol * up * uUpGain * mix(1.0, ao, 0.5)) + uUpCol * uUpFloor;",
+            // Most walls in the still are black, and the ones that are not stand on a lit
+            // street: the district map already carries where the bright streets run, so it
+            // decides how much of the street light reaches this face. Without it every wall
+            // glows and the frame reads grey, which is what the last pass gave.
+            "      c *= mix(0.20, 1.0, m);",
             "    }",
             // The edge is per-face, not a normal derivative: a flat-shaded box has
             // no normal variation inside a face, so fwidth(n) was zero everywhere
@@ -1168,7 +1175,7 @@
             // intensity is the only variable and the grade cannot colour-shift a rim.
             // White rims at this density read as a lit architectural model; cyan reads
             // as the city's own light, which is what the register asks for.
-            "    c += vec3(0.0, 0.941, 1.0) * (2.0 * 0.652) * e * uEdge * mMod;",
+            "    c += vec3(0.0, 0.941, 1.0) * (2.0 * 0.652) * e * uEdge * mMod * (uNight > 0.5 ? 0.3 : 1.0);",
             // Street-scale windows. The plan pose sees none of this: the term fades by
             // distance from the camera, so everything past ~165 m keeps exactly the look
             // the beat was accepted with. It is a world grid — 3.2 m by 3.6 m cells with
@@ -1250,7 +1257,7 @@
       // reference still 66.1 % of the pixels above L* 85 are the ribbon itself.
       const matRoads = new THREE.MeshLambertMaterial({
         color: lift(0x33465a),
-        emissive: NIGHT ? new THREE.Color(0x63dbe8).multiplyScalar(EXPOSURE * 1.6) : lift(0x0a121a),
+        emissive: NIGHT ? new THREE.Color(0x63dbe8).multiplyScalar(EXPOSURE * 1.2) : lift(0x0a121a),
       });
       const matBorders = new THREE.MeshLambertMaterial({ color: lift(0x25334a), emissive: lift(0x060b10) });
       const matOther = new THREE.MeshLambertMaterial({ color: lift(0x101a26) });
@@ -1625,7 +1632,7 @@
           const reach = camera.position.y / Math.max(0.05, -dir.y);
           for (const m of massMaterials) {
             m.uniforms.uCamPos.value.copy(camera.position);
-            m.uniforms.uHaze.value.set(Math.max(120, reach * 0.9), Math.max(700, reach * 5.5));
+            m.uniforms.uHaze.value.set(Math.max(120, reach * 3.0), Math.max(700, reach * 15.0));
           }
         }
         renderer.render(scene, camera);
