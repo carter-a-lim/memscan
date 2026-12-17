@@ -2877,12 +2877,27 @@
           });
       })();
 
+      // Carter's framing: at pose B the plaza's own pixels measure 2.77 % of frame height above
+      // centre, so "right in the center of the corpo center" is met by moving the lens's
+      // principal point, not the camera. Pose constants, the parallax origin, the handover and
+      // the descent all stay; the night shot simply sits ~30 px lower at 1080. Member A is his
+      // own hand alignment and the day route is the board-matched view, so both keep the
+      // unshifted lens — the day route is pixel-identical to the previous head because of it.
+      const FRAME_SHIFT = 0.0277;
+      const applyFrame = () => {
+        const w = Math.max(1, stage.clientWidth);
+        const h = Math.max(1, stage.clientHeight);
+        if (EST_MEMBER === "a" || !NIGHT) camera.clearViewOffset();
+        else camera.setViewOffset(w, h, 0, -FRAME_SHIFT * h, w, h);
+        camera.updateProjectionMatrix();
+      };
+
       const resize = () => {
         const w = Math.max(1, stage.clientWidth);
         const h = Math.max(1, stage.clientHeight);
         renderer.setSize(w, h);
         camera.aspect = w / h;
-        camera.updateProjectionMatrix();
+        applyFrame();
         boundaryMat?.resolution.set(w, h);
         draw();
       };
