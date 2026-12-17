@@ -1129,17 +1129,16 @@
             // moving its brightness.
             "float nightCurve(float y) {",
             "  float t = 0.0;",
-            "  t += 0.0189 * smoothstep(0.0000, 0.0909, y);",
-            "  t += 0.0451 * smoothstep(0.0909, 0.1818, y);",
-            "  t += 0.0805 * smoothstep(0.1818, 0.2727, y);",
-            "  t += 0.1088 * smoothstep(0.2727, 0.3636, y);",
-            "  t += 0.1529 * smoothstep(0.3636, 0.4545, y);",
-            "  t += 0.2623 * smoothstep(0.4545, 0.5455, y);",
-            "  t += 0.1948 * smoothstep(0.5455, 0.6364, y);",
-            "  t += 0.0807 * smoothstep(0.6364, 0.7273, y);",
-            "  t += 0.0255 * smoothstep(0.7273, 0.8182, y);",
-            "  t += 0.0195 * smoothstep(0.8182, 0.9091, y);",
-            "  t += 0.0110 * smoothstep(0.9091, 1.0000, y);",
+            "  t += 0.0034 * smoothstep(0.0283, 0.0782, y);",
+            "  t += 0.0033 * smoothstep(0.0782, 0.1077, y);",
+            "  t += 0.0026 * smoothstep(0.1077, 0.1388, y);",
+            "  t += 0.0029 * smoothstep(0.1388, 0.1687, y);",
+            "  t += 0.0136 * smoothstep(0.1687, 0.1912, y);",
+            "  t += 0.0116 * smoothstep(0.1912, 0.2482, y);",
+            "  t += 0.0828 * smoothstep(0.2482, 0.3379, y);",
+            "  t += 0.1844 * smoothstep(0.3379, 0.4335, y);",
+            "  t += 0.4222 * smoothstep(0.4335, 0.5303, y);",
+            "  t += 0.2732 * smoothstep(0.5303, 0.9592, y);",
             "  return t;",
             "}",
             "vec3 nightGrade(vec3 c) {",
@@ -1211,8 +1210,15 @@
             "      c += wcol * (step(0.52, wh) * pane) * winFade * aa * (0.35 + 0.5 * fract(wh * 7.0));",
             "    }",
             "    c = grade(acesSsts(c * uExposure * 3.2));",
+            // Haze first, then the grade. At the plan pose the camera is 2.8 km out, so the
+            // haze blend sits near its far weight and mixes most of the frame 0.86 of the way
+            // to one fog colour — a grade applied before it is flattened back into a 0.14-wide
+            // band and cannot darken anything. Grading the composited colour is what lets the
+            // two-tone reach the frame at all; the day path is unchanged because the blend and
+            // the output are the same two operations in the same order when uNight is 0.
+            "    c = hazeOut(c);",
             "    if (uNight > 0.5) c = nightGrade(c);",
-            "    outColor = vec4(hazeOut(c), 1.0);",
+            "    outColor = vec4(c, 1.0);",
             "  } else {",
             "    vec3 c = albedo * k * ao * uExposure;",
             "    outColor = vec4(hazeOut(min(c, vec3(1.0))), 1.0);",
