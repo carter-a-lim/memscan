@@ -15,3 +15,5 @@ ref/
 # local-only, served by /trace from a build artifact and never committed
 public/trace/ncn-map.json
 public/trace/ncn-lots.json
+public/trace/ncn-buildings.json
+public/trace/ncn-buildings-layer.json
