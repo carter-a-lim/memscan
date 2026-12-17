@@ -16,6 +16,7 @@
  * What it writes.
  *   <out>/frames/d####.png    one per film frame, viewport 1440x900, dsf 1
  *   <out>/fov.tsv             the fov channel, sampled from the page
+ *   <out>/aim.tsv             the aim's pitch, yaw and their rates, per frame
  *   <out>/sidecar.json        git head, cadence, every frame's telemetry, hashes
  *   <out>/film.mp4            the frames at 60/s, when ffmpeg is on PATH
  *
@@ -26,6 +27,8 @@
  *     against the head commit time (a stale dist is old code called new)
  *   - fov(t): the table, max |dfov/dt|, and the second difference at both ends,
  *     against the contract's own smootherstep 25 -> 50 over the descent's 2.6 s
+ *   - the aim at the 2.6 s seam, because a gate that reads only position cannot
+ *     see a camera: pitch and yaw are read off the page's own pos/look columns
  *
  *   --url      server root                    http://127.0.0.1:4321
  *   --route    path on the server             /cutscene/
@@ -43,12 +46,13 @@
  */
 import { chromium } from "playwright";
 import { createHash } from "node:crypto";
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
+
 const root = join(here, "..");
 
 const argv = (() => {
@@ -116,6 +120,51 @@ const stale = !fovOnly && distTime < headTime;
 
 const args = ["--hide-scrollbars", "--force-device-scale-factor=1"];
 if (headless) args.push("--use-angle=d3d11", "--use-gl=angle");
+
+/**
+ * The fov channel is sampled a quarter second either side of the transition as
+ * well, so the seam at 2.6 s and the frames before 0 s are both read.
+ */
+const fovFrom = Math.max(0, Math.min(from, DESCENT.from - pad));
+const fovTo = Math.max(to, DESCENT.to + pad);
+const fovN = Math.round((fovTo - fovFrom) * fps) + 1;
+
+/**
+ * The frame contract, read rather than retyped: `frame.ts` owns the map from
+ * cutscene metres to world units and `manifest.ts` owns the scale. The aim is
+ * only visible as a direction once the camera's world position is put back into
+ * cutscene metres, and this is that map. If the constants cannot be read the
+ * aim columns are skipped rather than guessed.
+ */
+const FRAME_CONSTANTS = await (async () => {
+  try {
+    const frame = await readFile(join(root, "src/islands/world/cutscene/frame.ts"), "utf8");
+    const manifest = await readFile(join(root, "src/islands/world/manifest.ts"), "utf8");
+    const num = (src, re) => {
+      const m = src.match(re);
+      return m ? Number(m[1]) : null;
+    };
+    const blockMaxH = num(manifest, /export const BLOCK_MAX_H\s*=\s*(-?[\d.]+)/);
+    const alt = manifest.match(/export const ALT_SCALE\s*=\s*\(([^)]*)\)/);
+    const scale = alt && blockMaxH ? Function("BLOCK_MAX_H", `return ${alt[1]};`)(blockMaxH) : null;
+    const street = num(frame, /export const STREET\s*=\s*(-?[\d.]+)/);
+    const eye = num(frame, /export const EYE\s*=\s*(-?[\d.]+)/);
+    const originZ = num(frame, /export const ORIGIN_Z\s*=\s*(-?[\d.]+)/);
+    if (!scale || street === null || eye === null || originZ === null) return null;
+    return { scale, street, eye, originZ };
+  } catch {
+    return null;
+  }
+})();
+const toCutscene = (p) =>
+  FRAME_CONSTANTS ? [p[0] / FRAME_CONSTANTS.scale, p[1] / FRAME_CONSTANTS.scale - FRAME_CONSTANTS.street, (p[2] - FRAME_CONSTANTS.originZ) / FRAME_CONSTANTS.scale] : null;
+const aimOf = (s) => {
+  const cam = toCutscene(s.pos);
+  if (!cam) return null;
+  const d = [s.look[0] - cam[0], s.look[1] - cam[1], s.look[2] - cam[2]];
+  const flat = Math.hypot(d[0], d[2]);
+  return { cam, range: Math.hypot(flat, d[1]), pitch: (Math.atan2(d[1], flat) * 180) / Math.PI, yaw: (Math.atan2(d[0], d[2]) * 180) / Math.PI };
+};
 
 const startedAt = new Date().toISOString();
 const t0 = Date.now();
@@ -203,11 +252,6 @@ try {
   const n = Math.round((last - first) * fps) + 1;
   const hashes = new Set();
 
-  // The fov channel is sampled a quarter second either side of the transition
-  // as well, so the seam at 2.6 s and the frames before 0 s are both read.
-  const fovFrom = Math.max(0, Math.min(first, DESCENT.from - pad));
-  const fovTo = Math.max(last, DESCENT.to + pad);
-  const fovN = Math.round((fovTo - fovFrom) * fps) + 1;
 
   for (let k = 0; k < fovN; k += 1) {
     const t = tOfFrame(Math.round(fovFrom * fps) + k);
@@ -318,6 +362,52 @@ const ends = {
 };
 const quantumSecond = (4 * quantum) / (secondStep * secondStep);
 
+/* ---------------------------------------------------------------- the aim */
+
+const aimRows = fovSamples
+  .map((s) => {
+    const a = aimOf(s);
+    return a ? { t: s.t, cam: a.cam, range: a.range, pitch: a.pitch, yaw: a.yaw } : null;
+  })
+  .filter(Boolean);
+for (let i = 0; i < aimRows.length; i += 1) {
+  const prev = aimRows[i - 1];
+  aimRows[i].dpitch = prev ? (aimRows[i].pitch - prev.pitch) * fps : null;
+  aimRows[i].dyaw = prev ? (aimRows[i].yaw - prev.yaw) * fps : null;
+}
+/**
+ * The seam at the end of the descent: the last frame before 2.6 s and the first
+ * at it. A rate printed here is what one frame of aim change is worth per
+ * second; a hand-off that holds has it near the band's own rate, not ten times it.
+ */
+const seam = (() => {
+  const at6 = aimRows.find((r) => near(r.t, DESCENT.to));
+  const before = aimRows.filter((r) => r.t < DESCENT.to - 1e-9).pop();
+  if (!at6 || !before) return null;
+  const mid = aimRows.filter((r) => r.t < DESCENT.to - 0.1 - 1e-9).slice(-20);
+  const typical = (k) => {
+    const v = mid.map((r) => Math.abs(r[k])).filter((x) => Number.isFinite(x));
+    return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0;
+  };
+  return {
+    t: DESCENT.to,
+    from: before.t,
+    pitchBefore: before.pitch,
+    pitchAt: at6.pitch,
+    pitchStep: at6.pitch - before.pitch,
+    pitchRate: (at6.pitch - before.pitch) * fps,
+    yawStep: at6.yaw - before.yaw,
+    yawRate: (at6.yaw - before.yaw) * fps,
+    rangeBefore: before.range,
+    rangeAt: at6.range,
+    eyeAtSeam: at6.cam[1],
+    typicalPitchRate: typical("dpitch"),
+    typicalYawRate: typical("dyaw")
+  };
+})();
+const peakPitch = aimRows.reduce((a, b) => (Math.abs(b.dpitch ?? 0) > Math.abs(a.dpitch ?? 0) ? b : a), { t: 0, dpitch: 0 });
+
+
 /* ---------------------------------------------------------------- the film */
 
 let film = null;
@@ -329,7 +419,7 @@ if (encode && !fovOnly && rows.length) {
       [
         "-y", "-v", "error",
         "-framerate", String(fps),
-        "-pattern_type", "glob", "-i", join(framesDir, "d*.png"),
+        "-i", join(framesDir, "d%04d.png"),
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16",
         "-movflags", "+faststart",
         film
@@ -379,6 +469,15 @@ const sidecar = {
   endedAt,
   seconds: Number(seconds.toFixed(1))
 };
+sidecar.aim = FRAME_CONSTANTS
+  ? {
+      contract: "frame.ts worldFrame, read from source: world = [x*S, (STREET+y)*S, ORIGIN_Z + z*S]",
+      constants: FRAME_CONSTANTS,
+      seam,
+      peakPitchRate: { t: peakPitch.t, value: Number((peakPitch.dpitch ?? 0).toFixed(1)) },
+      rows: aimRows
+    }
+  : { skipped: "frame constants not found in src/islands/world/" };
 await writeFile(join(out, "sidecar.json"), JSON.stringify(sidecar, null, 1) + "\n");
 await writeFile(
   join(out, "fov.tsv"),
@@ -386,11 +485,28 @@ await writeFile(
     .concat(
       fovSamples.map((s) => {
         const v = dfov(s.t);
+
         return `${s.t.toFixed(4)}\t${s.fov.toFixed(2)}\t${v === null ? "" : v.toFixed(3)}\t${contractFov(s.t).toFixed(4)}`;
       })
     )
     .join("\n") + "\n"
 );
+
+const NL = String.fromCharCode(10);
+if (aimRows.length) {
+  const cols = ["t", "pitch_deg", "yaw_deg", "pitch_rate_deg_s", "yaw_rate_deg_s", "range_m", "cam_y_cutscene"];
+  const fmt = (r) =>
+    [
+      r.t.toFixed(4),
+      r.pitch.toFixed(3),
+      r.yaw.toFixed(3),
+      Number.isFinite(r.dpitch) ? r.dpitch.toFixed(2) : "",
+      Number.isFinite(r.dyaw) ? r.dyaw.toFixed(2) : "",
+      r.range.toFixed(2),
+      r.cam[1].toFixed(3)
+    ].join("\t");
+  await writeFile(join(out, "aim.tsv"), [cols.join("\t"), ...aimRows.map(fmt)].join(NL) + NL);
+}
 
 /* ---------------------------------------------------------------- the table */
 
@@ -438,6 +554,19 @@ for (const [name, e] of Object.entries(ends)) {
   console.log(
     `| ${name} | ${e.measured === null ? "—" : e.measured.toFixed(3)} | ${e.contract.toFixed(3)} | ${e.slope1.toFixed(4)} deg | ${e.slopeH.toFixed(3)} deg/s |`
   );
+}
+if (seam) {
+  console.log(
+    `aim  calibration: at t ${DESCENT.to.toFixed(3)} the camera stands at cutscene y ${seam.eyeAtSeam.toFixed(3)} m against EYE ${FRAME_CONSTANTS.eye}  (delta ${Math.abs(seam.eyeAtSeam - FRAME_CONSTANTS.eye).toFixed(3)} m)`
+  );
+  console.log(`| | t | pitch deg | aim range m | pitch rate deg/s |`);
+  console.log(`| --- | --- | --- | --- | --- |`);
+  console.log(`| typical, 0.1 s before the seam | ${seam.from.toFixed(3)} | ${seam.pitchBefore.toFixed(3)} | ${seam.rangeBefore.toFixed(2)} | ${seam.typicalPitchRate.toFixed(1)} |`);
+  console.log(`| seam | ${seam.t.toFixed(3)} | ${seam.pitchAt.toFixed(3)} | ${seam.rangeAt.toFixed(2)} | ${seam.pitchRate.toFixed(1)} |`);
+  console.log(
+    `seam step  ${seam.pitchStep.toFixed(3)} deg of pitch and ${seam.yawStep.toFixed(3)} deg of yaw in one frame; the aim point moves from ${seam.rangeBefore.toFixed(1)} m ahead to ${seam.rangeAt.toFixed(1)} m ahead`
+  );
+  console.log(`peak pitch rate over the window  ${Math.abs(peakPitch.dpitch ?? 0).toFixed(1)} deg/s at t ${peakPitch.t.toFixed(3)}`);
 }
 console.log(`\nsidecar ${join(out, "sidecar.json")}`);
 if (film) console.log(`film    ${film}`);
