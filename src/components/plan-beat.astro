@@ -301,8 +301,14 @@
       const hudBytes = document.getElementById("hud-bytes")!;
 
       const started = performance.now();
-      const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: "high-performance" });
-      renderer.setPixelRatio(1);
+      // One sample per pixel drew every box edge at 1920x1080. Measured against the reference
+      // still (MEMS-42): grain sigma 2.92 of 255 against its 0.58, thin bright lines 5.74 % of
+      // frame against 1.41 %, 8 px RMS contrast 12.7 against 4.6. Multisampling is on in every
+      // mode -- this is a defect, not a look -- and the buffer is the panel's own pixel grid
+      // rather than a fixed 1x, so a HiDPI display is not drawn at half its resolution.
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+      const DPR = window.devicePixelRatio || 1;
+      renderer.setPixelRatio(Math.max(1, Math.min(2, DPR)));
       renderer.setSize(Math.max(1, stage.clientWidth), Math.max(1, stage.clientHeight));
       // One exposure value for the whole frame, so the mass and their ground rise together.
       const EXPOSURE = 1.0;
@@ -328,6 +334,12 @@
       // Their decoded lighting is the default on this pipeline; ?light=base keeps the
       // older invented sun for comparison.
       const LIGHT_NCZ = (new URLSearchParams(location.search).get("light") ?? "ncz") !== "base";
+      // ?night=1: the reference still's grade -- violet shadow, mint light, and its own tone
+      // curve. Behind a flag because the plan beat's day light is their board's own and the mass
+      // calibration was built against it; the default does not move until the pair has been seen.
+      // The mass only: the medallion and the landmark materials keep their colour, because the
+      // still's medallion is gold and a grade across the whole frame would be wrong.
+      const NIGHT = new URLSearchParams(location.search).get("night") === "1";
       const EDGE_K = (() => {
         const val = new URLSearchParams(location.search).get("edge");
         // A bare load has no ?edge at all, and Number(null) is 0 — which silently turned the
@@ -934,6 +946,7 @@
             uGndCol: { value: GND_RGB.clone() },
             uAmbI: { value: AMB_I },
             uNcz: { value: LIGHT_NCZ ? 1 : 0 },
+            uNight: { value: NIGHT ? 1 : 0 },
             // Their surface: theme albedo, tinted edge, per-district band and cam widening.
             uBase: { value: BASE_COL.clone() },
             uEdgeTint: { value: EDGE_TINT.clone() },
@@ -1090,6 +1103,7 @@
             "  return mix(c, vec3(0.055, 0.058, 0.115), h * 0.86);",
             "}",
             "uniform float uNcz;",
+            "uniform float uNight;",
             "uniform float uEdge;",
             "out vec4 outColor;",
             "vec3 acesSsts(vec3 v) {",
@@ -1104,6 +1118,36 @@
             "  c = clamp((c - 0.435) * 1.1 + 0.435, 0.0, 1.0);",
             "  c = vec3(c.r, c.g * 1.3, c.b * 1.3);",
             "  return pow(clamp(c, 0.0, 1.0), vec3(0.96));",
+            "}",
+            // ?night=1. The reference still's grade, measured on it by MEMS-42: 46.3 % of its frame
+            // sits below L* 5 with a violet cast (mean sRGB [10,3,24], C* 13.8, Lab hue 305 deg) and
+            // its highlights are mint, not cyan ([164,235,214], hue 164 deg, against our
+            // [109,217,229] at 207). The 12 knots are its own display-luma percentile map against
+            // ours, sampled at 0, 1/11 .. 1, evaluated as a sum of smoothstep hinges -- a
+            // dynamically indexed const array did not survive the ANGLE/HLSL path. The chroma is
+            // two measured anchors added with zero luma, so the grade moves a face's hue without
+            // moving its brightness.
+            "float nightCurve(float y) {",
+            "  float t = 0.0;",
+            "  t += 0.0189 * smoothstep(0.0000, 0.0909, y);",
+            "  t += 0.0451 * smoothstep(0.0909, 0.1818, y);",
+            "  t += 0.0805 * smoothstep(0.1818, 0.2727, y);",
+            "  t += 0.1088 * smoothstep(0.2727, 0.3636, y);",
+            "  t += 0.1529 * smoothstep(0.3636, 0.4545, y);",
+            "  t += 0.2623 * smoothstep(0.4545, 0.5455, y);",
+            "  t += 0.1948 * smoothstep(0.5455, 0.6364, y);",
+            "  t += 0.0807 * smoothstep(0.6364, 0.7273, y);",
+            "  t += 0.0255 * smoothstep(0.7273, 0.8182, y);",
+            "  t += 0.0195 * smoothstep(0.8182, 0.9091, y);",
+            "  t += 0.0110 * smoothstep(0.9091, 1.0000, y);",
+            "  return t;",
+            "}",
+            "vec3 nightGrade(vec3 c) {",
+            "  float y = clamp(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);",
+            "  float t = nightCurve(y);",
+            "  vec3 an = mix(vec3(0.0392, 0.0118, 0.0941), vec3(0.6431, 0.9216, 0.8392), smoothstep(0.05, 0.9, t));",
+            "  an -= vec3(dot(an, vec3(0.2126, 0.7152, 0.0722)));",
+            "  return clamp(vec3(t) + an * 1.15, 0.0, 1.0);",
             "}",
             "void main() {",
             "  vec3 n = normalize(vN);",
@@ -1167,6 +1211,7 @@
             "      c += wcol * (step(0.52, wh) * pane) * winFade * aa * (0.35 + 0.5 * fract(wh * 7.0));",
             "    }",
             "    c = grade(acesSsts(c * uExposure * 3.2));",
+            "    if (uNight > 0.5) c = nightGrade(c);",
             "    outColor = vec4(hazeOut(c), 1.0);",
             "  } else {",
             "    vec3 c = albedo * k * ao * uExposure;",
