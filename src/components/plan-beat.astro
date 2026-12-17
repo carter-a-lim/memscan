@@ -108,6 +108,53 @@
         #medallion .mm-projects { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         body.beat #medallion { max-width: 320px; }
       }
+      /* The street station. Without JS this is a document: his name, one line, and how
+         to reach him, in the flow under the medallion. With JS each block is printed on
+         the lit plate it belongs to — the gate board and the shopfront fascia — and
+         scaled to that plate's own projected size, so the text is on the sign rather
+         than floating in front of the street. */
+      #street {
+        position: relative; z-index: 1;
+        margin: 0 auto; max-width: 46ch; padding: 0 24px 8vh;
+        font: 400 15px/1.55 "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+        color: #fff4dc;
+      }
+      #street h2, #street h3 {
+        margin: 0 0 6px; font-weight: 700; letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      #street .st-kicker {
+        margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.14em;
+        text-transform: uppercase; color: #35e0e0;
+      }
+      #street .st-kicker .dim { color: #8a90b8; }
+      #street .st-contact { margin: 0; padding: 0; font-size: 12px; }
+      #street .st-seg { color: #ffc24a; font-weight: 600; margin-right: 6px; }
+      #shopfront { margin-top: 28px; }
+      /* The parent must not carry a stacking context in beat mode, or the fixed children are
+         painted inside it and end up behind the canvas. */
+      body.beat #street { padding: 0; margin: 0; position: static; z-index: auto; }
+      body.beat #street > div {
+        position: fixed; left: 0; top: 0; z-index: 3;
+        margin: 0; padding: 0;
+        transform-origin: 50% 50%;
+        opacity: 0;
+        /* Selectable: the station's copy is text on the page, not paint on the render. */
+        pointer-events: auto; user-select: text;
+        will-change: transform, opacity;
+        text-align: center;
+      }
+      /* Printed on a lit plate, so the ink goes dark and the display keeps the two
+         accents. No plate of its own: the geometry is the plate. */
+      body.beat #street > div { color: #0b1220; }
+      body.beat #street .st-kicker { color: #123a44; }
+      body.beat #street .st-kicker .dim { color: #2c3a4a; }
+      body.beat #street h2 { margin: 0 0 4px; font-size: 19px; text-shadow: 2px 0 #ff2a5a, -2px 0 #0f5f66; }
+      body.beat #street .st-line { margin: 0; font-size: 12px; line-height: 1.3; }
+      body.beat #street h3 { font-size: 16px; text-shadow: 2px 0 #ff2a5a, -2px 0 #0f5f66; }
+      body.beat #street .st-contact { font-size: 11px; line-height: 1.45; white-space: nowrap; }
+      body.beat #street .st-kicker { font-size: 10px; margin: 0 0 4px; }
+      body.beat #street .st-seg { color: #7a4a05; }
     </style>
   </head>
   <body>
@@ -129,6 +176,20 @@
         <li><span class="mm-seg">04</span> TODO(carter)</li>
         <li><span class="mm-seg">05</span> TODO(carter)</li>
       </ol>
+    </section>
+    <section id="street" aria-labelledby="st-name">
+      <div id="gate-sign">
+        <h2 id="st-name">Carter Lim</h2>
+        <p class="st-line">TODO(carter)</p>
+      </div>
+      <div id="shopfront">
+        <p class="st-kicker">REACH <span class="dim">· TODO(carter)</span></p>
+        <p class="st-contact">
+          <span class="st-seg">mail</span>TODO(carter)
+          <span class="st-seg">github</span>TODO(carter)
+          <span class="st-seg">linkedin</span>TODO(carter)
+        </p>
+      </div>
     </section>
     <div id="controls">
       <label for="view">view radius</label>
@@ -1780,6 +1841,10 @@
         aim: new THREE.Vector3(BEAT_TARGET.x, 0, BEAT_TARGET.z),
         endFov: 50,
         ready: false,
+        panels: null as null | {
+          gate?: { x: number; y: number; z: number; ax: number; az: number; halfW: number; halfH: number };
+          shop?: { x: number; y: number; z: number; ax: number; az: number; halfW: number; halfH: number };
+        },
         street: null as null | {
           x: number;
           z: number;
@@ -2101,6 +2166,64 @@
        * moving, and gets the camera off the medallion inside the first tenth of the beat.
        */
       const descentEase = (p: number) => p * p;
+      const gateEl = document.getElementById("gate-sign");
+      const shopEl = document.getElementById("shopfront");
+      /**
+       * Print a DOM block onto a lit plate: project the plate's own four corners, then place
+       * and scale the block to cover what the plate covers. This is what keeps the street
+       * station anchored in the world — the text is the sign's lettering, sized by the sign,
+       * not a card pinned at a readable size over the street.
+       */
+      const printOn = (
+        el: HTMLElement | null,
+        rect: { x: number; y: number; z: number; ax: number; az: number; halfW: number; halfH: number } | undefined,
+        fade: number
+      ) => {
+        if (!el) return;
+        if (!rect || fade <= 0.004) {
+          el.style.opacity = "0";
+          return;
+        }
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        let behind = false;
+        const v = new THREE.Vector3();
+        for (const [u, w] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          v.set(rect.x + rect.ax * rect.halfW * u, rect.y + rect.halfH * w, rect.z + rect.az * rect.halfW * u).project(camera);
+          if (v.z > 1 || v.z < -1) behind = true;
+          const px = (v.x * 0.5 + 0.5) * innerWidth;
+          const py = (-v.y * 0.5 + 0.5) * innerHeight;
+          minX = Math.min(minX, px);
+          maxX = Math.max(maxX, px);
+          minY = Math.min(minY, py);
+          maxY = Math.max(maxY, py);
+        }
+        if (behind) {
+          el.style.opacity = "0";
+          return;
+        }
+        const cx = (minX + maxX) / 2;
+        const cy = (minY + maxY) / 2;
+        const wide = Math.max(6, maxX - minX);
+        const tall = Math.max(6, maxY - minY);
+        const baseW = el.offsetWidth || 240;
+        const baseH = el.offsetHeight || 60;
+        // Fitted to the plate on its tighter axis, so the lettering stays on the sign instead
+        // of spilling onto the wall behind it; clamped so a 300 m plate keeps a floor.
+        const scale = Math.min(2.2, Math.max(0.42, Math.min(wide / baseW, tall / baseH)));
+        el.style.transform = `translate(-50%, -50%) translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px) scale(${scale.toFixed(3)})`;
+        el.style.opacity = fade.toFixed(3);
+      };
+      const anchorStreet = (gateFade: number, shopFade: number) => {
+        const panels = DESCENT.panels;
+        // project() reads matrixWorldInverse, and a pose that only sets position and lookAt
+        // leaves it a frame stale: without this the panels landed in the sky.
+        camera.updateMatrixWorld();
+        printOn(gateEl, panels?.gate, smoother(Math.min(1, Math.max(0, gateFade))));
+        printOn(shopEl, panels?.shop, smoother(Math.min(1, Math.max(0, shopFade))));
+      };
       /** The avenue's width: 0 at the plan pose, full width once the street is in frame. */
       const setCorridor = (half: number) => {
         const st = DESCENT.street;
@@ -2217,6 +2340,17 @@
             prev = cur;
           }
         };
+        const PAPER = 0xfff4dc;
+        /** A flat quad of a sign: width along (axx, azz), height along y. */
+        const face = (cx: number, cy: number, cz: number, axx: number, azz: number, hw: number, hh: number, colour: number) => {
+          quad(
+            colour,
+            [cx - axx * hw, cy - hh, cz - azz * hw],
+            [cx + axx * hw, cy - hh, cz + azz * hw],
+            [cx + axx * hw, cy + hh, cz + azz * hw],
+            [cx - axx * hw, cy + hh, cz - azz * hw]
+          );
+        };
         const block = (off: number, t: number, w: number, h: number, lift: number, colour: number) => {
           const c = at2(t);
           const x = c.x + px * off;
@@ -2274,8 +2408,51 @@
             quad(colour, [x0, a.g + h - thick, z0], [x1, a.g + h - thick, z1], [x1, a.g + h + thick, z1], [x0, a.g + h + thick, z0]);
           };
           bar(15, 0.3, LIP);
-          bar(12.4, 0.16, HEAD);
           bar(2.6, 0.16, LIP);
+          // The gate board: a lit surface across the avenue that his name is printed on.
+          // A sign has to be a thing in the world a reader's eye is already on.
+          face(a.x, a.g + 15.4, a.z, px, pz, 18, 4.4, PAPER);
+          face(a.x, a.g + 10.7, a.z, px, pz, 18, 0.12, LIP);
+          if (DESCENT.panels) {
+            DESCENT.panels.gate = { x: a.x, y: a.g + 15.4, z: a.z, ax: px, az: pz, halfW: 17, halfH: 4.1 };
+          }
+          // The shop: a corner frontage on the right pavement, its face turned part way
+          // back down the avenue so a person standing in the street reads it square on.
+          // It sits where the avenue's own slot is already open, so it needs no cut of its
+          // own; the mass wall behind it stands at 17 m.
+          const sh = at2(46);
+          const sAng = at.axis - 0.58;
+          const wx = Math.sin(sAng);
+          const wz = Math.cos(sAng);
+          const sx = sh.x + px * 15.4;
+          const sz = sh.z + pz * 15.4;
+          const shopG = sh.g + 0.3;
+          // One storey: a dark frontage, a lit shop window at 0.8–3.2 m that the contact
+          // block is printed on, a dark fascia band above it and a sodium lip over that.
+          // Each layer steps a few centimetres out of the frontage: coplanar quads z-fight,
+          // and the frontage's dark body was winning over its own lit window.
+          const step = (d: number) => ({ x: sx - px * d, z: sz - pz * d });
+          const s0 = step(0);
+          const s1 = step(0.07);
+          const s2 = step(0.14);
+          const s3 = step(0.21);
+          face(s0.x, shopG + 1.95, s0.z, wx, wz, 5.6, 1.95, POST);
+          face(s1.x, shopG + 2.0, s1.z, wx, wz, 5.1, 1.2, PAPER);
+          face(s2.x, shopG + 3.5, s2.z, wx, wz, 5.6, 0.3, KERB);
+          face(s3.x, shopG + 3.86, s3.z, wx, wz, 5.6, 0.09, LIP);
+          quad(POST,
+            [sx - wx * 5.6, shopG, sz - wz * 5.6],
+            [sx - wx * 5.1, shopG, sz - wz * 5.1],
+            [sx - wx * 5.1, shopG + 3.2, sz - wz * 5.1],
+            [sx - wx * 5.6, shopG + 3.2, sz - wz * 5.6]);
+          quad(POST,
+            [sx + wx * 5.1, shopG, sz + wz * 5.1],
+            [sx + wx * 5.6, shopG, sz + wz * 5.6],
+            [sx + wx * 5.6, shopG + 3.2, sz + wz * 5.6],
+            [sx + wx * 5.1, shopG + 3.2, sz + wz * 5.1]);
+          if (DESCENT.panels) {
+            DESCENT.panels.shop = { x: s1.x, y: shopG + 2.0, z: s1.z, ax: wx, az: wz, halfW: 4.9, halfH: 1.15 };
+          }
           const th = at2(gt + 4);
           quad(
             LIP,
@@ -2407,6 +2584,9 @@
         }
         setHaze(pt.reach);
         setCorridor(16 * smoother(Math.min(1, Math.max(0, (t - 0.06) / 0.4))));
+        // The two street panels come up over the last part of the drop: the gate once the
+        // avenue runs at the park, the shop once the street's end is worth reading.
+        anchorStreet((t - 0.5) / 0.16, (t - 0.64) / 0.16);
         return { e, fov, tilt: tiltDeg, reach: pt.reach, y: pt.y };
       };
 
@@ -2435,6 +2615,7 @@
         const startedAt = performance.now();
         const pose = beatPose(p);
         setCorridor(0);
+        anchorStreet(0, 0);
         anchorMedallion(Math.min(1, Math.max(0, (p - 0.42) / 0.38)));
         renderer.render(scene, camera);
         const ms = performance.now() - startedAt;
@@ -2490,6 +2671,7 @@
         DESCENT.tiltStart = (Math.atan2(h0, y0) * 180) / Math.PI;
         DESCENT.bearingStart = Math.atan2(0.12, Math.sin(tilt0));
         pickStreetEnd();
+        DESCENT.panels = {};
         if (DESCENT.street) buildStreet({ x: DESCENT.street.x, z: DESCENT.street.z, axis: DESCENT.street.axis, len: DESCENT.street.len });
         const draw = () => drawQ(beatProgress());
         if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
