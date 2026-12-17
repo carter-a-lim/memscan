@@ -164,8 +164,16 @@
 
       // Their per-district decode parameters, read from assets/js/constants.js. Their table is
       // the district's real instance list; ours was an aggregation of it.
-      const DDS_META: Record<string, { cubeSize: number; transMin: number[]; transMax: number[]; offset: number[] }> = {
-        city_center: { cubeSize: 168.289993, transMin: [-770.609192, -530.549133, -40.6581497], transMax: [1316.82483, 649.75531, 642.893127], offset: [-2116.637, 106.508] }
+      type DistrictMeta = { cubeSize: number; transMin: number[]; transMax: number[]; offset: number[] };
+      const DDS_META: Record<string, DistrictMeta> = {
+        city_center: { cubeSize: 168.289993, transMin: [-770.609192, -530.549133, -40.6581497], transMax: [1316.82483, 649.75531, 642.893127], offset: [-2116.637, 106.508] },
+        westbrook: { cubeSize: 197.0, transMin: [-1078.94739, -1148.69434, -18.4205875], transMax: [1155.12, 1562.87903, 507.894714], offset: [-97.209, 590.849] },
+        heywood: { cubeSize: 197.236832, transMin: [-1080.35107, -418.153046, -38.4002304], transMax: [1136.94556, 1372.15979, 374.181305], offset: [-1576.732, -1002.811] },
+        pacifica: { cubeSize: 305.600006, transMin: [-4008.396, -4575.14941, -51.9539986], transMax: [8258.31641, 7254.10059, 264.306946], offset: [-2422.441, -2368.156] },
+        santo_domingo: { cubeSize: 139.342102, transMin: [-1328.95288, -1880.02502, -37.5960007], transMax: [1555.26318, 1369.01294, 332.348328], offset: [-15.944, -1610.08] },
+        watson: { cubeSize: 237.175003, transMin: [-1254.46997, -1258.68469, -24.7028503], transMax: [1988.5448, 2032.52405, 475.268005], offset: [-1979.372, 1873.951] },
+        dogtown: { cubeSize: 198.020691, transMin: [-2650.0, -3126.6084, -0.750015974], transMax: [-1025.51855, -1803.58118, 493.576111], offset: [0.0, 0.0] },
+        spaceport: { cubeSize: 115.298218, transMin: [-1168.5874, -765.104614, -41.4592323], transMax: [1219.45483, 1018.70129, 296.498138], offset: [-4200.0, 200.0] }
       };
       const DDS_BASE = "https://nczoning.net/assets/dds/";
       const DDS_DISTRICT = new URLSearchParams(location.search).get("district") ?? "city_center";
@@ -176,6 +184,19 @@
       // Their `_m` surface fold is on by default; `?m=0` is the A/B switch that proves the
       // difference in a frame rather than in a description.
       const MASS_DETAIL = new URLSearchParams(location.search).get("m") !== "0";
+      // Neighbouring districts: all eight by default, `?districts=1` for the single-district
+      // frame and `?districts=3` for the three nearest. City Center stays the district the beat
+      // is framed on and aimed at, whatever this says; the others are context that makes the
+      // frame read as a city.
+      const DISTRICTS = (() => {
+        // Eight is the default because it measured inside the gate: 16.7 ms median and 19.2 ms
+        // worst across the whole scroll with 255,220 instances and 3.32 M triangles, against
+        // 16.7 / 18.5 at one district. `?districts=1` puts it back.
+        const raw = new URLSearchParams(location.search).get("districts") ?? "all";
+        if (raw === "all" || raw === "8") return Object.keys(DDS_META).length;
+        const n = Number(raw);
+        return Number.isFinite(n) && n >= 1 && n <= 8 ? Math.floor(n) : 1;
+      })();
 
       const CELL_M = (() => {
         const raw = Number(new URLSearchParams(location.search).get("cell"));
@@ -516,7 +537,12 @@
         return out;
       };
 
-      const buildMass = (inst: Inst[]) => {
+      /**
+       * One mass draw. `frame` is false for the neighbouring districts: they must not move the
+       * beat's aim, its median framing or its reported instance count — Carter's medallion is
+       * the centre of the beat and City Center is the district it is centred in.
+       */
+      const buildMass = (inst: Inst[], frame = true) => {
         const h = Math.ceil((inst.length * 2) / TEX_W);
         const data = new Float32Array(TEX_W * h * 4);
         inst.forEach((b, i) => {
@@ -532,11 +558,12 @@
         });
         const coarse = inst.filter((b) => b.lod === 1);
         const centres: Array<[number, number]> = (coarse.length ? coarse : inst).map((b) => [b.x, b.z]);
-        (window as unknown as { __massCentres: Array<[number, number]> }).__massCentres = centres;
-        for (const [x, z] of centres) massBox.expandByPoint(new THREE.Vector3(x, 0, z));
-        (window as unknown as { __massCounts: unknown }).__massCounts = { total: inst.length };
-        (window as unknown as { __massMode: string }).__massMode =
-          MASS_MODE === "parcels" ? "parcels" : "dds";
+        if (frame) {
+          (window as unknown as { __massCentres: Array<[number, number]> }).__massCentres = centres;
+          for (const [x, z] of centres) massBox.expandByPoint(new THREE.Vector3(x, 0, z));
+          (window as unknown as { __massCounts: unknown }).__massCounts = { total: inst.length };
+          (window as unknown as { __massMode: string }).__massMode = MASS_MODE === "parcels" ? "parcels" : "dds";
+        }
 
         const tex = new THREE.DataTexture(data, TEX_W, h, THREE.RGBAFormat, THREE.FloatType);
         tex.minFilter = THREE.NearestFilter;
@@ -703,9 +730,12 @@
           ].join("\n")
         });
 
-        massMaterial = mat;
+        massMaterials.push(mat);
         const mesh = new THREE.Mesh(geom, mat);
+        // The instance positions live in the data texture, so the box's own bounding sphere
+        // describes nothing: without this every mass but the framed one is culled at the origin.
         mesh.frustumCulled = false;
+        if (!frame) return mesh;
         (window as unknown as { __massCentres: Array<[number, number]> }).__massCentres = centres;
         for (const [x, z] of centres) massBox.expandByPoint(new THREE.Vector3(x, 0, z));
         return mesh;
@@ -732,9 +762,9 @@
       let loaded = 0;
       const total = FILES.length + new Set(LANDMARK_META.map((m) => m.file)).size;
 
-      let massMaterial: THREE.RawShaderMaterial | null = null;
+      const massMaterials: THREE.RawShaderMaterial[] = [];
       const draw = () => {
-        if (massMaterial) massMaterial.uniforms.uCam.value.set(camera.position.x, camera.position.z);
+        for (const m of massMaterials) m.uniforms.uCam.value.set(camera.position.x, camera.position.z);
         renderer.render(scene, camera);
         const tele = (window as unknown as { __plan3d?: Record<string, unknown> }).__plan3d ?? {};
         tele.calls = renderer.info.render.calls;
@@ -986,6 +1016,47 @@
         };
       };
 
+      /**
+       * Their other seven district tables, as context. Ordered by distance from the beat's aim
+       * so `?districts=3` means the three nearest rather than whichever name sorts first. The
+       * neighbours get their own mass and their own material with `uMOn` at 0: their `_m` map is
+       * district-local, so a context district must not sample City Center's.
+       */
+      const addNeighbours = async () => {
+        const names = Object.keys(DDS_META)
+          .filter((n) => n !== DDS_DISTRICT)
+          .map((n) => {
+            const m = DDS_META[n];
+            const cx = (m.transMin[0] + m.transMax[0]) / 2 + m.offset[0];
+            const cz = -((m.transMin[1] + m.transMax[1]) / 2 + m.offset[1]);
+            return { n, distanceM: Math.hypot(cx - BEAT_TARGET.x, cz - BEAT_TARGET.z) };
+          })
+          .sort((a, b) => a.distanceM - b.distanceM)
+          .slice(0, DISTRICTS - 1);
+        const parts = await Promise.all(
+          names.map(async ({ n, distanceM }) => {
+            const t0 = performance.now();
+            const res = await fetch(`${DDS_BASE}${n}_data.dds`);
+            const buf = await res.arrayBuffer();
+            const t1 = performance.now();
+            const decoded = decodeDds(buf, DDS_META[n]);
+            const t2 = performance.now();
+            return { name: n, distanceM: Math.round(distanceM), bytes: buf.byteLength, fetchMs: +(t1 - t0).toFixed(1), decodeMs: +(t2 - t1).toFixed(1), boxes: decoded.length, inst: decoded };
+          })
+        );
+        const all = parts.flatMap((p) => p.inst);
+        if (all.length) scene.add(buildMass(all, false));
+        (window as unknown as { __districts: unknown }).__districts = {
+          drawn: DISTRICTS,
+          ctxBoxes: all.length,
+          ctxBytes: parts.reduce((sum, p) => sum + p.bytes, 0),
+          ctxFetchMs: +parts.reduce((sum, p) => sum + p.fetchMs, 0).toFixed(1),
+          ctxDecodeMs: +parts.reduce((sum, p) => sum + p.decodeMs, 0).toFixed(1),
+          ctxTexBytes: all.length * 8 * 4,
+          entries: parts.map(({ inst, ...rest }) => rest)
+        };
+      };
+
       const addMass = async () => {
         try {
           let inst: Inst[];
@@ -998,16 +1069,17 @@
             (window as unknown as { __massMode: string }).__massMode = "dds";
           }
           scene.add(buildMass(inst));
+          const frameMat = massMaterials[massMaterials.length - 1];
           // Their `_m` map, fetched and decoded after the table so a slow or missing texture
           // cannot hold the masses back; until it lands the shader runs unmodulated.
           if (MASS_MODE !== "parcels" && MASS_DETAIL) {
             try {
               const meta = DDS_META[DDS_DISTRICT];
               const detail = await loadMassDetail(DDS_DISTRICT, meta);
-              if (massMaterial) {
-                massMaterial.uniforms.uM.value = detail.tex;
-                massMaterial.uniforms.uMUvX.value.copy(detail.origin);
-                massMaterial.uniforms.uMOn.value = 1;
+              if (frameMat) {
+                frameMat.uniforms.uM.value = detail.tex;
+                frameMat.uniforms.uMUvX.value.copy(detail.origin);
+                frameMat.uniforms.uMOn.value = 1;
               }
               (window as unknown as { __massDetail: unknown }).__massDetail = { mode: "m.dds", ...detail.stats };
             } catch (err) {
@@ -1016,10 +1088,17 @@
           } else {
             (window as unknown as { __massDetail: unknown }).__massDetail = { mode: "off" };
           }
+          // Neighbours load after the district the beat is framed on, so a slow or missing
+          // neighbourhood table can never hold the beat back.
+          if (MASS_MODE !== "parcels" && DISTRICTS > 1) await addNeighbours();
           // The mass decides the frame: refit once it exists, or the camera stays on the
           // whole ground mesh and the district lands off-centre.
           fit();
           renderer.render(scene, camera);
+          (window as unknown as { __plan3d: Record<string, unknown> }).__plan3d = {
+            ...((window as unknown as { __plan3d?: object }).__plan3d ?? {}),
+            massFirstFrameMs: +(performance.now() - started).toFixed(1)
+          };
         } catch (err) {
           (window as unknown as { __plan3dError?: string }).__plan3dError = String(err).slice(0, 300);
         }
