@@ -5,7 +5,7 @@
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-const targets = ["dist/trace/ncn-map.json"];
+const targets = ["dist/trace/ncn-map.json", "dist/trace/ncn-lots.json"];
 for (const rel of targets) {
   const p = join(process.cwd(), rel);
   if (existsSync(p)) {

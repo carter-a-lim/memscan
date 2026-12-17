@@ -14,3 +14,4 @@ ref/
 # the district network derived from Night City Navigator's map: ODbL derivative,
 # local-only, served by /trace from a build artifact and never committed
 public/trace/ncn-map.json
+public/trace/ncn-lots.json

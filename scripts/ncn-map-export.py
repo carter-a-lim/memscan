@@ -347,6 +347,27 @@ def main():
     subprocess.run(["node", os.path.join(ROOT, "scripts", "ncn-raster.mjs"), layer_path, png, str(K)],
                    check=True, cwd=ROOT)
     mask = np.array(Image.open(png).convert("L")) < 150
+    # what the export itself paints at a point: the only reliable water test,
+    # because the bay is drawn as one path with the land knocked out of it
+    full_png = os.path.join(WORK, "full.png")
+    subprocess.run(["node", os.path.join(ROOT, "scripts", "ncn-raster.mjs"),
+                    os.path.join(REF, "ncn-map.svg"), full_png, "2"], check=True, cwd=ROOT)
+    full = np.array(Image.open(full_png).convert("RGB"))
+    FK = full.shape[1] / 698.0
+    REFC = {(170, 211, 223): "water", (200, 250, 204): "park", (144, 193, 123): "park", (200, 215, 171): "park"}
+
+    def paint_at(u, v):
+        px, py = int(u * FK), int(v * FK)
+        win = full[max(0, py - 5):py + 6, max(0, px - 5):px + 6].reshape(-1, 3)
+        best, n = "block", 0
+        for ref, kind in REFC.items():
+            hit = int((np.abs(win.astype(int) - np.array(ref)).sum(axis=1) < 24).sum())
+            if hit > n:
+                best, n = kind, hit
+        return best if n >= 50 else "block"
+    # the drawn road polygons themselves, kept for the lot gates
+    np.savez_compressed(os.path.join(CACHE, "roads-mask.npz"), mask=mask, K=K, S=S,
+                        th=float(TH), tx=TX, tz=TZ, ox=origin[0], oz=origin[1])
     lab, n = ndimage.label(~mask, structure=np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]]))
     objs = ndimage.find_objects(lab)
     mpp = S / K
@@ -368,6 +389,11 @@ def main():
             simp = simp[:-1]
         w, h, ang, rect_a = min_rect(simp)
         cx, cz = simp[:, 0].mean(), simp[:, 1].mean()
+        u = ((cx - TX) * np.cos(TH) + (cz - TZ) * np.sin(TH)) / S
+        v = (-(cx - TX) * np.sin(TH) + (cz - TZ) * np.cos(TH)) / S
+        kind = paint_at(u, v)
+        if kind != "block":
+            continue
         blocks.append({"id": "b%d" % i, "c": [cx, cz], "w": w, "d": h, "ry": ang,
                        "area_m2": area_m2, "fill": area_m2 / rect_a, "poly": simp})
     blocks.sort(key=lambda b: -b["area_m2"])

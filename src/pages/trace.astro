@@ -44,6 +44,7 @@ if (dev) {
       <nav class="trace-layers" aria-label="Layers">
         <label><input type="checkbox" data-layer="roads" checked /> Roads</label>
         <label><input type="checkbox" data-layer="blocks" checked /> Blocks</label>
+        <label><input type="checkbox" data-layer="lots" checked /> Lots</label>
         <label><input type="checkbox" data-layer="districts" checked /> Districts</label>
         <label><input type="checkbox" data-layer="traced" /> Traced frame table</label>
         <label><input type="checkbox" data-layer="frame" /> Anime frame</label>
@@ -82,6 +83,7 @@ if (dev) {
 
   <script>
     const MAP = "/trace/ncn-map.json";
+    const LOTS = "/trace/ncn-lots.json";
     const TRACED = "/trace/district-parcels.json";
     const POLL_MS = 2000;
     const stage = document.getElementById("stage");
@@ -93,22 +95,27 @@ if (dev) {
     const FRAME_SRC = stage.dataset.base ?? "";
 
     /** His export's classes, measured: casing colour, fill colour, widths in metres. */
+    /**
+     * His export's classes, measured: casing colour, fill colour, and the width of
+     * the fill in metres. The casing is what his map draws behind the fill; locals
+     * carry none, so the mesh reads as fine as his export does at default zoom.
+     */
     const CLASS = {
-      motorway: { casing: "#DC2A67", fill: "#E892A2", w: 24.2 },
+      motorway: { casing: "#DC2A67", fill: "#E892A2", w: 20.8 },
       motorway_link: { casing: "#DC2A67", fill: "#E892A2", w: 15.3 },
-      trunk: { casing: "#C84E2F", fill: "#F9B29C", w: 24.2 },
+      trunk: { casing: "#C84E2F", fill: "#F9B29C", w: 20.8 },
       trunk_link: { casing: "#C84E2F", fill: "#F9B29C", w: 15.3 },
-      primary: { casing: "#A06B00", fill: "#FCD6A4", w: 24.2 },
+      primary: { casing: "#A06B00", fill: "#FCD6A4", w: 20.8 },
       primary_link: { casing: "#A06B00", fill: "#FCD6A4", w: 15.3 },
-      secondary: { casing: "#707D05", fill: "#F7FABF", w: 24.2 },
+      secondary: { casing: "#707D05", fill: "#F7FABF", w: 20.8 },
       secondary_link: { casing: "#707D05", fill: "#F7FABF", w: 15.3 },
-      tertiary: { casing: "#8F8F8F", fill: "#FFFFFF", w: 24.2 },
+      tertiary: { casing: "#8F8F8F", fill: "#FFFFFF", w: 21.3 },
       tertiary_link: { casing: "#8F8F8F", fill: "#FFFFFF", w: 15.3 },
-      unclassified: { casing: "#BBBBBB", fill: "#FFFFFF", w: 14.5 },
-      residential: { casing: "#BBBBBB", fill: "#FFFFFF", w: 11.6 },
-      living_street: { casing: "#BBBBBB", fill: "#FFFFFF", w: 11.6 },
-      pedestrian: { casing: "#BBBBBB", fill: "#FFFFFF", w: 9 },
-      service: { casing: "#BBBBBB", fill: "#FFFFFF", w: 8.5 }
+      unclassified: { casing: null, fill: "#F2F2F2", w: 14.5 },
+      residential: { casing: null, fill: "#EDEDED", w: 11.6 },
+      living_street: { casing: null, fill: "#EDEDED", w: 11.6 },
+      pedestrian: { casing: null, fill: "#E6E6E6", w: 9.0 },
+      service: { casing: null, fill: "#E6E6E6", w: 8.5 }
     };
     const ORDER = ["service", "residential", "living_street", "pedestrian", "unclassified", "tertiary", "tertiary_link", "secondary", "secondary_link", "primary", "primary_link", "trunk", "trunk_link", "motorway", "motorway_link"];
 
@@ -203,14 +210,18 @@ if (dev) {
         .map((k) => {
           const c = CLASS[k];
           const d = byClass.get(k).join(" ");
-          return `<path d="${d}" fill="none" stroke="${c.casing}" stroke-width="${m2u(c.w)}" stroke-linecap="round" stroke-linejoin="round"/>`
-            + `<path d="${d}" fill="none" stroke="${c.fill}" stroke-width="${m2u(c.w - 4.6)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+          const casing = c.casing
+            ? `<path d="${d}" fill="none" stroke="${c.casing}" stroke-width="${m2u(c.w + 3.4)}" stroke-linecap="round" stroke-linejoin="round"/>`
+            : "";
+          return casing + `<path d="${d}" fill="none" stroke="${c.fill}" stroke-width="${m2u(c.w)}" stroke-linecap="round" stroke-linejoin="round"/>`;
         })
         .join("");
       layers.push(`<g class="layer-roads">${roads}</g>`);
 
       const districts = doc.districts.map((d) => `<path d="${path(d.p, false)}"/>`).join("");
       layers.push(`<g class="layer-districts" fill="none" stroke="#B9A8E0" stroke-width="${m2u(1.8)}" stroke-dasharray="${m2u(30)} ${m2u(20)}" stroke-opacity="0.75">${districts}</g>`);
+
+      layers.push(`<g class="layer-lots"></g>`);
 
       if (doc.traced) {
         layers.push(`<g class="layer-traced" fill="none" stroke="#35E0E0" stroke-width="${m2u(4)}" stroke-opacity="0.95"></g>`);
@@ -230,6 +241,42 @@ if (dev) {
       statusEl.textContent = `${doc.roads.length} road ways Â· ${doc.blocks.length} blocks Â· updated ${clock}`;
       statusEl.dataset.error = "";
     };
+
+    /** Lots: one rectangle per lot, at the block's own angle, coloured by height. */
+    const drawLots = (extent) => {
+      const g = svg.querySelector(".layer-lots");
+      if (!g) return;
+      fetch(`${LOTS}?t=${Date.now()}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((tab) => {
+          if (!tab?.lots) return;
+          const hi = 470;
+          const body = tab.lots
+            .map((l) => {
+              const a = (l.ry * Math.PI) / 180;
+              const c = Math.cos(a);
+              const si = Math.sin(a);
+              const hw = l.w / 2;
+              const hd = l.d / 2;
+              const pts = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]]
+                .map(([px, pz]) => `${(l.c[0] + px * c - pz * si).toFixed(1)} ${(l.c[1] + px * si + pz * c).toFixed(1)}`)
+                .join(" L ");
+              const t = Math.min(1, l.height / hi);
+              const fill = t > 0.55 ? "#FF2A5A" : t > 0.28 ? "#FFC24A" : "#35E0E0";
+              return `<path data-heights="${Math.round(l.height)}" data-area="${Math.round(l.area)}" data-name="${l.name ?? ""}" d="M ${pts} Z" fill="${fill}" fill-opacity="${(0.18 + 0.5 * t).toFixed(2)}" stroke="${fill}" stroke-opacity="0.7" stroke-width="${m2u(1.2)}"/>`;
+            })
+            .join("");
+          g.innerHTML = body;
+          lotsCount = tab.lots.length;
+          const box = document.querySelector('[data-layer="lots"]');
+          if (box) g.style.display = box.checked ? "" : "none";
+          const clock = new Date(tab.generated).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+          statusEl.textContent = `${latestDoc?.roads.length ?? 0} road ways · ${latestDoc?.blocks.length ?? 0} blocks · ${lotsCount} lots · updated ${clock}`;
+        })
+        .catch(() => {});
+    };
+
+    let lotsCount = 0;
 
     /** The old frame-derived table, drawn where the fit puts it, and the still under it. */
     const drawTraced = (doc) => {
@@ -291,6 +338,7 @@ if (dev) {
           setReg(doc.registration, doc);
         }
         if (document.querySelector('[data-layer="traced"]').checked) drawTraced(doc);
+        drawLots(doc.extent);
         statusEl.dataset.error = "";
       } catch (err) {
         statusEl.dataset.error = String(err instanceof Error ? err.message : err);
