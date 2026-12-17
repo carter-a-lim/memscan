@@ -1,16 +1,20 @@
-"""Fit the decoded instance cloud onto the map, over the whole handedness space.
+"""Refine Carter's dialled transform, locally, and print how far the solver moved him.
 
-Two objectives, three chiralities, one table:
+The primary statistic is the share of decoded footprint sitting on a *road
+centreline* buffer (6 m wide). Buildings legitimately abut kerbs, verges and both
+carriageways, so raw casing overlap is biased: minimising it drags the city off the
+network instead of onto it. Nothing legitimate sits on a road centre.
 
-  road overlap     minimise the area of decoded building footprint that lands on
-                   a road. No correspondences; it is what the eye judges.
-  plate procrustes rigid fit over the correspondences between the map's 28 drawn
-                   plates and their nearest decoded boxes, under the same placement.
+His fit is nearly right, so this does not search the space: the mirror is fixed to
+his choice, the rotation may move 4 degrees, each offset 60 m, and the scale is the
+one term allowed to find its own value in 0.94..1.06. Objective is unchanged: the
+area-weighted share of decoded building footprint that lands on a road, normalised
+by the footprint that stays inside the map so sliding the city off the sheet cannot
+win. The plate residual is printed as the secondary check.
 
-A mirrored cloud cannot be rotated onto its mirror image, so the wrong chirality
-shows up as a residual floor far above the right one. Whatever wins is written to
-ref/nczoning/registration.json as an explicit matrix with --write, with the fit
-that produced it in the note.
+Output: the deltas, and (with --write) ref/nczoning/refined.json. Nothing here
+changes scripts/ncz_transform.py — a new transform is a decision, not a script
+side effect.
 """
 import json
 import os
@@ -19,60 +23,51 @@ import sys
 import numpy as np
 from scipy.optimize import differential_evolution, minimize
 
+import ncz_transform as X
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 MAP = os.path.join(ROOT, "public", "trace", "ncn-map.json")
 INST = os.path.join(ROOT, "ref", "nczoning", "instances.json")
-BASE = os.path.join(ROOT, "ref", "nczoning", "registration-base.json")
-OUT = os.path.join(ROOT, "ref", "nczoning", "registration.json")
 DRAWN = os.path.join(ROOT, "public", "trace", "ncn-buildings.json")
+OUT = os.path.join(ROOT, "ref", "nczoning", "refined.json")
 
 CELL = 3.0
+CENTRE_M = 3.0  # half-width of the centreline buffer: 6 m of road centre
 MIN_AREA, MIN_HEIGHT = 120.0, 6.0
-CHIRAL = [("as-is", 1.0, 1.0), ("flip X", -1.0, 1.0), ("flip Z", 1.0, -1.0)]
+B_ROT, B_T, B_S = 4.0, 60.0, (0.94, 1.06)
 
 doc = json.load(open(MAP, encoding="utf-8"))
 inst = json.load(open(INST, encoding="utf-8"))
-base = json.load(open(BASE, encoding="utf-8"))
 drawn = json.load(open(DRAWN, encoding="utf-8"))
 widths = {k: float(np.median(v["widths_m"])) for k, v in doc["classTable"].items()}
 
-CS = np.array(base["centre_src"], dtype=float)
-CT = np.array(base["centre_tgt"], dtype=float)
-TH0, S0 = base["rotation_deg"], base["scale"]
-
-
-def rad(deg):
-    a = np.radians(deg)
-    return np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
-
-
-# shipped placement, frozen: this is the frame the dials on /trace operate in
-SHIP = np.column_stack([
-    np.array([b["x"] for d in inst.values() for b in d["instances"]]),
-    np.array([b["y"] for d in inst.values() for b in d["instances"]]),
-])
-BOXW = np.array([b["w"] * S0 for d in inst.values() for b in d["instances"]])
-BOXD = np.array([b["d"] * S0 for d in inst.values() for b in d["instances"]])
-BOXH = np.array([b["h"] * S0 for d in inst.values() for b in d["instances"]])
-BYAW = np.array([b["yaw"] for d in inst.values() for b in d["instances"]])
-SHIPPED = (SHIP - CS) @ rad(TH0).T * S0 + CT
-
-keep = (BOXW * BOXD >= MIN_AREA) & (BOXH >= MIN_HEIGHT)
 allp = np.array([p for b in doc["blocks"] for p in b["poly"]])
-x0, z0 = allp.min(axis=0) - 500
-x1, z1 = allp.max(axis=0) + 500
-inside_win = (SHIPPED[:, 0] >= x0) & (SHIPPED[:, 0] <= x1) & (SHIPPED[:, 1] >= z0) & (SHIPPED[:, 1] <= z1)
-use = keep & inside_win
-PX, PZ = SHIPPED[use, 0], SHIPPED[use, 1]
-PW, PD, PY = BOXW[use], BOXD[use], BYAW[use]
-AREA = PW * PD
-print("boxes for the fit: %d (%.0f m2), window %.0f x %.0f m at %.0f m"
-      % (use.sum(), AREA.sum(), x1 - x0, z1 - z0, CELL))
+x0, z0 = allp.min(axis=0) - 300
+x1, z1 = allp.max(axis=0) + 300
 
-# ---- road mask -------------------------------------------------------------
+# ---- the boxes, out of the decoder, in Carter's frame ----------------------
+P, W, D, YAW = [], [], [], []
+for name, d in inst.items():
+    for b in d["instances"]:
+        if b["w"] * b["d"] < MIN_AREA or b["h"] < MIN_HEIGHT:
+            continue
+        x, z = X.place(b["x"], b["y"])
+        if not (x0 <= x <= x1 and z0 <= z <= z1):
+            continue
+        P.append([x, z])
+        W.append(b["w"])
+        D.append(b["d"])
+        YAW.append(X.yaw(b["yaw"]))
+P = np.array(P)
+W, D, YAW = np.array(W), np.array(D), np.array(YAW)
+AREA = W * D
+print("boxes in the window: %d, %.0f m2" % (len(P), AREA.sum()))
+
+# ---- road raster -----------------------------------------------------------
 NX = int((x1 - x0) / CELL) + 1
 NZ = int((z1 - z0) / CELL) + 1
 road = np.zeros((NZ, NX), dtype=bool)
+centre = np.zeros((NZ, NX), dtype=bool)
 cx = x0 + np.arange(NX) * CELL
 cz = z0 + np.arange(NZ) * CELL
 for r in doc["roads"]:
@@ -86,124 +81,118 @@ for r in doc["roads"]:
         j0, j1 = np.searchsorted(cz, (min(a[1], b[1]) - half, max(a[1], b[1]) + half))
         if i1 <= i0 or j1 <= j0:
             continue
-        X, Z = np.meshgrid(cx[i0:i1], cz[j0:j1])
+        Xg, Zg = np.meshgrid(cx[i0:i1], cz[j0:j1])
         dx, dz = b[0] - a[0], b[1] - a[1]
         L2 = dx * dx + dz * dz
         if L2 <= 0:
             continue
-        u = np.clip(((X - a[0]) * dx + (Z - a[1]) * dz) / L2, 0.0, 1.0)
-        d2 = (X - (a[0] + u * dx)) ** 2 + (Z - (a[1] + u * dz)) ** 2
+        u = np.clip(((Xg - a[0]) * dx + (Zg - a[1]) * dz) / L2, 0.0, 1.0)
+        d2 = (Xg - (a[0] + u * dx)) ** 2 + (Zg - (a[1] + u * dz)) ** 2
         road[j0:j1, i0:i1] |= d2 <= half * half
-print("road mask %d x %d, %.1f %% of the window is road" % (NX, NZ, 100 * road.mean()))
+        centre[j0:j1, i0:i1] |= d2 <= CENTRE_M * CENTRE_M
+print("road raster %d x %d at %.0f m: %.1f %% is casing, %.1f %% is the 6 m centre buffer"
+      % (NX, NZ, CELL, 100 * road.mean(), 100 * centre.mean()))
 
 FR = np.array([-0.375, -0.125, 0.125, 0.375])
 OX, OZ = np.meshgrid(FR, FR)
-OX, OZ = (OX.ravel()[:, None] * PW[None, :]).T, (OZ.ravel()[:, None] * PD[None, :]).T
-WSAMP = np.repeat(AREA, 16) / 16
+OX, OZ = (OX.ravel()[:, None] * W[None, :]).T, (OZ.ravel()[:, None] * D[None, :]).T
+WS = np.repeat(AREA, 16) / 16
 TOT = AREA.sum()
+CX, CZ = P[:, 0], P[:, 1]
 
 
-def points(theta, t, fx, fz, scale=1.0):
-    """Placement as the /trace dials do it: rotate, then mirror, then translate."""
-    a = np.radians(theta + PY)
-    ca, sa = np.cos(a)[:, None], np.sin(a)[:, None]
-    a0 = np.radians(theta)
-    c0, s0 = np.cos(a0), np.sin(a0)
-    bx = (PX * c0 - PZ * s0) * scale
-    bz = (PX * s0 + PZ * c0) * scale
-    X = fx * (bx[:, None] + OX * ca - OZ * sa) + t[0]
-    Z = fz * (bz[:, None] + OX * sa + OZ * ca) + t[1]
-    return np.column_stack([X.ravel(), Z.ravel()])
-
-
-def score(theta, t, fx, fz, scale=1.0):
-    P = points(theta, t, fx, fz, scale)
-    i = np.round((P[:, 0] - x0) / CELL).astype(int)
-    j = np.round((P[:, 1] - z0) / CELL).astype(int)
+def score(drot, dtx, dtz, scale):
+    a = np.radians(X.ROTATION_DEG + drot)
+    ca, sa = np.cos(a), np.sin(a)
+    bx = (CX * ca - CZ * sa) * scale
+    bz = (CX * sa + CZ * ca) * scale
+    ang = np.radians(X.ROTATION_DEG + drot + YAW)
+    cb, sb = np.cos(ang)[:, None], np.sin(ang)[:, None]
+    px = X.FLIP_X * (bx[:, None] + OX * cb - OZ * sb) + X.DX + dtx
+    pz = X.FLIP_Z * (bz[:, None] + OX * sb + OZ * cb) + X.DZ + dtz
+    i = np.round((px - x0) / CELL).astype(int).ravel()
+    j = np.round((pz - z0) / CELL).astype(int).ravel()
     ok = (i >= 0) & (i < NX) & (j >= 0) & (j < NZ)
-    ins = (WSAMP * ok).sum()
+    inside = (WS * ok).sum()
     np.clip(i, 0, NX - 1, out=i)
     np.clip(j, 0, NZ - 1, out=j)
-    on = (road[j, i] * ok * WSAMP).sum()
-    return float(on / ins + 1.2 * (1.0 - ins / TOT))
+    onc = (centre[j, i] * ok * WS).sum() / inside
+    onr = (road[j, i] * ok * WS).sum() / inside
+    return float(onc + 1.2 * (1.0 - inside / TOT)), float(onr)
 
 
-def solve(fx, fz, scale=1.0, seed=7):
-    glob = differential_evolution(lambda v: score(v[0], v[1:3], fx, fz, scale),
-                                 [(-45, 45), (-3000, 3000), (-3000, 3000)],
-                                 seed=seed, popsize=18, maxiter=140, tol=1e-8,
-                                 polish=False, init="sobol")
-    best = [glob.fun, float(glob.x[0]), float(glob.x[1]), float(glob.x[2])]
-    for start in ([best[1], best[2], best[3]], [0.0, 0.0, 2400.0], [best[1] - 5, *best[2:]]):
-        r = minimize(lambda v: score(v[0], v[1:3], fx, fz, scale), start, method="Nelder-Mead",
-                     options={"xatol": 0.002, "fatol": 1e-9, "maxiter": 8000})
-        if r.fun < best[0]:
-            best = [r.fun, float(r.x[0]), float(r.x[1]), float(r.x[2])]
-    return best
+print("\nCarter's transform: rotation %.2f deg, dx %.1f, dz %.1f, flip_x %s, flip_z %s, scale 1.0"
+      % (X.ROTATION_DEG, X.DX, X.DZ, X.FLIP_X, X.FLIP_Z))
+base, base_road = score(0.0, 0.0, 0.0, 1.0)
+print("  as he left it: %.2f %% of footprint on the road centre, %.2f %% on the casing"
+      % (100 * base, 100 * base_road))
 
+g = differential_evolution(lambda v: score(v[0], v[1], v[2], v[3])[0],
+                           [(-B_ROT, B_ROT), (-B_T, B_T), (-B_T, B_T), B_S],
+                           seed=5, popsize=24, maxiter=200, tol=1e-10, polish=False, init="sobol")
+best = [float(g.fun), float(g.x[0]), float(g.x[1]), float(g.x[2]), float(g.x[3])]
+for start in ([best[1], best[2], best[3], best[4]], [0.0, 0.0, 0.0, 1.0]):
+    # Bounded: an unbounded Nelder-Mead wanders out of the window and finds the
+    # shrink-the-city degenerate answer (it did, at scale 0.53), which puts
+    # buildings inside empty land rather than on their streets.
+    r = minimize(lambda v: score(*v)[0], start, method="Nelder-Mead",
+                 bounds=[(-B_ROT, B_ROT), (-B_T, B_T), (-B_T, B_T), B_S],
+                 options={"xatol": 1e-4, "fatol": 1e-10, "maxiter": 8000})
+    if r.fun < best[0]:
+        best = [float(r.fun), float(r.x[0]), float(r.x[1]), float(r.x[2]), float(r.x[3])]
 
-def proc(placed, plates, with_scale):
-    a = placed - placed.mean(axis=0)
-    b = plates - plates.mean(axis=0)
-    U, S, Vt = np.linalg.svd(a.T @ b)
-    d = np.sign(np.linalg.det(U @ Vt))
-    Rm = (U @ np.diag([1.0, d]) @ Vt).T
-    s = float((S * np.array([1.0, d])).sum() / (a ** 2).sum()) if with_scale else 1.0
-    t = plates.mean(axis=0) - s * (Rm @ placed.mean(axis=0))
-    moved = (placed * s) @ Rm.T + t
-    return Rm, s, np.hypot(*(moved - plates).T)
+print("\nsolver moved him: rotation %+0.2f deg, scale %.4f, dx %+0.1f m, dz %+0.1f m"
+      % (best[1], best[4], best[2], best[3]))
+print("  the fit it lands on: rotation %.2f deg, dx %.1f, dz %.1f, scale %.4f"
+      % (X.ROTATION_DEG + best[1], X.DX + best[2], X.DZ + best[3], best[4]))
+best_road = score(best[1], best[2], best[3], best[4])[1]
+print("  footprint on the road centre: %.2f %% (was %.2f %%); on the casing: %.2f %% (was %.2f %%)"
+      % (100 * best[0], 100 * base, 100 * best_road, 100 * base_road))
+for name, val, lo, hi in (("rotation", best[1], -B_ROT, B_ROT), ("dx", best[2], -B_T, B_T),
+                          ("dz", best[3], -B_T, B_T), ("scale", best[4], B_S[0], B_S[1])):
+    edge = min(abs(val - lo), abs(hi - val)) <= 0.02 * (hi - lo)
+print("" + chr(10) + "rotation sweep in his +-%.0f deg window, offsets and scale re-solved at each step:" % B_ROT)
+sweep = []
+for drot in np.arange(-B_ROT, B_ROT + 1e-9, B_ROT / 5):
+    r = minimize(lambda v: score(drot, v[0], v[1], v[2])[0], [best[2], best[3], best[4]],
+                 method="Nelder-Mead", bounds=[(-B_T, B_T), (-B_T, B_T), B_S],
+                 options={"xatol": 1e-4, "fatol": 1e-10, "maxiter": 6000})
+    prim, sec = score(drot, r.x[0], r.x[1], r.x[2])
+    sweep.append((drot, prim, sec, r.x[0], r.x[1], r.x[2]))
+    print("  rotation %+6.2f deg -> centre %.2f %%  casing %.2f %%  (scale %.4f, dx %+.1f, dz %+.1f)"
+          % (X.ROTATION_DEG + drot, 100 * prim, 100 * sec, r.x[2], r.x[0], r.x[1]))
+prim_sweep = np.array([s[1] for s in sweep])
+arg = int(np.argmin(prim_sweep))
+monotone = np.all(np.diff(prim_sweep) > 0) or np.all(np.diff(prim_sweep) < 0)
+print("  minimum at %+0.2f deg (index %d of %d)" % (X.ROTATION_DEG + sweep[arg][0], arg, len(sweep)))
+print("  %s" % ("MONOTONE ACROSS THE WINDOW: the objective is still biased and the argmin is not trustworthy"
+                if monotone else "a clear interior minimum, so the objective is well posed here"))
 
+print("" + chr(10) + "scale sweep, with rotation at the best fit and the offsets re-solved at each step:")
+for sc in np.arange(0.85, 1.101, 0.025):
+    r = minimize(lambda v: score(best[1], v[0], v[1], sc)[0], [best[2], best[3]],
+                 method="Nelder-Mead", bounds=[(-B_T, B_T), (-B_T, B_T)],
+                 options={"xatol": 1e-4, "fatol": 1e-10, "maxiter": 6000})
+    prim, sec = score(best[1], r.x[0], r.x[1], sc)
+    print("  scale %.3f -> centre %.2f %%  casing %.2f %%  (dx %+.1f, dz %+.1f)" % (sc, 100 * prim, 100 * sec, r.x[0], r.x[1]))
 
+# secondary check: their drawn plates against the fitted boxes
 plates = np.array([b["c"] for b in drawn["buildings"]], dtype=float)
-rows = []
-for name, fx, fz in CHIRAL:
-    best = solve(fx, fz)
-    P = points(best[1], (best[2], best[3]), fx, fz)
-    cxz = P.reshape(len(PX), 16, 2).mean(axis=1)
-    d2 = ((plates[:, None, :] - cxz[None, :, :]) ** 2).sum(axis=2)
-    idx = d2.argmin(axis=1)
-    near = np.sqrt(d2[np.arange(len(plates)), idx])
-    Rm, sc, res = proc(cxz[idx], plates, False)
-    Rm2, sc2, res2 = proc(cxz[idx], plates, True)
-    rows.append({"chirality": name, "fx": fx, "fz": fz, "overlap_pct": 100 * best[0] - 0.0,
-                 "rotation_deg": best[1], "dx": best[2], "dz": best[3],
-                 "plate_median": float(np.median(res)), "plate_p90": float(np.percentile(res, 90)),
-                 "plate_update_deg": float(np.degrees(np.arctan2(Rm[1, 0], Rm[0, 0]))),
-                 "plate_scale": float(sc2), "plate_scale_median": float(np.median(res2)),
-                 "nearest_median": float(np.median(near))})
-    print("  %-7s solved: rotation %8.2f deg  dx %+8.1f  dz %+8.1f  overlap %6.2f %%"
-          % (name, best[1], best[2], best[3], 100 * best[0]))
-
-print("\n=== chirality table (three flavours) ===")
-print("%-8s %10s %9s %8s %8s %9s %9s %9s %9s"
-      % ("chirality", "rotation", "dx", "dz", "overlap", "plate med", "plate p90", "update", "scale"))
-for r in rows:
-    print("%-8s %10.2f %9.1f %8.1f %7.2f%% %9.1f %9.1f %9.2f %9.4f"
-          % (r["chirality"], r["rotation_deg"], r["dx"], r["dz"], r["overlap_pct"],
-             r["plate_median"], r["plate_p90"], r["plate_update_deg"], r["plate_scale"]))
-
-win = min(rows, key=lambda r: r["overlap_pct"])
-print("\nwinner: %s at rotation %.2f deg, dx %+.1f, dz %+.1f, overlap %.2f %%;"
-      " plate residual %.1f m median (%.1f m p90)"
-      % (win["chirality"], win["rotation_deg"], win["dx"], win["dz"], win["overlap_pct"],
-         win["plate_median"], win["plate_p90"]))
-best = solve(win["fx"], win["fz"], 1.0)
-r4 = minimize(lambda v: score(best[1], (best[2], best[3]), win["fx"], win["fz"], 1.0 + v[0]),
-              [0.0], method="Nelder-Mead", options={"xatol": 1e-5, "fatol": 1e-9})
-print("scale: free term wants %.5f x the shipped %.5f (%+.2f %%), overlap %.2f %% -> reported, not applied"
-      % (S0 * (1 + r4.x[0]), S0, 100 * r4.x[0], 100 * r4.fun))
+from scipy.spatial import cKDTree
+for label, (dr, tx, tz, sc) in (("his", (0.0, 0.0, 0.0, 1.0)), ("refined", (best[1], best[2], best[3], best[4]))):
+    a = np.radians(X.ROTATION_DEG + dr)
+    ca, sa = np.cos(a), np.sin(a)
+    bx = (CX * ca - CZ * sa) * sc + X.DX + tx
+    bz = (CX * sa + CZ * ca) * sc + X.DZ + tz
+    q = np.column_stack([X.FLIP_X * (bx - X.DX - tx) + X.DX + tx, X.FLIP_Z * (bz - X.DZ - tz) + X.DZ + tz])
+    d, _ = cKDTree(q).query(plates)
+    print("  plate residual (%s): median %.1f m, p90 %.1f m" % (label, np.median(d), np.percentile(d, 90)))
 
 if "--write" in sys.argv:
-    a = rad(win["rotation_deg"])
-    M = np.array([[win["fx"], 0.0], [0.0, win["fz"]]]) @ a @ rad(TH0) * S0
-    T = np.array([[win["fx"], 0.0], [0.0, win["fz"]]]) @ a @ CT + np.array([win["dx"], win["dz"]])
-    out = {"matrix": M.tolist(), "centre_src": CS.tolist(), "centre_tgt": T.tolist(),
-           "rotation_deg": win["rotation_deg"], "base_rotation_deg": TH0, "scale": S0,
-           "flip_x": win["fx"] < 0, "flip_z": win["fz"] < 0,
-           "overlap_pct": win["overlap_pct"], "plate_residual_m": win["plate_median"],
-           "note": ("world_xy = M @ (inst_xy - centre_src) + centre_tgt, where M is a similarity with a "
-                    "mirror: fit by scripts/ncz-refit.py, minimising the area of decoded footprint landing "
-                    "on a road, over all three chiralities. The mirror is the y-down map frame against the "
-                    "game world's right-handed (x, z).")}
-    json.dump(out, open(OUT, "w", encoding="utf-8"), indent=1)
-    print("\nwrote %s" % OUT)
+    json.dump({"rotation_deg": X.ROTATION_DEG + best[1], "dx": X.DX + best[2], "dz": X.DZ + best[3],
+               "scale": best[4], "flip_x": X.FLIP_X, "flip_z": X.FLIP_Z,
+               "road_overlap_pct": 100 * best[0], "base_overlap_pct": 100 * base,
+               "bounds": {"rotation_deg": B_ROT, "metres": B_T, "scale": list(B_S)},
+               "note": "local refinement of Carter's dialled transform by scripts/ncz-refit.py"},
+              open(OUT, "w", encoding="utf-8"), indent=1)
+    print("wrote %s" % OUT)
