@@ -970,7 +970,7 @@
           const d = Math.hypot(b.x - cx, b.z - cz) / far;
           // Concentrate: the still's lights are a small number of hot places, not a scatter.
           const w = Math.exp(-d * 2.2) * 0.8 + 0.2;
-          if (rnd() > w * 1.75) continue;
+          if (rnd() > w * 2.6) continue;
           const n = 1;
           for (let k = 0; k < n; k += 1) {
             const h = Math.min(b.h - 1, Math.min(380, Math.max(5, Math.exp(MU + SIG * gauss()))));
@@ -982,8 +982,8 @@
             const off = 0.9;
             const px = b.x + nx * (b.hw + off);
             const pz = b.z + nz * (b.hd + off);
-            const bw = h < 15 ? 24 + rnd() * 27 : h < 45 ? 20 + rnd() * 32 : h < 90 ? 42 + rnd() * 57 : 10 + rnd() * 20;
-            const bh = h < 15 ? 10 + rnd() * 10 : h < 45 ? 13 + rnd() * 25 : h < 90 ? 27 + rnd() * 43 : 5 + rnd() * 13;
+            const bw = h < 15 ? 29 + rnd() * 32 : h < 45 ? 24 + rnd() * 39 : h < 90 ? 51 + rnd() * 68 : 12 + rnd() * 24;
+            const bh = h < 15 ? 12 + rnd() * 12 : h < 45 ? 16 + rnd() * 30 : h < 90 ? 32 + rnd() * 52 : 6 + rnd() * 15;
             // Warmth is a region, not a statistic: the still's warm pixels sit at the frame
             // edge (70.7% of lit pixels beyond r 0.80), so the outer band carries the warm
             // population and the core stays cool.
@@ -1009,7 +1009,7 @@
               nrm.push(nx, nz);
               col.push(p2[0], p2[1], p2[2]);
               hcol.push(hc[0], hc[1], hc[2]);
-              halo.push(0.4 + rnd() * 0.4);
+              halo.push(0.12 + rnd() * 0.16);
             }
           }
         }
@@ -1529,8 +1529,8 @@
             // past 85. A cubic on the per-cell hash keeps most of the ribbon where it is and
             // blows a scattered core through it, which is the thin line the still has.
             + "float core = pow(roadCell, 3.0);" + NL
-            + "totalEmissiveRadiance *= 0.62 + 0.42 * roadCell + 2.3 * core;" + NL
-            + "totalEmissiveRadiance += vec3(0.55, 0.95, 1.0) * core * 0.85;");
+            + "totalEmissiveRadiance *= 0.62 + 0.42 * roadCell + 1.45 * core;" + NL
+            + "totalEmissiveRadiance += vec3(0.55, 0.95, 1.0) * core * 0.46;");
       };
       const matBorders = new THREE.MeshLambertMaterial({
         color: lift(0x25334a),
