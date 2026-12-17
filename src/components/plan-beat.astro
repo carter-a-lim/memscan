@@ -319,42 +319,156 @@
         // rim off on the route Carter opens. Absent means the default, not zero.
         const raw = val === null ? NaN : Number(val);
         // The rim is their edge, not ours: their theme.css carries --scene-buildings #8aacbf and
-        // --scene-buildings-edge #00f0ff, and their shader tints the edge by 2·luma(base) before
-        // mixing it into the albedo. The tint and the pow-30 band live in the fragment shader;
-        // this is only how far up the ramp it runs. Measured against their board at our pose,
-        // rim luma over the face it outlines is 2.56 at 0.30 and 2.58 on their own frame — a lift
-        // on the face rather than a neon outline, which is what 1.2 with a pow-9 band looked like.
-        return Number.isFinite(raw) && raw >= 0 && raw <= 2 ? raw : 0.3;
+        // --scene-buildings-edge #00f0ff, and their shader tints the edge by 2x luma(base) before
+        // mixing it into the albedo. `edge` is a coverage in [0,1] on every face; this scales it
+        // only so the two can be compared. 1 is their material exactly; 0 removes it.
+        return Number.isFinite(raw) && raw >= 0 && raw <= 2 ? raw : 1;
       })();
-      const SUN_AZ = (107 * Math.PI) / 180;
-      const SUN_EL = (7 * Math.PI) / 180;
-      const SUN_DIR = new THREE.Vector3(Math.sin(SUN_AZ) * Math.cos(SUN_EL), Math.sin(SUN_EL), Math.cos(SUN_AZ) * Math.cos(SUN_EL));
+      // Their sun direction, read from `setSunPosition` (three-scene.js:3365):
+      //   (-cos(el) sin(az), max(0.1, sin(el)), cos(el) cos(az))
+      // The X term is mirrored against the convention we had, so the lit face on their board
+      // was the dark one on ours.
+      // Degrees, overridable so a capture can sit under the site's own default sun (the
+      // board recipe's frame was taken at 8:00 AM: az -102.6 deg, el 24.0 deg, exposure
+      // 0.526, read back from their page) as well as their decoded reference (107 deg, 7 deg).
+      const sunParam = (key: string, fallback: number, limit: number) => {
+        const v = new URLSearchParams(location.search).get(key);
+        const n = v === null ? NaN : Number(v);
+        return Number.isFinite(n) && Math.abs(n) <= limit ? n : fallback;
+      };
+      // Carter judges our page against their live page, so the default is their live default:
+      // the 8:00 AM SunCalc pose (read back from their page this session: sunAz -1.7905 rad =
+      // -102.60 deg, sunEl 0.4189 rad = 24.00 deg, exposure 0.526). Their decoded game light
+      // (107.121956 deg / 7 deg / 0.72) is the `?gamelight` reference.
+      const GAMELIGHT = new URLSearchParams(location.search).get("gamelight") === "1"
+        || new URLSearchParams(location.search).get("light") === "ncz";
+      const SUN_AZ = ((GAMELIGHT ? 107.121956 : sunParam("sunaz", -102.60, 360)) * Math.PI) / 180;
+      const SUN_EL = ((GAMELIGHT ? 7 : sunParam("sunel", 24.0, 90)) * Math.PI) / 180;
+      const SUN_DIR = new THREE.Vector3(
+        -Math.cos(SUN_EL) * Math.sin(SUN_AZ),
+        Math.max(0.1, Math.sin(SUN_EL)),
+        Math.cos(SUN_EL) * Math.cos(SUN_AZ)
+      ).normalize();
       const SUN_RGB = new THREE.Vector3(0.975, 0.869, 0.774);
       const SKY_RGB = new THREE.Vector3(0.796, 0.895, 1.0);
       const GND_RGB = new THREE.Vector3(0.566, 0.766, 1.0);
+      // Their calibrated light levels (constants.js:446-449) and reference exposure (:408).
+      const SUN_I = 3.0;
+      const AMB_I = 0.405;
+      const NCZ_EXPOSURE = (() => {
+        const v = new URLSearchParams(location.search).get("exp");
+        const n = v === null ? NaN : Number(v);
+        if (Number.isFinite(n) && n > 0.05 && n < 4) return n;
+        return GAMELIGHT ? 0.72 : 0.526;
+      })();
+      // Their theme's building albedo and edge, into linear working space the way their
+      // `readThemeColor` does. `edgeTint = edge x 2 luma(base)` is their gbuffer tint
+      // (three-scene.js:2287): the rim is a brighter version of the surface, not a new hue.
+      const BUILDING_HEX = 0x8aacbf;
+      const EDGE_HEX = 0x00f0ff;
+      const BASE_COL = new THREE.Color(BUILDING_HEX);
+      const EDGE_COL = new THREE.Color(EDGE_HEX);
+      const BASE_LUMA = BASE_COL.r * 0.299 + BASE_COL.g * 0.587 + BASE_COL.b * 0.114;
+      const EDGE_TINT = EDGE_COL.clone().multiplyScalar(BASE_LUMA * 2);
+      // Their ACES SSTS curve, ported from `assets/js/aces-tonemap.js` with the decoded
+      // `STonemappingACESParams` (minStops -7, maxStops 9, midGrayScale 1). The quadratics are
+      // compile-time constants there and uniforms here; the evaluation is the same piecewise,
+      // log-space spline. A numeric check of this port at the knot: x = 0.18 maps to 4.8 nits,
+      // cv 0.1039, sRGB 91.
+      const TONE = (() => {
+        const MIN_LUM = 0.02;
+        const MID_LUM = 4.8;
+        const MAX_LUM = 48.0;
+        const MID_SLOPE = 1.55;
+        const M1 = [
+          [0.5, -1.0, 0.5],
+          [-1.0, 1.0, 0.5],
+          [0.5, 0.0, 0.0]
+        ];
+        const interp = (x0: number, y0: number, x1: number, y1: number, x: number) =>
+          x <= x0 ? y0 : x >= x1 ? y1 : y0 + (y1 - y0) * ((x - x0) / (x1 - x0));
+        const coefs = (a: number[], b: number[], low: boolean) => {
+          const knotInc = (Math.log10(b[0]) - Math.log10(a[0])) / 3;
+          const c: number[] = [];
+          c[0] = a[2] * (Math.log10(a[0]) - 0.5 * knotInc) + (Math.log10(a[1]) - a[2] * Math.log10(a[0]));
+          c[1] = a[2] * (Math.log10(a[0]) + 0.5 * knotInc) + (Math.log10(a[1]) - a[2] * Math.log10(a[0]));
+          c[3] = b[2] * (Math.log10(b[0]) - 0.5 * knotInc) + (Math.log10(b[1]) - b[2] * Math.log10(b[0]));
+          c[4] = b[2] * (Math.log10(b[0]) + 0.5 * knotInc) + (Math.log10(b[1]) - b[2] * Math.log10(b[0]));
+          const pct = low
+            ? interp(-15, 0.18, -6.5, 0.35, Math.log2(a[0] / 0.18))
+            : interp(6.5, 0.89, 18, 0.9, Math.log2(b[0] / 0.18));
+          c[2] = Math.log10(a[1]) + pct * (Math.log10(b[1]) - Math.log10(a[1]));
+          return [c[0], c[1], c[2], c[3], c[4], c[4]];
+        };
+        const abc = (c0: number, c1: number, c2: number) => {
+          const at = (j: number) => c0 * M1[0][j] + c1 * M1[1][j] + c2 * M1[2][j];
+          return [at(0), at(1), at(2)];
+        };
+        const midX = 0.18;
+        const loP = { x: midX * Math.pow(2, -7), y: MIN_LUM, slope: 0 };
+        const mid = { x: midX, y: MID_LUM, slope: MID_SLOPE };
+        const hiP = { x: midX * Math.pow(2, 9), y: MAX_LUM, slope: 0 };
+        const cl = coefs([loP.x, loP.y, loP.slope], [mid.x, mid.y, mid.slope], true);
+        const ch = coefs([mid.x, mid.y, mid.slope], [hiP.x, hiP.y, hiP.slope], false);
+        const lo = [abc(cl[0], cl[1], cl[2]), abc(cl[1], cl[2], cl[3]), abc(cl[2], cl[3], cl[4])];
+        const hi = [abc(ch[0], ch[1], ch[2]), abc(ch[1], ch[2], ch[3]), abc(ch[2], ch[3], ch[4])];
+        const vecA = (segs: number[][], j: number) => new THREE.Vector3(segs[0][j], segs[1][j], segs[2][j]);
+        return {
+          loA: vecA(lo, 0), loB: vecA(lo, 1), loC: vecA(lo, 2),
+          hiA: vecA(hi, 0), hiB: vecA(hi, 1), hiC: vecA(hi, 2),
+          tsX: new THREE.Vector4(Math.log10(loP.x), Math.log10(mid.x), Math.log10(hiP.x), Math.log10(hiP.y)),
+          tsMinY: Math.log10(loP.y)
+        };
+      })();
 
       // Their per-district decode parameters, read from assets/js/constants.js. Their table is
       // the district's real instance list; ours was an aggregation of it.
-      type DistrictMeta = { cubeSize: number; transMin: number[]; transMax: number[]; offset: number[] };
+      type DistrictMeta = { cubeSize: number; transMin: number[]; transMax: number[]; offset: number[]; edgeThickness?: number; edgeSharpness?: number; mDds?: string; fixedOnly?: boolean; offsetFixed?: number[] };
       const DDS_META: Record<string, DistrictMeta> = {
-        city_center: { cubeSize: 168.289993, transMin: [-770.609192, -530.549133, -40.6581497], transMax: [1316.82483, 649.75531, 642.893127], offset: [-2116.637, 106.508] },
-        westbrook: { cubeSize: 197.0, transMin: [-1078.94739, -1148.69434, -18.4205875], transMax: [1155.12, 1562.87903, 507.894714], offset: [-97.209, 590.849] },
-        heywood: { cubeSize: 197.236832, transMin: [-1080.35107, -418.153046, -38.4002304], transMax: [1136.94556, 1372.15979, 374.181305], offset: [-1576.732, -1002.811] },
-        pacifica: { cubeSize: 305.600006, transMin: [-4008.396, -4575.14941, -51.9539986], transMax: [8258.31641, 7254.10059, 264.306946], offset: [-2422.441, -2368.156] },
-        santo_domingo: { cubeSize: 139.342102, transMin: [-1328.95288, -1880.02502, -37.5960007], transMax: [1555.26318, 1369.01294, 332.348328], offset: [-15.944, -1610.08] },
-        watson: { cubeSize: 237.175003, transMin: [-1254.46997, -1258.68469, -24.7028503], transMax: [1988.5448, 2032.52405, 475.268005], offset: [-1979.372, 1873.951] },
-        dogtown: { cubeSize: 198.020691, transMin: [-2650.0, -3126.6084, -0.750015974], transMax: [-1025.51855, -1803.58118, 493.576111], offset: [0.0, 0.0] },
-        spaceport: { cubeSize: 115.298218, transMin: [-1168.5874, -765.104614, -41.4592323], transMax: [1219.45483, 1018.70129, 296.498138], offset: [-4200.0, 200.0] }
+        city_center: { cubeSize: 168.289993, transMin: [-770.609192, -530.549133, -40.6581497], transMax: [1316.82483, 649.75531, 642.893127], offset: [-2116.637, 106.508], edgeThickness: 0.0001, edgeSharpness: 30 },
+        westbrook: { cubeSize: 197.0, transMin: [-1078.94739, -1148.69434, -18.4205875], transMax: [1155.12, 1562.87903, 507.894714], offset: [-97.209, 590.849], edgeThickness: 0.0001, edgeSharpness: 30 },
+        heywood: { cubeSize: 197.236832, transMin: [-1080.35107, -418.153046, -38.4002304], transMax: [1136.94556, 1372.15979, 374.181305], offset: [-1576.732, -1002.811], edgeThickness: 0.0005, edgeSharpness: 50 },
+        pacifica: { cubeSize: 305.600006, transMin: [-4008.396, -4575.14941, -51.9539986], transMax: [8258.31641, 7254.10059, 264.306946], offset: [-2422.441, -2368.156], edgeThickness: 0.0005, edgeSharpness: 50 },
+        santo_domingo: { cubeSize: 139.342102, transMin: [-1328.95288, -1880.02502, -37.5960007], transMax: [1555.26318, 1369.01294, 332.348328], offset: [-15.944, -1610.08], edgeThickness: 0.0001, edgeSharpness: 30, offsetFixed: [-16, -1615] },
+        watson: { cubeSize: 237.175003, transMin: [-1254.46997, -1258.68469, -24.7028503], transMax: [1988.5448, 2032.52405, 475.268005], offset: [-1979.372, 1873.951], edgeThickness: 0.0005, edgeSharpness: 50 },
+        dogtown: { cubeSize: 198.020691, transMin: [-2650.0, -3126.6084, -0.750015974], transMax: [-1025.51855, -1803.58118, 493.576111], offset: [0.0, 0.0], edgeThickness: 0.0005, edgeSharpness: 50 },
+        spaceport: { cubeSize: 115.298218, transMin: [-1168.5874, -765.104614, -41.4592323], transMax: [1219.45483, 1018.70129, 296.498138], offset: [-4200.0, 200.0], edgeThickness: 0.0005, edgeSharpness: 50 },
+        // The two fixed-only overlays their table carries (three-scene.js:313-317). `my_district`
+        // is by their own comment the filling of the Corpo Plaza building cluster — the park this
+        // beat is built around — and it samples pacifica's `_m`, as their meta says.
+        my_district: { cubeSize: 200, transMin: [-2766, -5399, -50], transMax: [2960, 4254, 650], offset: [-828, -531], edgeThickness: 0.0005, edgeSharpness: 50, mDds: "pacifica", fixedOnly: true },
+        ugly_building: { cubeSize: 200, transMin: [-578, -849, -50], transMax: [578, 849, 650], offset: [-1630, 1404], edgeThickness: 0.0005, edgeSharpness: 50, mDds: "pacifica", fixedOnly: true }
       };
       const DDS_BASE = "https://nczoning.net/assets/dds/";
       const DDS_DISTRICT = new URLSearchParams(location.search).get("district") ?? "city_center";
       // Shadows cost them the frame when Carter turned them on their own site, so the mass is
       // lit by the sun and casts nothing: the lit/shadowed face pair is the sun's, not a map's.
       // Their instance table is the mass. `?mass=parcels` is the legacy flag.
-      const MASS_MODE = new URLSearchParams(location.search).get("mass") ?? "dds";
+      // Their default asset set is `fixed` (constants.js:471-472) and that is what the live
+      // page draws: alignment-corrected tables, plus the two fixed-only overlays. `?mass=cdpr`
+      // keeps the base-game set for comparison; `?mass=parcels` is the retired own table.
+      const MASS_MODE = new URLSearchParams(location.search).get("mass") ?? "fixed";
+      // `?mass=base` (alias `?mass=cdpr`) draws our previous eight base-game tables for comparison.
+      const FIXED = MASS_MODE !== "cdpr" && MASS_MODE !== "base";
+      const districtNames = () => Object.keys(DDS_META).filter((n) => FIXED || !DDS_META[n].fixedOnly);
+      const metaOf = (n: string) => {
+        const m = DDS_META[n];
+        return FIXED && m.offsetFixed ? { ...m, offset: m.offsetFixed } : m;
+      };
+      const tablePath = (n: string) => (FIXED ? `${DDS_BASE}fixed/${n}_data.dds` : `${DDS_BASE}${n}_data.dds`);
       // Their `_m` surface fold is on by default; `?m=0` is the A/B switch that proves the
       // difference in a frame rather than in a description.
       const MASS_DETAIL = new URLSearchParams(location.search).get("m") !== "0";
+      // Their grade + braindance LUT is off for the default theme (`--scene-grade` unset on
+      // night-corp), which is the theme the reference frame was captured in. `?grade=1`
+      // turns it on and fetches the 32^3 cube from their asset path at runtime.
+      const USE_GRADE = new URLSearchParams(location.search).get("grade") === "1";
+      const LUT_TEX = new THREE.Data3DTexture(new Float32Array(4), 1, 1, 1);
+      LUT_TEX.format = THREE.RGBAFormat;
+      LUT_TEX.type = THREE.FloatType;
+      LUT_TEX.minFilter = THREE.LinearFilter;
+      LUT_TEX.magFilter = THREE.LinearFilter;
+      LUT_TEX.needsUpdate = true;
       // Neighbouring districts: all eight by default, `?districts=1` for the single-district
       // frame and `?districts=3` for the three nearest. City Center stays the district the beat
       // is framed on and aimed at, whatever this says; the others are context that makes the
@@ -433,7 +547,7 @@
       };
 
       const buildParcelInstances = (cellM: number) => {
-        type Inst = { x: number; z: number; hw: number; hd: number; h: number; yaw: number; interior: number; grow: number; lod: number };
+        type Inst = { x: number; z: number; hw: number; hd: number; h: number; y: number; yaw: number; q: [number, number, number, number]; interior: number; grow: number; lod: number };
         const inst: Inst[] = [];
         const centres: Array<[number, number]> = [];
 
@@ -546,7 +660,9 @@
             hw: (maxX - minX) / 2,
             hd: (maxZ - minZ) / 2,
             h: height,
+            y: height / 2,
             yaw,
+            q: [0, 0, 0, 1],
             interior,
             grow: growOf(i),
             lod: 1
@@ -579,7 +695,9 @@
                 hw: cw * 0.46,
                 hd: cd * 0.46,
                 h: Math.max(1.5, height * (edge ? EDGE_SCALE : 0.85 + 0.3 * hash01(px, pz))),
+                y: Math.max(1.5, height * (edge ? EDGE_SCALE : 0.85 + 0.3 * hash01(px, pz))) / 2,
                 yaw,
+                q: [0, 0, 0, 1],
                 interior,
                 grow: 0,
                 lod: 0
@@ -676,19 +794,29 @@
             const pi = (y * width + x) * 4;
             const ri = (y * width + x + blockW) * 4;
             const si = (y * width + x + 2 * blockW) * 4;
-            if (px[pi + 3] / U < 0.25 || (px[si] === 0 && px[si + 1] === 0 && px[si + 2] === 0)) {
+            // Their alpha threshold is 655/65535 = 1 % (NCZ.DDS_ALPHA_THRESH), and a scale
+            // block exactly zero is the other empty encoding. Both accepted here.
+            if (px[pi + 3] < 655 || (px[si] === 0 && px[si + 1] === 0 && px[si + 2] === 0)) {
               empty += 1;
               continue;
             }
             const hx = (px[si] / U) * meta.cubeSize;
             const hy = (px[si + 1] / U) * meta.cubeSize;
             const hz = (px[si + 2] / U) * meta.cubeSize;
-            const qx = (px[ri] / U) * 2 - 1;
-            const qy = (px[ri + 1] / U) * 2 - 1;
-            const qz = (px[ri + 2] / U) * 2 - 1;
-            const qw = (px[ri + 3] / U) * 2 - 1;
-            // yaw about the vertical axis of a CET quaternion; the boxes are axis-aligned in practice
-            const yaw = 2 * Math.atan2(qz, qw);
+            const qr = (px[ri] / U) * 2 - 1;
+            const qg = (px[ri + 1] / U) * 2 - 1;
+            const qb = (px[ri + 2] / U) * 2 - 1;
+            const qa = (px[ri + 3] / U) * 2 - 1;
+            // Their full quaternion, mapped CET -> Three exactly as their loader does:
+            //   (qx, qy, qz, qw) -> (qx, qz, -qy, qw), normalised. Yaw-only lost 28.8 deg of
+            //   rotation on the 22.6 % of city_center boxes that are not upright.
+            const ql = Math.hypot(qr, qg, qb, qa) || 1;
+            const qx = qr / ql;
+            const qy = qb / ql;
+            const qz = -qg / ql;
+            const qw = qa / ql;
+            // Yaw about the vertical, kept for the 2-D clearance and plate placement queries.
+            const yaw = 2 * Math.atan2(qy, qw);
             out.push({
               x: meta.transMin[0] + (meta.transMax[0] - meta.transMin[0]) * (px[pi] / U) + meta.offset[0],
               // Their world is GLB_Z = -CET_Y, and the road GLB we draw is already in that
@@ -697,7 +825,12 @@
               hw: hx,
               hd: hy,
               h: Math.max(0.5, hz * 2),
+              // CET Z is up and the box is drawn CENTRED on it (three-scene.js:1979). Dropping
+              // this channel stood every box on y = 0: median top 8 m against their 127 m, and
+              // 78.4 % of the table more than 30 m above our plane.
+              y: meta.transMin[2] + (meta.transMax[2] - meta.transMin[2]) * (px[pi + 2] / U),
               yaw,
+              q: [qx, qy, qz, qw],
               interior: 0.85,
               grow: 0,
               lod: 0
@@ -713,29 +846,37 @@
        * beat's aim, its median framing or its reported instance count — Carter's medallion is
        * the centre of the beat and City Center is the district it is centred in.
        */
-      const buildMass = (inst: Inst[], frame = true) => {
-        const h = Math.ceil((inst.length * 2) / TEX_W);
+      const buildMass = (inst: Inst[], frame = true, meta?: DistrictMeta) => {
+        // Three texels per instance: position+half-extents, height+elevation+flags, and the
+        // full orientation quaternion. Their GPU path is a 4x4 matrix per instance; this is
+        // the same transform in 48 bytes instead of 64, with the quaternion rebuilt on the fly.
+        const h = Math.ceil((inst.length * 3) / TEX_W);
         const data = new Float32Array(TEX_W * h * 4);
         inst.forEach((b, i) => {
-          const a = i * 8;
+          const a = i * 12;
           data[a] = b.x;
           data[a + 1] = b.z;
           data[a + 2] = b.hw;
           data[a + 3] = b.hd;
           data[a + 4] = b.h;
-          data[a + 5] = b.yaw;
+          data[a + 5] = b.y;
           data[a + 6] = b.interior + 2 * b.lod;
           data[a + 7] = b.grow;
+          data[a + 8] = b.q[0];
+          data[a + 9] = b.q[1];
+          data[a + 10] = b.q[2];
+          data[a + 11] = b.q[3];
         });
         const coarse = inst.filter((b) => b.lod === 1);
         const centres: Array<[number, number]> = (coarse.length ? coarse : inst).map((b) => [b.x, b.z]);
         if (frame) cityInst = inst;
+        massTotal += inst.length;
         if (frame) (window as unknown as { __cityInst?: unknown }).__cityInst = inst;
         if (frame) {
           (window as unknown as { __massCentres: Array<[number, number]> }).__massCentres = centres;
           for (const [x, z] of centres) massBox.expandByPoint(new THREE.Vector3(x, 0, z));
           (window as unknown as { __massCounts: unknown }).__massCounts = { total: inst.length };
-          (window as unknown as { __massMode: string }).__massMode = MASS_MODE === "parcels" ? "parcels" : "dds";
+          (window as unknown as { __massMode: string }).__massMode = MASS_MODE === "parcels" ? "parcels" : FIXED ? "fixed" : "cdpr";
         }
 
         const tex = new THREE.DataTexture(data, TEX_W, h, THREE.RGBAFormat, THREE.FloatType);
@@ -744,14 +885,23 @@
         tex.generateMipmaps = false;
         tex.needsUpdate = true;
 
+        // Their unit cube is centred on its pivot (three-scene.js:1903) and the instance matrix
+        // carries the translation; no translate here.
         const box = new THREE.BoxGeometry(1, 1, 1);
-        box.translate(0, 0.5, 0);
         const geom = new THREE.InstancedBufferGeometry();
         geom.index = box.index;
         geom.setAttribute("position", box.getAttribute("position"));
         geom.setAttribute("normal", box.getAttribute("normal"));
         geom.instanceCount = inst.length;
 
+        // Their mass material, ported from `buildBuildingMaterial()` in their
+        // `assets/js/three-scene.js` 2169-2301: a Lambert surface whose albedo is
+        // `mix(base, edgeTint, edge) * (0.4 + 0.5 * _m)`, lit by their decoded sun and
+        // hemisphere, then tonemapped through their ACES SSTS. Their gbuffer lerps the
+        // edge colour into the albedo BEFORE lighting, so the rim is a recoloured lit
+        // surface, not an additive line; `emissiveNode` is off because the default theme
+        // (night-corp: `--scene-edge-glow` unset) has no glow. `?edge=` scales the coverage
+        // only for comparison, `?grade=1` turns on their grade + braindance LUT.
         const mat = new THREE.RawShaderMaterial({
           glslVersion: THREE.GLSL3,
           uniforms: {
@@ -760,45 +910,66 @@
             uGrow: { value: 0 },
             uCam: { value: new THREE.Vector2() },
             uLodFar: { value: MASS_MODE === "parcels" ? LOD_FAR_M : 1e9 },
-            uExposure: { value: LIGHT_NCZ ? 0.52 : 1.0 },
+            uExposure: { value: LIGHT_NCZ ? NCZ_EXPOSURE : 1.0 },
             uSun: { value: SUN_DIR.clone() },
             uSunCol: { value: SUN_RGB.clone() },
+            uSunI: { value: SUN_I },
             uSkyCol: { value: SKY_RGB.clone() },
             uGndCol: { value: GND_RGB.clone() },
+            uAmbI: { value: AMB_I },
             uNcz: { value: LIGHT_NCZ ? 1 : 0 },
+            // Their surface: theme albedo, tinted edge, per-district band and cam widening.
+            uBase: { value: BASE_COL.clone() },
+            uEdgeTint: { value: EDGE_TINT.clone() },
             uEdge: { value: EDGE_K },
+            uEdgeSharp: { value: meta?.edgeSharpness ?? 30 },
+            uEdgeCam: { value: (0.002 * (meta?.edgeThickness ?? 0.0001)) / (meta?.cubeSize ?? 168.289993) },
+            uTsA: { value: TONE.loA.clone() },
+            uTsB: { value: TONE.loB.clone() },
+            uTsC: { value: TONE.loC.clone() },
+            uTsD: { value: TONE.hiA.clone() },
+            uTsE: { value: TONE.hiB.clone() },
+            uTsF: { value: TONE.hiC.clone() },
+            uTsX: { value: TONE.tsX.clone() },
+            uTsMinY: { value: TONE.tsMinY },
+            uGrade: { value: USE_GRADE ? 1 : 0 },
+            uLut: { value: LUT_TEX },
             // Instances inside the medallion are culled in the vertex stage: the plate is
-            // parkland, so nothing is drawn on it. The table itself is untouched — the
-            // district still reports 41,291.
+            // parkland, so nothing is drawn on it. The table itself is untouched.
             uMed: { value: new THREE.Vector2() },
             uMedR: { value: 0 },
-            // The avenue to the park. This district's own table has no street in it — the
-            // median block is 13 m across and the largest is 314 m — so the landing is on a
-            // slot cut through the mass along the sightline, the way the park's own clearing
-            // is cut. It widens as the descent comes down, so the plan pose is untouched.
+            uMedY: { value: 0 },
+            // The avenue to the park. This district's own table has no street in it, so the
+            // landing is on a slot cut through the mass along the sightline; it widens as the
+            // descent comes down, so the plan pose is untouched.
             uCorA: { value: new THREE.Vector2() },
             uCorD: { value: new THREE.Vector2(0, 1) },
             uCorN: { value: new THREE.Vector2(-1, 0) },
             uCorW: { value: 0 },
             uCorL: { value: 0 },
-            // Distance haze. The mass is a raw shader, so scene.fog never reached it and far
-            // geometry ended at a hard edge; this is the same idea as the plate's fog, blended
-            // in the fragment toward the smog tone so a street's far end fades instead of
-            // stopping. uHaze is (near, far) in metres, scaled by the shot in the pose code.
+            // The slot is cut only through the street's own height band, so a table at true
+            // elevation is not gouged through towers overhead or below.
+            uCorY: { value: new THREE.Vector2(-20, 60) },
+            // Distance haze, blended in display space after the tone map so a street's far
+            // end fades instead of stopping at a hard edge.
             uCamPos: { value: new THREE.Vector3() },
             uHaze: { value: new THREE.Vector2(700, 2600) },
+            // The older authored light, kept for the `?light=base` comparison path only.
             uLight: { value: new THREE.Vector3(-0.45, 0.78, 0.44) },
-            // Their `_m` surface map. uMOn stays 0 until the district's DDS has decoded, so a
-            // failed fetch leaves the mass on its unmodulated albedo rather than a flat tint.
+            // Their `_m` surface map. uMOn stays 0 until the district's DDS has decoded.
             uM: { value: new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1) },
             uMOn: { value: 0 },
-            uMUvX: { value: new THREE.Vector4(0, 0, 1, 1) }
+            uMUvX: { value: new THREE.Vector4(0, 0, 1, 1) },
+            // Our street windows were authored against the old exposure; this keeps their
+            // magnitude on the new scale (the tanh/1e-5 guard lives in the shader).
+            uWin: { value: 3.2 }
           },
           vertexShader: [
             "precision highp float;",
             "precision highp sampler2D;",
             "in vec3 position;",
             "in vec3 normal;",
+            "in vec2 uv;",
             "uniform mat4 modelViewMatrix;",
             "uniform mat4 projectionMatrix;",
             "uniform sampler2D uData;",
@@ -807,45 +978,55 @@
             "uniform vec2 uCam;",
             "uniform float uLodFar;",
             "uniform vec4 uMUvX;",
-            "out vec3 vWD;",
             "uniform vec2 uMed;",
             "uniform float uMedR;",
+            "uniform float uMedY;",
             "uniform vec2 uCorA;",
             "uniform vec2 uCorD;",
             "uniform vec2 uCorN;",
             "uniform float uCorW;",
             "uniform float uCorL;",
+            "uniform vec2 uCorY;",
+            "out vec3 vWD;",
             "out vec3 vN;",
             "out float vH;",
             "out float vInterior;",
-            "out vec3 vLocal;",
+            "out vec3 vLoc;",
+            "out vec3 vNl;",
             "out vec2 vMUv;",
+            "mat3 quatMat(vec4 q) {",
+            "  float x = q.x, y = q.y, z = q.z, w = q.w;",
+            "  return mat3(",
+            "    1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + z * w), 2.0 * (x * z - y * w),",
+            "    2.0 * (x * y - z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + x * w),",
+            "    2.0 * (x * z + y * w), 2.0 * (y * z - x * w), 1.0 - 2.0 * (x * x + y * y));",
+            "}",
+            "vec4 fetchTexel(int k) { return texelFetch(uData, ivec2(k % uW, k / uW), 0); }",
             "void main() {",
-            "  int i = gl_InstanceID * 2;",
-            "  vec4 A = texelFetch(uData, ivec2(i % uW, i / uW), 0);",
-            "  vec4 B = texelFetch(uData, ivec2((i + 1) % uW, (i + 1) / uW), 0);",
-            "  float ca = cos(B.y);",
-            "  float sa = sin(B.y);",
+            "  int i = gl_InstanceID * 3;",
+            "  vec4 A = fetchTexel(i);",
+            "  vec4 B = fetchTexel(i + 1);",
+            "  vec4 C = fetchTexel(i + 2);",
             "  float interior = mod(B.z, 2.0);",
             "  float lod = floor(B.z * 0.5);",
             "  float dist = distance(uCam, A.xy);",
-            "  if (uMedR > 0.0 && distance(A.xy, uMed) < uMedR) {",
+            "  float vy = abs(A.z) + abs(B.x) * 0.5;",
+            "  if (uMedR > 0.0 && distance(A.xy, uMed) < uMedR && (uMedY <= 0.0 || B.y - vy < uMedY)) {",
             "    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);",
             "    return;",
             "  }",
+            "  mat3 R = quatMat(C);",
+            "  vec3 s = vec3(A.z * 2.0, B.x, A.w * 2.0);",
+            "  vec3 ex = R * vec3(s.x * 0.5, 0.0, 0.0);",
+            "  vec3 ey = R * vec3(0.0, s.y * 0.5, 0.0);",
+            "  vec3 ez = R * vec3(0.0, 0.0, s.z * 0.5);",
             "  if (uCorW > 0.0) {",
-            // The cut tests the block's own rotated footprint against the slot, not its
-            // centre: a box whose centre sits just outside would otherwise stand across
-            // the street and close the view to the park.
             "    vec2 rel = A.xy - uCorA;",
             "    float al = dot(rel, uCorD);",
-            "    float hx = A.z * 2.0;",
-            "    float hz = A.w * 2.0;",
-            "    vec2 ex = vec2(ca, sa);",
-            "    vec2 ez = vec2(-sa, ca);",
-            "    float ph = abs(hx * dot(ex, uCorN)) + abs(hz * dot(ez, uCorN));",
-            "    float pa = abs(hx * dot(ex, uCorD)) + abs(hz * dot(ez, uCorD));",
-            "    if (al > -pa - 6.0 && al < uCorL + pa && abs(dot(rel, uCorN)) < uCorW + ph) {",
+            "    float pa = abs(dot(ex.xz, uCorD)) + abs(dot(ez.xz, uCorD));",
+            "    float ph = abs(dot(ex.xz, uCorN)) + abs(dot(ez.xz, uCorN));",
+            "    float vy = abs(ex.y) + abs(ey.y) + abs(ez.y);",
+            "    if (al > -pa - 6.0 && al < uCorL + pa && abs(dot(rel, uCorN)) < uCorW + ph && B.y + vy > uCorY.x && B.y - vy < uCorY.y) {",
             "      gl_Position = vec4(0.0, 0.0, 2.0, 1.0);",
             "      return;",
             "    }",
@@ -854,20 +1035,13 @@
             "    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);",
             "    return;",
             "  }",
-            "  vec3 p = position;",
-            "  p.x *= A.z * 2.0 + B.w;",
-            "  p.z *= A.w * 2.0 + B.w;",
-            "  vec2 r = vec2(p.x * ca - p.z * sa, p.x * sa + p.z * ca);",
-            "  p = vec3(A.x + r.x, p.y * B.x, A.y + r.y);",
-            "  vN = vec3(normal.x * ca - normal.z * sa, normal.y, normal.x * sa + normal.z * ca);",
+            "  vec3 p = R * vec3(position.x * (s.x + B.w), position.y * s.y, position.z * s.z);",
+            "  p += vec3(A.x, B.y, A.y);",
+            "  vN = R * normal;",
             "  vH = B.x;",
             "  vInterior = interior;",
-            "  vLocal = position;",
-            // Their planar UV: the world XZ of the fragment, normalised against the district's CET
-            // bounds (their three-space z is -cetY, ours is too). A sloped face would read a
-            // squashed image of the district map, so their shader falls back to the instance
-            // centre's own texel above ~18 deg of pitch, blended by the world normal's up-ness;
-            // our boxes are far more tilted than theirs, so this guard does real work here.
+            "  vLoc = position;",
+            "  vNl = normal;",
             "  vec2 planar = vec2(p.x - uMUvX.x, -p.z - uMUvX.y) * uMUvX.zw;",
             "  vec2 centre = vec2(A.x - uMUvX.x, -A.y - uMUvX.y) * uMUvX.zw;",
             "  vMUv = mix(centre, planar, smoothstep(0.95, 0.995, normalize(vN).y));",
@@ -880,7 +1054,8 @@
             "in vec3 vN;",
             "in float vH;",
             "in float vInterior;",
-            "in vec3 vLocal;",
+            "in vec3 vLoc;",
+            "in vec3 vNl;",
             "in vec2 vMUv;",
             "uniform vec3 uLight;",
             "uniform sampler2D uM;",
@@ -944,8 +1119,8 @@
             // and this term could never fire. X runs 0 at the face centre to 1 at
             // the rim, pow(X, 9) concentrates it into a bezel, and the analytic
             // mean over the pixel footprint keeps it from shimmering at distance.
-            "    vec3 al = abs(vLocal) * 2.0;",
-            "    vec3 an = abs(n);",
+            "    vec3 al = abs(vLoc) * 2.0;",
+            "    vec3 an = abs(vNl);",
             "    vec2 fuv = an.x > an.y && an.x > an.z ? al.yz : (an.y > an.z ? al.xz : al.xy);",
             "    float X = max(fuv.x, fuv.y);",
             "    float hw = max(max(fwidth(X), fwidth(fuv.x)), fwidth(fuv.y)) * 0.5;",
@@ -987,14 +1162,47 @@
 
         massMaterials.push(mat);
         const mesh = new THREE.Mesh(geom, mat);
-        // The instance positions live in the data texture, so the box's own bounding sphere
-        // describes nothing: without this every mass but the framed one is culled at the origin.
-        mesh.frustumCulled = false;
+        // The instance positions live in the data texture, so the unit box's own bounding sphere
+        // describes nothing. Give the geometry a sphere that encloses every instance in this
+        // district, and let three cull whole tables that are off screen — their page submits
+        // 38,791 of 275,747 at the park pose; ours was submitting every box at every pose.
+        {
+          let sx = 0, sy = 0, sz = 0;
+          for (const b of inst) {
+            sx += b.x;
+            sy += b.y;
+            sz += b.z;
+          }
+          const n = Math.max(1, inst.length);
+          const c = new THREE.Vector3(sx / n, sy / n, sz / n);
+          let rad = 0;
+          for (const b of inst) {
+            const r = Math.hypot(b.x - c.x, b.y - c.y, b.z - c.z) + Math.max(b.hw, b.hd, b.h * 0.5);
+            if (r > rad) rad = r;
+          }
+          geom.boundingSphere = new THREE.Sphere(c, rad);
+        }
+        mesh.frustumCulled = true;
         if (!frame) return mesh;
         (window as unknown as { __massCentres: Array<[number, number]> }).__massCentres = centres;
         for (const [x, z] of centres) massBox.expandByPoint(new THREE.Vector3(x, 0, z));
         return mesh;
       };
+
+      if (USE_GRADE) {
+        fetch("https://nczoning.net/assets/data/braindance-lut.bin")
+          .then((r) => r.arrayBuffer())
+          .then((buf) => {
+            const data = new Float32Array(buf);
+            if (data.length !== 32 * 32 * 32 * 4) throw new Error(`lut ${data.length}`);
+            LUT_TEX.image.data = data;
+            LUT_TEX.needsUpdate = true;
+            (window as unknown as { __lut?: unknown }).__lut = { bytes: buf.byteLength, texels: 32 };
+          })
+          .catch((err) => {
+            (window as unknown as { __lut?: unknown }).__lut = { error: String(err).slice(0, 160) };
+          });
+      }
 
       const loader = new GLTFLoader();
       loader.setMeshoptDecoder(MeshoptDecoder);
@@ -1018,9 +1226,62 @@
       const total = FILES.length + new Set(LANDMARK_META.map((m) => m.file)).size;
 
       const massMaterials: THREE.RawShaderMaterial[] = [];
+      const frustum = new THREE.Frustum();
+      let massTotal = 0;
+      /**
+       * A measurement hold: while a pose is held, every draw renders it, whatever the scroll
+       * or the beat last asked for. The A/B harness needs both pages at one camera, and a
+       * capture taken 400 ms after setting a pose is otherwise whatever the beat drew next.
+       */
+      const hold = { on: false, target: new THREE.Vector3(), position: new THREE.Vector3(), fov: 25 };
+      const applyHold = () => {
+        if (!hold.on) return;
+        camera.position.copy(hold.position);
+        camera.lookAt(hold.target);
+        camera.fov = hold.fov;
+        camera.updateProjectionMatrix();
+      };
+      (window as unknown as { __planHold?: unknown }).__planHold = (
+        target: [number, number, number] | null,
+        position?: [number, number, number],
+        fov?: number
+      ) => {
+        if (!target) {
+          hold.on = false;
+          return;
+        }
+        hold.on = true;
+        hold.target.fromArray(target);
+        if (position) hold.position.fromArray(position);
+        hold.fov = fov ?? 25;
+        applyHold();
+        draw();
+      };
+      const countSubmitted = () => {
+        // What the GPU was actually asked to draw this frame: sum instanceCount over the mass
+        // meshes three's frustum test kept. The per-frame count is the culling gate.
+        camera.updateMatrixWorld();
+        frustum.setFromProjectionMatrix(
+          new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+        );
+        let submitted = 0;
+        let tables = 0;
+        scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh || !mesh.geometry) return;
+          const g = mesh.geometry as THREE.InstancedBufferGeometry;
+          if (typeof g.instanceCount !== "number" || !(mesh.material as THREE.RawShaderMaterial).uniforms?.uData) return;
+          if (!mesh.visible || !frustum.intersectsObject(mesh)) return;
+          submitted += g.instanceCount;
+          tables += 1;
+        });
+        (window as unknown as { __submitted?: unknown }).__submitted = { submitted, tables, total: massTotal };
+      };
       const draw = () => {
+        applyHold();
         for (const m of massMaterials) m.uniforms.uCam.value.set(camera.position.x, camera.position.z);
         renderer.render(scene, camera);
+        countSubmitted();
         const tele = (window as unknown as { __plan3d?: Record<string, unknown> }).__plan3d ?? {};
         tele.calls = renderer.info.render.calls;
         tele.triangles = renderer.info.render.triangles;
@@ -1669,10 +1930,10 @@
        * district-local, so a context district must not sample City Center's.
        */
       const addNeighbours = async () => {
-        const names = Object.keys(DDS_META)
+        const names = districtNames()
           .filter((n) => n !== DDS_DISTRICT)
           .map((n) => {
-            const m = DDS_META[n];
+            const m = metaOf(n);
             const cx = (m.transMin[0] + m.transMax[0]) / 2 + m.offset[0];
             const cz = -((m.transMin[1] + m.transMax[1]) / 2 + m.offset[1]);
             return { n, distanceM: Math.hypot(cx - BEAT_TARGET.x, cz - BEAT_TARGET.z) };
@@ -1682,16 +1943,33 @@
         const parts = await Promise.all(
           names.map(async ({ n, distanceM }) => {
             const t0 = performance.now();
-            const res = await fetch(`${DDS_BASE}${n}_data.dds`);
+            const res = await fetch(tablePath(n));
             const buf = await res.arrayBuffer();
             const t1 = performance.now();
-            const decoded = decodeDds(buf, DDS_META[n]);
+            const decoded = decodeDds(buf, metaOf(n));
             const t2 = performance.now();
             return { name: n, distanceM: Math.round(distanceM), bytes: buf.byteLength, fetchMs: +(t1 - t0).toFixed(1), decodeMs: +(t2 - t1).toFixed(1), boxes: decoded.length, inst: decoded };
           })
         );
         const all = parts.flatMap((p) => p.inst);
-        if (all.length) scene.add(buildMass(all, false));
+        // One mass and one material per district: their `_m` is district-local and their
+        // edge band is per-district (30 on city_center and westbrook, 50 on the rest), so a
+        // single merged context mass would sample City Center's map over Heywood and draw
+        // every neighbour with the wrong band. Their app builds one mesh per district too.
+        for (const p of parts) {
+          const meta = metaOf(p.name);
+          scene.add(buildMass(p.inst, false, meta));
+          const m = massMaterials[massMaterials.length - 1];
+          if (MASS_DETAIL) {
+            loadMassDetail(meta.mDds ?? p.name, meta)
+              .then((d) => {
+                m.uniforms.uM.value = d.tex;
+                m.uniforms.uMUvX.value.copy(d.origin);
+                m.uniforms.uMOn.value = 1;
+              })
+              .catch(() => {});
+          }
+        }
         (window as unknown as { __districts: unknown }).__districts = {
           drawn: DISTRICTS,
           ctxBoxes: all.length,
@@ -1709,19 +1987,19 @@
           if (MASS_MODE === "parcels") {
             inst = buildParcelInstances(CELL_M);
           } else {
-            const meta = DDS_META[DDS_DISTRICT];
-            const res = await fetch(`${DDS_BASE}${DDS_DISTRICT}_data.dds`);
+            const meta = metaOf(DDS_DISTRICT);
+            const res = await fetch(tablePath(DDS_DISTRICT));
             inst = decodeDds(await res.arrayBuffer(), meta);
             (window as unknown as { __massMode: string }).__massMode = "dds";
           }
-          scene.add(buildMass(inst));
+          scene.add(buildMass(inst, true, metaOf(DDS_DISTRICT)));
           const frameMat = massMaterials[massMaterials.length - 1];
           // Their `_m` map, fetched and decoded after the table so a slow or missing texture
           // cannot hold the masses back; until it lands the shader runs unmodulated.
           if (MASS_MODE !== "parcels" && MASS_DETAIL) {
             try {
-              const meta = DDS_META[DDS_DISTRICT];
-              const detail = await loadMassDetail(DDS_DISTRICT, meta);
+              const meta = metaOf(DDS_DISTRICT);
+              const detail = await loadMassDetail(meta.mDds ?? DDS_DISTRICT, meta);
               if (frameMat) {
                 frameMat.uniforms.uM.value = detail.tex;
                 frameMat.uniforms.uMUvX.value.copy(detail.origin);
@@ -1740,6 +2018,7 @@
           buildMedallion();
           frameMat.uniforms.uMed.value.set(medallion.cx, medallion.cz);
           frameMat.uniforms.uMedR.value = medallion.radius * 1.02;
+          frameMat.uniforms.uMedY.value = new URLSearchParams(location.search).get("clear") === "ground" ? 20 : 0;
           await loadBoundary();
           if (MASS_MODE !== "parcels" && DISTRICTS > 1) await addNeighbours();
           // The mass decides the frame: refit once it exists, or the camera stays on the
@@ -2156,6 +2435,7 @@
           axis: toPlaza,
           dx: Math.sin(toPlaza),
           dz: Math.cos(toPlaza),
+          y: DESCENT.eyeY,
           len: Math.max(120, chosen.d - rim)
         };
         DESCENT.ready = true;
@@ -2672,6 +2952,7 @@
           m.uniforms.uCorN.value.set(-st.dz, st.dx);
           m.uniforms.uCorW.value = half;
           m.uniforms.uCorL.value = st.len;
+          m.uniforms.uCorY.value.set(st.y - 8, st.y + 45);
         }
       };
       /** Haze follows the shot: near enough to read the street, far enough to keep the city. */
@@ -3052,10 +3333,12 @@
       const beatDraw = (p: number) => {
         const startedAt = performance.now();
         const pose = beatPose(p);
+        applyHold();
         setCorridor(0);
         anchorStreet(0, 0);
         anchorMedallion(Math.min(1, Math.max(0, (p - 0.42) / 0.38)));
         renderer.render(scene, camera);
+        countSubmitted();
         const ms = performance.now() - startedAt;
         if (beatLog.length > 1200) beatLog.shift();
         beatLog.push({ t: startedAt, p, phase: "plan", fov: pose.fov, tilt: pose.tilt, reach: pose.reach, ms });
@@ -3064,9 +3347,11 @@
       const descentDraw = (p: number) => {
         const startedAt = performance.now();
         const pose = DESCENT.ready ? descentPose(p) : beatPose(1);
+        applyHold();
         // The plaque belongs to the park: it fades as the camera comes down onto it.
         anchorMedallion(Math.max(0, 1 - smoother(Math.min(1, Math.max(0, p / 0.45))) * 1.2));
         renderer.render(scene, camera);
+        countSubmitted();
         const ms = performance.now() - startedAt;
         if (beatLog.length > 1200) beatLog.shift();
         beatLog.push({ t: startedAt, p, phase: "descent", fov: pose.fov, tilt: pose.tilt, reach: pose.reach, ms });
