@@ -1257,6 +1257,286 @@
         applyHold();
         draw();
       };
+      /**
+       * Free look: a camera mode Carter flies himself, for inspecting the mass instead of riding
+       * the beat. It is a mode, not a move — entering and leaving it never animates, and while it
+       * is on the scroll is ignored rather than fighting the pointer.
+       *
+       * The pose is a spherical camera about a pivot, so one drag means the same thing at every
+       * distance. Nothing here touches the mass, its tables or its uniforms: it moves the camera
+       * and re-renders the frame the beat would have rendered.
+       */
+      const FREE_START = new URLSearchParams(location.search).get("free") === "1";
+      const FREE_MIN = 14;
+      const FREE_MAX = 4500;
+      const freeClamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+      type CamPose = { pos: THREE.Vector3; quat: THREE.Quaternion; fov: number };
+      const free = {
+        started: false,
+        on: false,
+        pivot: new THREE.Vector3(),
+        dist: 900,
+        az: 0,
+        el: 0.5,
+        fov: 50,
+        anchor: null as null | CamPose,
+        anchorScroll: 0,
+        keys: new Set<string>(),
+        pointers: new Map<number, { x: number; y: number }>(),
+        drag: null as null | { mode: "orbit" | "pan"; x: number; y: number },
+        pinch: 0,
+        raf: 0,
+        last: 0
+      };
+      const cameraPose = (): CamPose => ({
+        pos: camera.position.clone(),
+        quat: camera.quaternion.clone(),
+        fov: camera.fov
+      });
+      /** The tallest box standing under a point, so the lens can be held above it. */
+      const roofUnder = (x: number, z: number) => {
+        let top = 0;
+        for (const b of cityInst) {
+          const r = Math.max(b.hw, b.hd);
+          if (Math.abs(b.x - x) > r + 2 || Math.abs(b.z - z) > r + 2) continue;
+          const t = b.y + b.h * 0.5;
+          if (t > top) top = t;
+        }
+        return top;
+      };
+      /** Keep the pivot over the built city, so no amount of flying or panning leaves the map. */
+      const clampPivot = () => {
+        if (!massBox.isEmpty()) {
+          free.pivot.x = freeClamp(free.pivot.x, massBox.min.x - 200, massBox.max.x + 200);
+          free.pivot.z = freeClamp(free.pivot.z, massBox.min.z - 200, massBox.max.z + 200);
+        }
+        free.pivot.y = freeClamp(free.pivot.y, 1, 900);
+      };
+      const applyFree = () => {
+        const ce = Math.cos(free.el);
+        camera.position.set(
+          free.pivot.x + free.dist * ce * Math.sin(free.az),
+          free.pivot.y + free.dist * Math.sin(free.el),
+          free.pivot.z + free.dist * ce * Math.cos(free.az)
+        );
+        // Zoom is clamped, and the lens is held above the roof under it: flying at a tower
+        // rides over it instead of entering the box.
+        const roof = roofUnder(camera.position.x, camera.position.z);
+        if (camera.position.y < roof + 1.5) camera.position.y = roof + 1.5;
+        camera.lookAt(free.pivot);
+        camera.fov = free.fov;
+        camera.updateProjectionMatrix();
+      };
+      /** Seed the spherical camera so the lens lands on a given pose exactly. */
+      const seedFree = (pose: CamPose) => {
+        const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(pose.quat);
+        const reach = Math.max(400, pose.pos.length() * 0.4);
+        free.pivot.copy(pose.pos).addScaledVector(fwd, reach);
+        const off = new THREE.Vector3().subVectors(pose.pos, free.pivot);
+        free.dist = off.length();
+        free.az = Math.atan2(off.x, off.z);
+        free.el = Math.asin(freeClamp(off.y / Math.max(1e-6, free.dist), -1, 1));
+        free.fov = pose.fov;
+        applyFree();
+      };
+      const panFree = (dx: number, dy: number) => {
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+        const s = free.dist * 0.0016;
+        free.pivot.addScaledVector(right, -dx * s).addScaledVector(up, dy * s);
+        clampPivot();
+      };
+      const freeTick = (now: number) => {
+        if (!free.on) return;
+        const dt = Math.min(0.05, Math.max(0, (now - free.last) / 1000));
+        free.last = now;
+        const k = free.keys;
+        const fast = k.has("ShiftLeft") || k.has("ShiftRight") ? 4 : 1;
+        const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+        const dir = new THREE.Vector3();
+        if (k.has("KeyW")) dir.add(fwd);
+        if (k.has("KeyS")) dir.sub(fwd);
+        if (k.has("KeyD")) dir.add(right);
+        if (k.has("KeyA")) dir.sub(right);
+        if (k.has("KeyE")) dir.y += 1;
+        if (k.has("KeyQ")) dir.y -= 1;
+        if (dir.lengthSq() > 0) {
+          // Speed follows the distance to the pivot, so a 2 km shot and a 30 m shot feel alike.
+          const speed = Math.max(25, free.dist * 0.9) * fast;
+          free.pivot.addScaledVector(dir.normalize(), speed * dt);
+          clampPivot();
+          applyFree();
+          draw();
+        }
+        free.raf = requestAnimationFrame(freeTick);
+      };
+      const enterFree = () => {
+        if (!free.started || free.on) return;
+        seedFree(cameraPose());
+        free.on = true;
+        free.pointers.clear();
+        free.drag = null;
+        // Inspection is not a beat: the street corridor's cull and its panels go away so the
+        // mass reads whole. The medallion, the boundary and the mass itself are untouched.
+        setCorridor(0);
+        anchorStreet(0, 0);
+        renderer.domElement.style.cursor = "grab";
+        free.last = performance.now();
+        cancelAnimationFrame(free.raf);
+        free.raf = requestAnimationFrame(freeTick);
+        draw();
+      };
+      const exitFree = () => {
+        if (!free.on) return;
+        free.on = false;
+        free.keys.clear();
+        free.pointers.clear();
+        free.drag = null;
+        free.pinch = 0;
+        cancelAnimationFrame(free.raf);
+        renderer.domElement.style.cursor = "";
+        // The authored camera resumes where the scroll is; the mode moved nothing else.
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches) beatDraw(1);
+        else drawQ(beatProgress());
+      };
+      const returnToPlan = () => {
+        if (!free.anchor) return;
+        if (free.on) {
+          seedFree(free.anchor);
+          draw();
+          return;
+        }
+        window.scrollTo(0, free.anchorScroll);
+        draw();
+      };
+      {
+        const canvas = renderer.domElement;
+        canvas.addEventListener("contextmenu", (e) => {
+          if (free.on) e.preventDefault();
+        });
+        canvas.addEventListener("pointerdown", (e) => {
+          if (!free.on) return;
+          canvas.setPointerCapture(e.pointerId);
+          free.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (free.pointers.size === 2) {
+            const pts = [...free.pointers.values()];
+            free.pinch = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+            free.drag = { mode: "pan", x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+          } else {
+            free.drag = { mode: e.button === 2 || e.shiftKey ? "pan" : "orbit", x: e.clientX, y: e.clientY };
+          }
+          canvas.style.cursor = "grabbing";
+          e.preventDefault();
+        });
+        canvas.addEventListener("pointermove", (e) => {
+          if (!free.on || !free.pointers.has(e.pointerId) || !free.drag) return;
+          const prev = free.pointers.get(e.pointerId)!;
+          free.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (free.pointers.size === 2 && free.drag.mode === "pan") {
+            const pts = [...free.pointers.values()];
+            const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+            const cx = (pts[0].x + pts[1].x) / 2;
+            const cy = (pts[0].y + pts[1].y) / 2;
+            if (free.pinch > 0 && d > 0) free.dist = freeClamp(free.dist * (free.pinch / d), FREE_MIN, FREE_MAX);
+            free.pinch = d;
+            panFree(cx - free.drag.x, cy - free.drag.y);
+            free.drag.x = cx;
+            free.drag.y = cy;
+          } else if (free.drag.mode === "orbit") {
+            free.az -= (e.clientX - prev.x) * 0.0055;
+            free.el = freeClamp(free.el + (e.clientY - prev.y) * 0.0055, -1.35, 1.5);
+            free.drag.x = e.clientX;
+            free.drag.y = e.clientY;
+          } else {
+            panFree(e.clientX - prev.x, e.clientY - prev.y);
+            free.drag.x = e.clientX;
+            free.drag.y = e.clientY;
+          }
+          applyFree();
+          draw();
+        });
+        const release = (e: PointerEvent) => {
+          if (!free.pointers.delete(e.pointerId)) return;
+          if (free.pointers.size < 2) free.pinch = 0;
+          if (free.pointers.size === 0) {
+            free.drag = null;
+            canvas.style.cursor = free.on ? "grab" : "";
+          }
+        };
+        canvas.addEventListener("pointerup", release);
+        canvas.addEventListener("pointercancel", release);
+        canvas.addEventListener(
+          "wheel",
+          (e) => {
+            if (!free.on) return;
+            // Only in free look does the wheel zoom; in the authored page it is the scroll.
+            e.preventDefault();
+            free.dist = freeClamp(free.dist * Math.pow(1.0018, e.deltaY), FREE_MIN, FREE_MAX);
+            applyFree();
+            draw();
+          },
+          { passive: false }
+        );
+        window.addEventListener("keydown", (e) => {
+          const el = e.target as HTMLElement | null;
+          if (el && /^(input|textarea|select)$/i.test(el.tagName)) return;
+          if (e.metaKey || e.ctrlKey || e.altKey) return;
+          if (e.code === "KeyF") {
+            e.preventDefault();
+            if (free.on) exitFree();
+            else enterFree();
+            return;
+          }
+          if (e.code === "KeyR") {
+            e.preventDefault();
+            returnToPlan();
+            return;
+          }
+          if (!free.on) return;
+          if (/^(KeyW|KeyA|KeyS|KeyD|KeyQ|KeyE|ShiftLeft|ShiftRight)$/.test(e.code)) {
+            free.keys.add(e.code);
+            e.preventDefault();
+          }
+        });
+        window.addEventListener("keyup", (e) => {
+          free.keys.delete(e.code);
+        });
+        window.addEventListener("blur", () => free.keys.clear());
+      }
+      (window as unknown as { __free?: unknown }).__free = {
+        get on() {
+          return free.on;
+        },
+        get dist() {
+          return free.dist;
+        },
+        get pivot() {
+          return free.pivot.toArray().map((v) => +v.toFixed(3));
+        },
+        /** How far the lens sits above the roof under it: the never-inside-a-box gate. */
+        clearance: () => +(camera.position.y - roofUnder(camera.position.x, camera.position.z)).toFixed(2),
+        get maxDist() {
+          return FREE_MAX;
+        },
+        pose: () => ({
+          pos: camera.position.toArray().map((v) => +v.toFixed(6)),
+          quat: camera.quaternion.toArray().map((v) => +v.toFixed(6)),
+          fov: +camera.fov.toFixed(6)
+        }),
+        anchor: () =>
+          free.anchor
+            ? {
+                pos: free.anchor.pos.toArray().map((v) => +v.toFixed(6)),
+                quat: free.anchor.quat.toArray().map((v) => +v.toFixed(6)),
+                fov: +free.anchor.fov.toFixed(6)
+              }
+            : null,
+        toggle: (v?: boolean) => {
+          if (v ?? !free.on) enterFree();
+          else exitFree();
+        }
+      };
       const countSubmitted = () => {
         // What the GPU was actually asked to draw this frame: sum instanceCount over the mass
         // meshes three's frustum test kept. The per-frame count is the culling gate.
@@ -1279,6 +1559,7 @@
       };
       const draw = () => {
         applyHold();
+        if (free.on) applyFree();
         for (const m of massMaterials) m.uniforms.uCam.value.set(camera.position.x, camera.position.z);
         renderer.render(scene, camera);
         countSubmitted();
@@ -3337,8 +3618,9 @@
       };
       const beatDraw = (p: number) => {
         const startedAt = performance.now();
-        const pose = beatPose(p);
+        const pose = free.on ? { e: 0, fov: free.fov, tilt: 0, reach: free.dist } : beatPose(p);
         applyHold();
+        if (free.on) applyFree();
         setCorridor(0);
         anchorStreet(0, 0);
         anchorMedallion(Math.min(1, Math.max(0, (p - 0.42) / 0.38)));
@@ -3351,8 +3633,9 @@
       };
       const descentDraw = (p: number) => {
         const startedAt = performance.now();
-        const pose = DESCENT.ready ? descentPose(p) : beatPose(1);
+        const pose = free.on ? { e: 0, fov: free.fov, tilt: 0, reach: free.dist } : DESCENT.ready ? descentPose(p) : beatPose(1);
         applyHold();
+        if (free.on) applyFree();
         // The plaque belongs to the park: it fades as the camera comes down onto it.
         anchorMedallion(Math.max(0, 1 - smoother(Math.min(1, Math.max(0, p / 0.45))) * 1.2));
         renderer.render(scene, camera);
@@ -3387,6 +3670,9 @@
         // The camera starts at the plan pose and the descent begins from that same pose,
         // and only after the mass is in: the end street is picked from the road mesh.
         beatPose(1);
+        // `R` returns to this pose: the authored plan pose the descent starts from.
+        free.anchor = cameraPose();
+        free.anchorScroll = Math.round((document.documentElement.scrollHeight - innerHeight) * HANDOVER);
         // The descent starts on the plan beat's own terms, so the handover frame is the plan
         // pose to the millimetre: same reach, same polar angle, same bearing off the aim.
         // The plan pose stands at aim + (reach * 0.12 in x, reach cos 46, reach sin 46), so its
@@ -3402,19 +3688,25 @@
         DESCENT.panels = {};
         pickMidBlock();
         if (DESCENT.street) buildStreet({ x: DESCENT.street.x, z: DESCENT.street.z, axis: DESCENT.street.axis, len: DESCENT.street.len });
-        const draw = () => drawQ(beatProgress());
+        free.started = true;
+        if (FREE_START) enterFree();
+        // While free look is on the scroll paints nothing: the pointer owns the camera.
+        const drawScroll = () => {
+          if (free.on) return;
+          drawQ(beatProgress());
+        };
         if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
           // Reduced motion holds the plan pose: the beat is the medallion, not the drop.
-          beatDraw(1);
+          if (!free.on) beatDraw(1);
           return;
         }
-        window.addEventListener("scroll", draw, { passive: true });
+        window.addEventListener("scroll", drawScroll, { passive: true });
         window.addEventListener("resize", draw);
         const w = window as unknown as { __beatLog?: unknown; __beatDraw?: unknown; __beatDrawQ?: unknown };
         w.__beatLog = beatLog;
         w.__beatDraw = beatDraw;
         w.__beatDrawQ = drawQ;
-        draw();
+        drawScroll();
       };
 
       const slider = document.getElementById("view") as HTMLInputElement;
