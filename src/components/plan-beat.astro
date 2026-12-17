@@ -940,7 +940,8 @@
             uGndCol: { value: GND_RGB.clone() },
             uNight: { value: NIGHT ? 1 : 0 },
             uUpCol: { value: new THREE.Vector3(0.78, 0.72, 1.0) },
-            uUpGain: { value: 0.55 },
+            uSkyGain: { value: 0.40 },
+            uUpGain: { value: 0.26 },
             uUpFloor: { value: 0.02 },
             uUpTail: { value: 4.5 },
             uWarmCol: { value: new THREE.Vector3(1.0, 0.46, 0.20) },
@@ -1095,6 +1096,7 @@
             "uniform vec3 uGndCol;",
             "uniform float uNight;",
             "uniform vec3 uUpCol;",
+            "uniform float uSkyGain;",
             "uniform float uUpGain;",
             "uniform float uUpFloor;",
             "uniform float uUpTail;",
@@ -1168,6 +1170,11 @@
             // decides how much of the street light reaches this face. Without it every wall
             // glows and the frame reads grey, which is what the last pass gave.
             "      c *= mix(0.20, 1.0, m);",
+            // A roof at this pitch is most of the frame, and with the up-light weighted off
+            // it the mass became a hole: the still keeps its buildings as dark masses you can
+            // read the shape of. A sky bounce on up-facing normals restores the silhouette
+            // without putting sodium back on the plaza.
+            "      c += albedo * uSkyCol * uSkyGain * smoothstep(0.15, 0.85, n.y);",
             "    }",
             // The edge is per-face, not a normal derivative: a flat-shaded box has
             // no normal variation inside a face, so fwidth(n) was zero everywhere
@@ -1205,6 +1212,9 @@
             "      vec3 wcol = mix(vec3(1.0, 0.72, 0.27), vec3(0.2, 0.86, 0.86), step(0.84, wh));",
             "      c += wcol * (step(0.52, wh) * pane) * winFade * aa * (0.35 + 0.5 * fract(wh * 7.0));",
             "    }",
+            // The still is a paler frame than ours: every population measured about 1.5x too
+            // chromatic. One global lever, pulled 35%, rather than three separate ones.
+            "    c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, uNight > 0.5 ? 0.55 : 1.0);",
             "    c = grade(acesSsts(c * uExposure * 3.2));",
             "    outColor = vec4(hazeOut(c), 1.0);",
             "  } else {",
@@ -1271,7 +1281,7 @@
       // what gives the still's band a warm edge instead of one flat hue.
       const matRoads = new THREE.MeshLambertMaterial({
         color: lift(0x33465a),
-        emissive: NIGHT ? new THREE.Color(0x22d8f0).multiplyScalar(EXPOSURE * 0.95) : lift(0x0a121a),
+        emissive: NIGHT ? new THREE.Color(0x66c7d4).multiplyScalar(EXPOSURE * 0.95) : lift(0x0a121a),
       });
       // A road is not one value. At 2.5x the emissive saturated G and B at 255 and 160k
       // pixels came out the identical colour - a printed glow instead of light. The
@@ -1290,7 +1300,7 @@
       };
       const matBorders = new THREE.MeshLambertMaterial({
         color: lift(0x25334a),
-        emissive: NIGHT ? new THREE.Color(0xff9a3c).multiplyScalar(EXPOSURE * 0.45) : lift(0x060b10),
+        emissive: NIGHT ? new THREE.Color(0xe19f62).multiplyScalar(EXPOSURE * 0.45) : lift(0x060b10),
       });
       const matOther = new THREE.MeshLambertMaterial({ color: lift(0x101a26) });
 
@@ -2304,7 +2314,7 @@
           // downtown towers"). Dashes are 22 m on, 16 m off: about 19 px and 14 px at the
           // plan pose, a hairline broken into readable segments at this scale.
           const mat = new LineMaterial({
-            color: lift(NIGHT ? 0xff9a3c : 0xffc24a).getHex(),
+            color: lift(NIGHT ? 0xe19f62 : 0xffc24a).getHex(),
             linewidth: 2,
             dashed: true,
             dashSize: 22,
@@ -3410,10 +3420,10 @@
         const ROAD = 0x2a2f3b;
         const PAVE = 0x39404f;
         const KERB = 0x525a6e;
-        const LIP = NIGHT ? 0xff9a3c : 0xffc24a;
+        const LIP = NIGHT ? 0xe19f62 : 0xffc24a;
         const DASH = 0xbfb392;
         const POST = 0x1a1d26;
-        const HEAD = NIGHT ? 0xffb46a : 0xffd98a;
+        const HEAD = NIGHT ? 0xe9b888 : 0xffd98a;
         const parts = new Map<number, number[]>();
         const tri = (colour: number, ...pts: number[][]) => {
           let arr = parts.get(colour);
