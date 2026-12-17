@@ -3721,7 +3721,10 @@
         const d = toward.clone().sub(pos);
         return pos.clone().addScaledVector(d, -pos.y / d.y);
       };
-      const EST_MEMBER = (new URLSearchParams(location.search).get("estpose") ?? "a").toLowerCase() === "b" ? "b" : "a";
+      // B is the shot: the still's tilt, solved so our rim lands on the still's 101.65 / 95.14 px.
+      // A is Carter's own hand alignment, kept as a member behind `?estpose=a` — a good plan view,
+      // not this shot.
+      const EST_MEMBER = (new URLSearchParams(location.search).get("estpose") ?? "b").toLowerCase() === "a" ? "a" : "b";
       const estFocal = () => EST_PX_H / 2 / Math.tan((EST_CARTER.fov * Math.PI) / 360);
       const EST_A_TARGET = estGround(EST_CARTER.pos, EST_CARTER.pivot);
       const EST_AZ = (() => {
