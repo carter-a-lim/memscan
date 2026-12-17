@@ -6,7 +6,7 @@
   "description": "Carter Lim's personal site: a scroll descent through a running city.",
   "scripts": {
     "dev": "astro dev --host 127.0.0.1 --port 4321",
-    "build": "astro build",
+    "build": "astro build && node scripts/ncn-strip-dist.mjs",
     "preview": "astro preview --host 127.0.0.1 --port 4321",
     "typecheck": "tsc --noEmit",
     "fonts": "node scripts/sync-fonts.mjs",

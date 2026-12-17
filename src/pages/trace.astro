@@ -1,21 +1,17 @@
 ---
 /**
- * /trace — our lines over his still, live.
+ * /trace — his map, in our units.
  *
- * Carter asked for the plan drawn on his own frame, and then asked for it to
- * update itself while the district is being re-drawn: "can the /trace live
- * update as the agents draw new lines".
+ * The base layer is Night City Navigator's own network as Carter's export of it
+ * draws it: roads by class, the park and the bay as fills, district boundaries as
+ * dashes, north up. `scripts/ncn-map-export.py` registers that export to the API's
+ * lat/lon and writes the whole thing in site units to `public/trace/ncn-map.json`,
+ * which is fetched at runtime and polled — so a re-run lands here without a rebuild.
  *
- * So nothing about the district is baked into this page at build time. The page
- * is a static shell — the reference under our lines, a slider, a viewport — and
- * every line comes from `/trace/district-parcels.json`, fetched at runtime and
- * polled. The registration lives in that file too (`frame`), so a corrected
- * transform moves the lines without a rebuild.
- *
- * The still is a third-party frame used locally as a reference only. It lives in
- * `ref/`, which is git-ignored and never built: the image is inlined as a data
- * URI in dev and omitted entirely from a production build, so no part of it can
- * reach `dist` or a deployment.
+ * Two local-only inputs, both git-ignored and never built: his SVG export
+ * (`ref/ncn-map.svg`) and his anime frame (`ref/city-plan-target.jpg`). The map
+ * layer is a derivative of ODbL data kept locally; it is not committed and a
+ * production build does not ship it, which the page says out loud when it is missing.
  */
 import Base from "../layouts/Base.astro";
 
@@ -32,100 +28,107 @@ if (dev) {
 }
 ---
 
-<Base title="MEMSCAN — trace" description="Our district drawn over the reference frame, live from the parcel table.">
+<Base title="MEMSCAN — trace" description="Night City Navigator's district in site units, with blocks as the complement of its roads.">
   <main class="trace">
     <header class="trace-head">
-      <h1>TRACE — OUR LINES ON THE REFERENCE</h1>
+      <h1>TRACE — HIS MAP, OUR UNITS</h1>
       <p>
-        Every parcel, road and anchor we believe is in that frame, drawn where our table says it is.
-        The table is read at runtime and polled, so corrected geometry lands here as it is written.
-        Wheel to zoom, drag to pan, double-click to reset.
+        Streets, park and blocks from the city map Carter pointed at, drawn north up in the same units the district is
+        built in. Blocks are the complement of the roads: every enclosed gap becomes one block with its own
+        orientation. Wheel to zoom, drag to pan, double-click to reset.
       </p>
-      {dev ? null : <p class="trace-note">The reference layer is local-only: it is not part of this build.</p>}
+      <p class="trace-note-slot" id="build-note" hidden></p>
     </header>
 
     <div class="trace-controls">
-      <div class="trace-track">
-        <label for="opacity">Reference</label>
-        <input id="opacity" type="range" min="0" max="100" value="100" />
-        <output id="opacity-out">100 %</output>
-      </div>
       <nav class="trace-layers" aria-label="Layers">
-        <label><input type="checkbox" data-layer="parcels" checked /> Parcels</label>
         <label><input type="checkbox" data-layer="roads" checked /> Roads</label>
-        <label><input type="checkbox" data-layer="anchor" checked /> Anchor</label>
-        <label><input type="checkbox" data-layer="towers" checked /> Towers</label>
+        <label><input type="checkbox" data-layer="blocks" checked /> Blocks</label>
+        <label><input type="checkbox" data-layer="districts" checked /> Districts</label>
+        <label><input type="checkbox" data-layer="traced" /> Traced frame table</label>
+        <label><input type="checkbox" data-layer="frame" /> Anime frame</label>
       </nav>
       <div class="trace-live">
-        <span id="status" class="trace-status" role="status" aria-live="polite">reading the table…</span>
+        <span id="status" class="trace-status" role="status" aria-live="polite">reading the map…</span>
         <button id="refresh" type="button">refresh</button>
       </div>
     </div>
+
+    <dl class="trace-reg" id="reg">
+      <div><dt>metres per unit</dt><dd id="reg-mpu">—</dd></div>
+      <div><dt>rotation</dt><dd id="reg-rot">—</dd></div>
+      <div><dt>residual, roads</dt><dd id="reg-roads">—</dd></div>
+      <div><dt>residual, park boundary</dt><dd id="reg-park">—</dd></div>
+      <div><dt>residual, Night Ring</dt><dd id="reg-ring">—</dd></div>
+      <div><dt>extent</dt><dd id="reg-extent">—</dd></div>
+      <div><dt>blocks</dt><dd id="reg-blocks">—</dd></div>
+      <div><dt>road : block</dt><dd id="reg-ratio">—</dd></div>
+    </dl>
 
     <p class="trace-credit">
       Street and park geometry: © OpenStreetMap contributors, ODbL (see the
       <a href="https://opendatacommons.org/licenses/odbl/1-0/" rel="license noopener">licence</a>),
       read through <a href="https://nightcitynavigator.com/" rel="noopener">Night City Navigator</a>.
-      The district table is ours; it is not their data.
+      The blocks and the traced table are ours; they are not their data.
     </p>
 
     <figure class="trace-stage" id="stage" data-base={base}>
       <div class="trace-frame" id="frame">
-        <img id="base" alt="Reference aerial frame, used locally as a layout reference" src={base} />
-        <svg class="trace-svg" id="lines" viewBox="0 0 1920 1080" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <svg class="trace-svg" id="lines" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
       </div>
       <div class="trace-readout" id="readout" hidden></div>
     </figure>
   </main>
 
   <script>
-    const TABLE = "/trace/district-parcels.json";
+    const MAP = "/trace/ncn-map.json";
+    const TRACED = "/trace/district-parcels.json";
     const POLL_MS = 2000;
-
     const stage = document.getElementById("stage");
     const frame = document.getElementById("frame");
-    const img = document.getElementById("base");
     const svg = document.getElementById("lines");
-    const out = document.getElementById("opacity-out");
-    const slider = document.getElementById("opacity");
     const statusEl = document.getElementById("status");
     const readout = document.getElementById("readout");
+    const noteEl = document.getElementById("build-note");
+    const FRAME_SRC = stage.dataset.base ?? "";
 
-    /** The view is ours, not the table's: a redraw must never move it. */
-    const view = { s: 1, x: 0, y: 0 };
-    let stamp = "";
-    let latest = null;
-
-    const paint = () => {
-      const v = Number(slider.value);
-      img.style.opacity = String(v / 100);
-      out.textContent = v + " %";
+    /** His export's classes, measured: casing colour, fill colour, widths in metres. */
+    const CLASS = {
+      motorway: { casing: "#DC2A67", fill: "#E892A2", w: 24.2 },
+      motorway_link: { casing: "#DC2A67", fill: "#E892A2", w: 15.3 },
+      trunk: { casing: "#C84E2F", fill: "#F9B29C", w: 24.2 },
+      trunk_link: { casing: "#C84E2F", fill: "#F9B29C", w: 15.3 },
+      primary: { casing: "#A06B00", fill: "#FCD6A4", w: 24.2 },
+      primary_link: { casing: "#A06B00", fill: "#FCD6A4", w: 15.3 },
+      secondary: { casing: "#707D05", fill: "#F7FABF", w: 24.2 },
+      secondary_link: { casing: "#707D05", fill: "#F7FABF", w: 15.3 },
+      tertiary: { casing: "#8F8F8F", fill: "#FFFFFF", w: 24.2 },
+      tertiary_link: { casing: "#8F8F8F", fill: "#FFFFFF", w: 15.3 },
+      unclassified: { casing: "#BBBBBB", fill: "#FFFFFF", w: 14.5 },
+      residential: { casing: "#BBBBBB", fill: "#FFFFFF", w: 11.6 },
+      living_street: { casing: "#BBBBBB", fill: "#FFFFFF", w: 11.6 },
+      pedestrian: { casing: "#BBBBBB", fill: "#FFFFFF", w: 9 },
+      service: { casing: "#BBBBBB", fill: "#FFFFFF", w: 8.5 }
     };
-    slider.addEventListener("input", paint);
-    paint();
+    const ORDER = ["service", "residential", "living_street", "pedestrian", "unclassified", "tertiary", "tertiary_link", "secondary", "secondary_link", "primary", "primary_link", "trunk", "trunk_link", "motorway", "motorway_link"];
 
+    const view = { s: 1, x: 0, y: 0 };
     const applyView = () => {
       frame.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
     };
-
     const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-    stage.addEventListener(
-      "wheel",
-      (e) => {
-        if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaY) < 1) return;
-        e.preventDefault();
-        const r = stage.getBoundingClientRect();
-        const px = e.clientX - r.left;
-        const py = e.clientY - r.top;
-        const next = clamp(view.s * Math.exp(-e.deltaY * 0.0015), 0.5, 10);
-        // keep the pixel under the cursor still
-        view.x = px - ((px - view.x) * next) / view.s;
-        view.y = py - ((py - view.y) * next) / view.s;
-        view.s = next;
-        applyView();
-      },
-      { passive: false }
-    );
+    stage.addEventListener("wheel", (e) => {
+      if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaY) < 1) return;
+      e.preventDefault();
+      const r = stage.getBoundingClientRect();
+      const px = e.clientX - r.left;
+      const py = e.clientY - r.top;
+      const next = clamp(view.s * Math.exp(-e.deltaY * 0.0015), 0.5, 24);
+      view.x = px - ((px - view.x) * next) / view.s;
+      view.y = py - ((py - view.y) * next) / view.s;
+      view.s = next;
+      applyView();
+    }, { passive: false });
 
     let drag = null;
     stage.addEventListener("pointerdown", (e) => {
@@ -153,80 +156,66 @@ if (dev) {
       applyView();
     });
 
-    /** World (x, z) in site units → px on the reference frame, by the file's own transform. */
-    const mapper = (f) => (x, z) => [
-      f.cx + (x - f.x0) * f.k,
-      f.cy + (z - f.z0) * f.k * f.squash
-    ];
+    const path = (pts, close) => `M ${pts.map(([x, z]) => `${x.toFixed(1)} ${z.toFixed(1)}`).join(" L ")}${close ? " Z" : ""}`;
+    const m2u = (m) => m / 1.18;
 
-    const line = (pts, map, close) => {
-      const d = pts.map(([x, z]) => {
-        const [px, py] = map(x, z);
-        return `${px.toFixed(1)},${py.toFixed(1)}`;
-      });
-      return close ? `<polygon points="${d.join(" ")}"/>` : `<polyline points="${d.join(" ")}"/>`;
+    let stamp = "";
+    let reg = null;
+
+    const setReg = (r, doc) => {
+      const res = r.residual_m;
+      document.getElementById("reg-mpu").textContent = `${r.metres_per_unit} m`;
+      document.getElementById("reg-rot").textContent = `${r.rotation_deg.toFixed(2)}° (${r.north_up ? "north up" : "rotated"})`;
+      document.getElementById("reg-roads").textContent = `${res.roads.median.toFixed(2)} m median · ${res.roads.p90.toFixed(2)} m p90`;
+      document.getElementById("reg-park").textContent = `${res.park.median.toFixed(2)} m median`;
+      document.getElementById("reg-ring").textContent = `${res.night_ring.median.toFixed(2)} m median`;
+      const [x0, z0, x1, z1] = doc.extent;
+      document.getElementById("reg-extent").textContent =
+        `${((x1 - x0) * r.metres_per_unit).toFixed(0)} × ${((z1 - z0) * r.metres_per_unit).toFixed(0)} m`;
+      document.getElementById("reg-blocks").textContent = `${doc.blocks.length} · median ${(doc.blocks.map(b => b.area).sort((a, b) => a - b)[doc.blocks.length >> 1] / 1e4).toFixed(1)} ha`;
+      const ratio = doc.ratio ?? 0;
+      document.getElementById("reg-ratio").textContent = ratio ? ratio.toFixed(3) : "—";
     };
 
     const render = (doc) => {
-      latest = doc;
-      const f = doc.frame;
-      const map = mapper(f);
+      const [x0, z0, x1, z1] = doc.extent;
+      svg.setAttribute("viewBox", `${x0} ${z0} ${x1 - x0} ${z1 - z0}`);
+      svg.style.aspectRatio = `${(x1 - x0).toFixed(1)} / ${(z1 - z0).toFixed(1)}`;
       const layers = [];
 
-      if (doc.roads?.length) {
-        const roads = doc.roads
-          .map((r) => (r.closed ? `<polygon points="${r.pts.map(([x, z]) => { const [px, py] = map(x, z); return `${px.toFixed(1)},${py.toFixed(1)}`; }).join(" ")}"/>` : line(r.pts, map, false)))
-          .join("");
-        layers.push(`<g class="layer-roads" fill="none" stroke="#FFC24A" stroke-width="1.1" stroke-opacity="0.7" vector-effect="non-scaling-stroke">${roads}</g>`);
-      }
+      const blocks = doc.blocks
+        .map((b) => `<path data-id="${b.id}" data-area="${b.area}" data-ry="${b.ry}" data-w="${b.w}" data-d="${b.d}" fill-rule="evenodd" d="${path(b.poly, true)}"/>`)
+        .join("");
+      layers.push(`<g class="layer-blocks" fill="#1A1F3C" fill-opacity="0.92" stroke="#FFC24A" stroke-width="${m2u(2.4)}" stroke-opacity="0.45">${blocks}</g>`);
 
-      if (doc.parcels?.length) {
-        // A lot is a rectangle measured off the frame: centre, two sides, an angle.
-        // A row that carries an outline uses it instead, so the page reads either
-        // shape without the table having to say which kind it is drawing.
-        const corners = (p) => {
-          if (Array.isArray(p.pts) && p.pts.length > 2) return p.pts;
-          const ry = ((p.ry ?? 0) * Math.PI) / 180;
-          const c = Math.cos(ry);
-          const s = Math.sin(ry);
-          const hw = (p.w ?? 0) / 2;
-          const hd = (p.d ?? 0) / 2;
-          return [
-            [-hw, -hd],
-            [hw, -hd],
-            [hw, hd],
-            [-hw, hd]
-          ].map(([x, z]) => [p.c[0] + x * c - z * s, p.c[1] + x * s + z * c]);
-        };
-        const body = doc.parcels
-          .map((p) => {
-            const [px, py] = map(p.c[0], p.c[1]);
-            const h = Math.round(p.height ?? 0);
-            const pts = corners(p)
-              .map(([x, z]) => {
-                const [a, b] = map(x, z);
-                return `${a.toFixed(1)},${b.toFixed(1)}`;
-              })
-              .join(" ");
-            return `<polygon data-id="${p.id}" data-area="${Math.round(p.area)}" data-height="${h}" data-plateau="${Math.round(p.plateau ?? 0)}" data-cx="${px.toFixed(0)}" data-cy="${py.toFixed(0)}" points="${pts}"/>`;
-          })
-          .join("");
-        layers.push(`<g class="layer-parcels" fill="#35E0E0" fill-opacity="0.05" stroke="#35E0E0" stroke-width="1.1" stroke-opacity="0.85" vector-effect="non-scaling-stroke">${body}</g>`);
-      }
+      const water = doc.areas.filter((a) => a.k === "water").map((a) => path(a.p, true)).join(" ");
+      const green = doc.areas.filter((a) => a.k !== "water").map((a) => path(a.p, true)).join(" ");
+      layers.push(`<g class="layer-water"><path d="${water}" fill="#173244" fill-opacity="0.9"/></g>`);
+      layers.push(`<g class="layer-green"><path d="${green}" fill="#1B3B2A" fill-opacity="0.95"/></g>`);
 
-      if (doc.anchor?.pts?.length) {
-        layers.push(`<g class="layer-anchor" fill="none" stroke="#FFF4DC" stroke-width="1.6" stroke-opacity="0.95" vector-effect="non-scaling-stroke">${line(doc.anchor.pts, map, true)}</g>`);
+      const byClass = new Map();
+      for (const r of doc.roads) {
+        if (!CLASS[r.k]) continue;
+        if (!byClass.has(r.k)) byClass.set(r.k, []);
+        byClass.get(r.k).push(path(r.p, false));
       }
+      const roads = ORDER.filter((k) => byClass.has(k))
+        .map((k) => {
+          const c = CLASS[k];
+          const d = byClass.get(k).join(" ");
+          return `<path d="${d}" fill="none" stroke="${c.casing}" stroke-width="${m2u(c.w)}" stroke-linecap="round" stroke-linejoin="round"/>`
+            + `<path d="${d}" fill="none" stroke="${c.fill}" stroke-width="${m2u(c.w - 4.6)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+        })
+        .join("");
+      layers.push(`<g class="layer-roads">${roads}</g>`);
 
-      if (doc.towers?.length) {
-        const body = doc.towers
-          .map((t) => {
-            const [px, py] = map(t.x, t.z);
-            return `<g><circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3" fill="none" stroke="#FF2A5A" stroke-width="1.2"/><text x="${(px + 6).toFixed(1)}" y="${(py - 5).toFixed(1)}" font-family="ui-monospace, monospace" font-size="11" fill="#FFF4DC">${t.id} #${t.rank}</text></g>`;
-          })
-          .join("");
-        layers.push(`<g class="layer-towers" fill="none" stroke="#FF2A5A" stroke-width="1.2" vector-effect="non-scaling-stroke">${body}</g>`);
+      const districts = doc.districts.map((d) => `<path d="${path(d.p, false)}"/>`).join("");
+      layers.push(`<g class="layer-districts" fill="none" stroke="#B9A8E0" stroke-width="${m2u(1.8)}" stroke-dasharray="${m2u(30)} ${m2u(20)}" stroke-opacity="0.75">${districts}</g>`);
+
+      if (doc.traced) {
+        layers.push(`<g class="layer-traced" fill="none" stroke="#35E0E0" stroke-width="${m2u(4)}" stroke-opacity="0.95"></g>`);
       }
+      layers.push(`<g class="layer-frame"></g>`);
 
       svg.innerHTML = layers.join("");
       for (const box of document.querySelectorAll("[data-layer]")) {
@@ -238,50 +227,97 @@ if (dev) {
       const clock = when && !Number.isNaN(when.getTime())
         ? when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
         : "—";
-      statusEl.textContent = `${doc.parcels?.length ?? 0} parcels · ${doc.roads?.length ?? 0} road lines · updated ${clock}`;
+      statusEl.textContent = `${doc.roads.length} road ways · ${doc.blocks.length} blocks · updated ${clock}`;
+      statusEl.dataset.error = "";
     };
 
+    /** The old frame-derived table, drawn where the fit puts it, and the still under it. */
+    const drawTraced = (doc) => {
+      const g = svg.querySelector(".layer-traced");
+      const f = svg.querySelector(".layer-frame");
+      if (!g || !f || !doc?.traced) return;
+      g.innerHTML = "";
+      f.innerHTML = "";
+      const { rot_deg: rd, tx, tz } = doc.traced;
+      const th = (rd * Math.PI) / 180;
+      const t = `translate(${tx.toFixed(1)} ${tz.toFixed(1)}) rotate(${rd.toFixed(3)})`;
+      fetch(`${TRACED}?t=${Date.now()}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((tab) => {
+          if (!tab) return;
+          g.setAttribute("transform", t);
+          const body = (tab.parcels ?? [])
+            .map((p) => {
+              const pts = (Array.isArray(p.pts) && p.pts.length > 2 ? p.pts : []).map(([x, z]) => `${x.toFixed(1)} ${z.toFixed(1)}`).join(" L ");
+              return pts ? `<path d="M ${pts} Z" data-id="${p.id}" data-area="${Math.round(p.area)}" data-height="${Math.round(p.height ?? 0)}"/>` : "";
+            })
+            .join("");
+          g.innerHTML = body;
+          if (FRAME_SRC && tab.frame) {
+            const fr = tab.frame;
+            const k = fr.k;
+            const sq = fr.squash;
+            const wx = -fr.cx / k + fr.x0;
+            const wz = -fr.cy / (k * sq) + fr.z0;
+            f.setAttribute("transform", t);
+            f.innerHTML = `<image href="${FRAME_SRC}" x="${wx.toFixed(1)}" y="${wz.toFixed(1)}" width="${(fr.w / k).toFixed(1)}" height="${(fr.h / (k * sq)).toFixed(1)}" opacity="0.55"/>`;
+          }
+        })
+        .catch(() => {});
+    };
+
+    const wantTraced = () => new URLSearchParams(location.search).get("traced") === "1";
     for (const box of document.querySelectorAll("[data-layer]")) {
       box.addEventListener("change", () => {
         const group = svg.querySelector(`.layer-${box.dataset.layer}`);
-        if (group) group.style.display = box.checked ? "" : "none";
+        if (!group) return;
+        group.style.display = box.checked ? "" : "none";
+        if (box.dataset.layer === "traced" && box.checked) drawTraced(latestDoc);
       });
     }
 
+    let latestDoc = null;
     let busy = false;
     const load = async () => {
       if (busy) return;
       busy = true;
       try {
-        const res = await fetch(`${TABLE}?t=${Date.now()}`, { cache: "no-store" });
-        if (!res.ok) throw new Error(String(res.status));
+        const res = await fetch(`${MAP}?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`map layer not in this build (${res.status})`);
         const doc = await res.json();
-        if ((doc.generated ?? "") !== stamp) render(doc);
-        else statusEl.dataset.ok = "1";
+        latestDoc = doc;
+        if ((doc.generated ?? "") !== stamp) {
+          render(doc);
+          setReg(doc.registration, doc);
+        }
+        if (document.querySelector('[data-layer="traced"]').checked) drawTraced(doc);
         statusEl.dataset.error = "";
       } catch (err) {
         statusEl.dataset.error = String(err instanceof Error ? err.message : err);
-        statusEl.textContent = `table unreadable (${statusEl.dataset.error}) — showing the last good one`;
+        statusEl.textContent = statusEl.dataset.error;
+        noteEl.hidden = false;
+        noteEl.textContent = "This build has no map layer: it is generated from the city map into a local, git-ignored file. Run scripts/ncn-map-export.py and reload.";
       } finally {
         busy = false;
       }
     };
 
     document.getElementById("refresh").addEventListener("click", load);
+    if (wantTraced()) document.querySelector('[data-layer="traced"]').checked = true;
     load();
     setInterval(load, POLL_MS);
 
     svg.addEventListener("pointerover", (e) => {
-      const p = e.target.closest?.("[data-id]");
+      const p = e.target.closest?.("[data-area]");
       if (!p) return;
-      p.style.fillOpacity = "0.28";
       readout.hidden = false;
-      readout.textContent = `${p.dataset.id} · ${Number(p.dataset.area).toLocaleString()} u² · ${p.dataset.height} m`;
+      const a = Number(p.dataset.area);
+      const ry = p.dataset.ry ? ` · ${Number(p.dataset.ry).toFixed(1)}°` : "";
+      const wd = p.dataset.w ? ` · ${p.dataset.w} × ${p.dataset.d} u (${(p.dataset.w * 1.18).toFixed(0)} × ${(p.dataset.d * 1.18).toFixed(0)} m)` : "";
+      readout.textContent = `${p.dataset.id} · ${(a / 1e4).toFixed(2)} ha${wd}${ry}`;
     });
     svg.addEventListener("pointerout", (e) => {
-      const p = e.target.closest?.("[data-id]");
-      if (!p) return;
-      p.style.fillOpacity = "";
+      if (!e.target.closest?.("[data-area]")) return;
       readout.hidden = true;
     });
   </script>
@@ -290,23 +326,25 @@ if (dev) {
     .trace { max-width: 1500px; margin: 0 auto; padding: 24px; }
     .trace-head h1 { font-size: 20px; letter-spacing: 0.04em; margin: 0 0 8px; }
     .trace-head p { max-width: 72ch; color: var(--dim, #9aa0bd); font-size: 14px; margin: 0 0 6px; }
-    .trace-note { color: #ff2a5a; }
+    .trace-note-slot { color: #ff2a5a; }
     .trace-credit { font-size: 12px; color: #6b7290; max-width: 72ch; margin: 6px 0 12px; }
     .trace-credit a { color: #35e0e0; }
-    .trace-controls { display: flex; flex-wrap: wrap; gap: 22px; align-items: center; font-size: 13px; margin: 14px 0; }
-    .trace-track, .trace-layers { display: flex; gap: 10px; align-items: center; }
-    .trace-track input[type="range"] { width: 300px; }
+    .trace-controls { display: flex; flex-wrap: wrap; gap: 22px; align-items: center; font-size: 13px; margin: 14px 0 8px; }
+    .trace-layers { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
     .trace-layers label { display: inline-flex; gap: 6px; align-items: center; }
     .trace-live { display: flex; gap: 10px; align-items: center; margin-left: auto; }
     .trace-status { color: #35e0e0; font-variant-numeric: tabular-nums; }
     .trace-status[data-error]:not([data-error=""]) { color: #ff2a5a; }
     .trace-live button { font: inherit; font-size: 12px; padding: 3px 10px; background: transparent; color: #fff4dc; border: 1px solid #3a3f5c; border-radius: 2px; cursor: pointer; }
     .trace-live button:hover { border-color: #35e0e0; }
+    .trace-reg { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 18px; margin: 0 0 10px; padding: 10px 0; border-top: 1px solid #232840; border-bottom: 1px solid #232840; font-size: 12px; }
+    .trace-reg div { display: flex; justify-content: space-between; gap: 8px; }
+    .trace-reg dt { color: #6b7290; }
+    .trace-reg dd { margin: 0; color: #fff4dc; font-variant-numeric: tabular-nums; }
     .trace-stage { position: relative; overflow: hidden; margin: 0; border: 1px solid #232840; background: #05060f; touch-action: none; cursor: grab; }
     .trace-stage.dragging { cursor: grabbing; }
     .trace-frame { position: relative; transform-origin: 0 0; will-change: transform; }
-    .trace-frame img { display: block; width: 100%; }
-    .trace-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .trace-svg { display: block; width: 100%; height: auto; }
     .trace-readout { position: absolute; left: 12px; bottom: 12px; padding: 4px 8px; background: rgba(5, 6, 15, 0.85); border: 1px solid #35e0e0; color: #fff4dc; font-size: 12px; font-variant-numeric: tabular-nums; }
   </style>
 </Base>
