@@ -328,6 +328,8 @@
       // Their decoded lighting is the default on this pipeline; ?light=base keeps the
       // older invented sun for comparison.
       const LIGHT_NCZ = (new URLSearchParams(location.search).get("light") ?? "ncz") !== "base";
+      // The night register: the mass loses its sun and is lit off the street plane instead.
+      const NIGHT = new URLSearchParams(location.search).get("night") === "1";
       const EDGE_K = (() => {
         const val = new URLSearchParams(location.search).get("edge");
         // A bare load has no ?edge at all, and Number(null) is 0 — which silently turned the
@@ -932,6 +934,10 @@
             uSunI: { value: SUN_I },
             uSkyCol: { value: SKY_RGB.clone() },
             uGndCol: { value: GND_RGB.clone() },
+            uNight: { value: NIGHT ? 1 : 0 },
+            uUpCol: { value: new THREE.Vector3(0.72, 0.66, 1.0) },
+            uUpGain: { value: 2.8 },
+            uUpFloor: { value: 0.13 },
             uAmbI: { value: AMB_I },
             uNcz: { value: LIGHT_NCZ ? 1 : 0 },
             // Their surface: theme albedo, tinted edge, per-district band and cam widening.
@@ -1081,6 +1087,10 @@
             "uniform vec3 uSunCol;",
             "uniform vec3 uSkyCol;",
             "uniform vec3 uGndCol;",
+            "uniform float uNight;",
+            "uniform vec3 uUpCol;",
+            "uniform float uUpGain;",
+            "uniform float uUpFloor;",
             "uniform vec3 uCamPos;",
             "uniform vec2 uHaze;",
             "in vec3 vWD;",
@@ -1130,6 +1140,17 @@
             "    float hemi = 0.5 + 0.5 * n.y;",
             "    vec3 amb = mix(uGndCol, uSkyCol, hemi) * 0.62;",
             "    vec3 c = albedo * (uSunCol * sun * 2.4 * mix(1.0, ao, 0.5) + amb);",
+            // Night register: the mass is not sunlit. What reaches a face comes off the
+            // street plane and dies with height. The reference still gives that falloff as
+            // L*(h) = 29.9 * exp(-h / 42.0) + 4.5, measured on its own faces to an rms of
+            // 0.75 L*, so the exponent is 42 m and the constant is what survives at the top
+            // of a tower. The source is cyan but the walls it lights read violet, because
+            // the light lands on indigo and plum albedo: the hue comes from the wall, only
+            // the intensity comes from the street.
+            "    if (uNight > 0.5) {",
+            "      float up = exp(-max(vWD.y, 0.0) / 42.0);",
+            "      c = albedo * (uUpCol * up * uUpGain * mix(1.0, ao, 0.5)) + uUpCol * uUpFloor;",
+            "    }",
             // The edge is per-face, not a normal derivative: a flat-shaded box has
             // no normal variation inside a face, so fwidth(n) was zero everywhere
             // and this term could never fire. X runs 0 at the face centre to 1 at
@@ -1225,7 +1246,12 @@
 
       const lift = (hex: number) => new THREE.Color(hex).multiplyScalar(EXPOSURE);
       const matGround = new THREE.MeshLambertMaterial({ color: lift(0x232f3d) });
-      const matRoads = new THREE.MeshLambertMaterial({ color: lift(0x33465a), emissive: lift(0x0a121a) });
+      // The road sheet is the source in the night register, so it has to emit: in the
+      // reference still 66.1 % of the pixels above L* 85 are the ribbon itself.
+      const matRoads = new THREE.MeshLambertMaterial({
+        color: lift(0x33465a),
+        emissive: NIGHT ? new THREE.Color(0x63dbe8).multiplyScalar(EXPOSURE * 1.6) : lift(0x0a121a),
+      });
       const matBorders = new THREE.MeshLambertMaterial({ color: lift(0x25334a), emissive: lift(0x060b10) });
       const matOther = new THREE.MeshLambertMaterial({ color: lift(0x101a26) });
 
@@ -1588,6 +1614,20 @@
         applyHold();
         if (free.on) applyFree();
         for (const m of massMaterials) m.uniforms.uCam.value.set(camera.position.x, camera.position.z);
+        if (NIGHT) {
+          // The plan beat never called setHaze, so the distance term ran on the uniform's
+          // default (700, 2600) measured from the world origin rather than from the camera,
+          // and mixed most of the frame 0.86 of the way into one fog colour. A light model
+          // cannot read through that: the wall's own luminance was 14 % of the output.
+          // Night gets the haze the other beats get, measured from the camera.
+          const dir = new THREE.Vector3();
+          camera.getWorldDirection(dir);
+          const reach = camera.position.y / Math.max(0.05, -dir.y);
+          for (const m of massMaterials) {
+            m.uniforms.uCamPos.value.copy(camera.position);
+            m.uniforms.uHaze.value.set(Math.max(120, reach * 0.9), Math.max(700, reach * 5.5));
+          }
+        }
         renderer.render(scene, camera);
         countSubmitted();
         const tele = (window as unknown as { __plan3d?: Record<string, unknown> }).__plan3d ?? {};
