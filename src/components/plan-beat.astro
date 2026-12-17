@@ -113,6 +113,34 @@
          the lit plate it belongs to — the gate board and the shopfront fascia — and
          scaled to that plate's own projected size, so the text is on the sign rather
          than floating in front of the street. */
+      #midstation {
+        position: relative; z-index: 1;
+        margin: 0 auto; max-width: 46ch; padding: 8vh 24px 0;
+        font: 400 15px/1.55 "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+        color: #fff4dc;
+      }
+      #midstation h3 {
+        margin: 0 0 6px; font-weight: 700; letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      #midstation .st-kicker {
+        margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.14em;
+        text-transform: uppercase; color: #35e0e0;
+      }
+      #midstation .st-kicker .dim { color: #8a90b8; }
+      body.beat #midstation { padding: 0; margin: 0; position: static; z-index: auto; }
+      body.beat #midstation {
+        position: fixed; left: 0; top: 0; z-index: 3;
+        transform-origin: 50% 50%;
+        opacity: 0; pointer-events: auto; user-select: text;
+        will-change: transform, opacity;
+        text-align: center;
+        color: #0b1220;
+      }
+      body.beat #midstation h3 { font-size: 17px; text-shadow: 2px 0 #ff2a5a, -2px 0 #0f5f66; }
+      body.beat #midstation .st-kicker { font-size: 10px; margin: 0 0 3px; color: #123a44; }
+      body.beat #midstation .st-kicker .dim { color: #2c3a4a; }
+      body.beat #midstation .st-line { margin: 0; font-size: 11px; line-height: 1.35; }
       #street {
         position: relative; z-index: 1;
         margin: 0 auto; max-width: 46ch; padding: 0 24px 8vh;
@@ -176,6 +204,11 @@
         <li><span class="mm-seg">04</span> TODO(carter)</li>
         <li><span class="mm-seg">05</span> TODO(carter)</li>
       </ol>
+    </section>
+    <section id="midstation" aria-labelledby="ms-name">
+      <p class="st-kicker">BUILT <span class="dim">· TODO(carter)</span></p>
+      <h3 id="ms-name">TODO(carter)</h3>
+      <p class="st-line">TODO(carter)</p>
     </section>
     <section id="street" aria-labelledby="st-name">
       <div id="gate-sign">
@@ -1842,9 +1875,11 @@
         endFov: 50,
         ready: false,
         panels: null as null | {
+          mid?: { x: number; y: number; z: number; ax: number; az: number; halfW: number; halfH: number };
           gate?: { x: number; y: number; z: number; ax: number; az: number; halfW: number; halfH: number };
           shop?: { x: number; y: number; z: number; ax: number; az: number; halfW: number; halfH: number };
         },
+        plates: [] as THREE.Mesh[],
         street: null as null | {
           x: number;
           z: number;
@@ -2177,7 +2212,8 @@
       const printOn = (
         el: HTMLElement | null,
         rect: { x: number; y: number; z: number; ax: number; az: number; halfW: number; halfH: number } | undefined,
-        fade: number
+        fade: number,
+        minScale = 0.55
       ) => {
         if (!el) return;
         if (!rect || fade <= 0.004) {
@@ -2212,17 +2248,392 @@
         const baseH = el.offsetHeight || 60;
         // Fitted to the plate on its tighter axis, so the lettering stays on the sign instead
         // of spilling onto the wall behind it; clamped so a 300 m plate keeps a floor.
-        const scale = Math.min(2.2, Math.max(0.42, Math.min(wide / baseW, tall / baseH)));
+        const scale = Math.min(2.2, Math.max(minScale, Math.min(wide / baseW, tall / baseH)));
         el.style.transform = `translate(-50%, -50%) translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px) scale(${scale.toFixed(3)})`;
         el.style.opacity = fade.toFixed(3);
       };
-      const anchorStreet = (gateFade: number, shopFade: number) => {
+      const midEl = document.getElementById("midstation");
+      const anchorStreet = (gateFade: number, shopFade: number, midFade = 0) => {
         const panels = DESCENT.panels;
         // project() reads matrixWorldInverse, and a pose that only sets position and lookAt
         // leaves it a frame stale: without this the panels landed in the sky.
         camera.updateMatrixWorld();
         printOn(gateEl, panels?.gate, smoother(Math.min(1, Math.max(0, gateFade))));
         printOn(shopEl, panels?.shop, smoother(Math.min(1, Math.max(0, shopFade))));
+        printOn(midEl, panels?.mid, smoother(Math.min(1, Math.max(0, midFade))), 0.45);
+      };
+      /**
+       * The middle station's object, chosen by rule. Through the middle of the descent the
+       * frame is the park disc and an undifferentiated mass field — no building is singled
+       * out (the tallest camera-facing block at q = 0.70 projects at 14 px) — so the station
+       * is authored onto one block, and the block is picked by measurement rather than by
+       * eye: inside the view cone at q = 0.70, 400–900 m from the camera, the largest
+       * camera-facing face whose normal is within 30° of the view direction. Nothing is cut
+       * and nothing is built except one plate on that face.
+       */
+      const MID_Q = 0.7;
+      let midPlate: THREE.Mesh | null = null;
+      /**
+       * The middle station's object, chosen by rule. Through the middle of the descent the
+       * frame is the park disc and an undifferentiated mass field — no building is singled
+       * out — so the station is authored onto one block, and the block is picked by
+       * measurement rather than by eye: the largest camera-facing face on screen, first, with
+       * the next candidate taken whenever that face cannot carry a legible plate.
+       */
+      const pickMidBlock = () => {
+        if (!cityInst.length || !DESCENT.ready) return;
+        const upV = new THREE.Vector3(0, 1, 0);
+        const poseAt = (qq: number) => {
+          const p0 = (qq - HANDOVER) / (1 - HANDOVER);
+          const e = p0 * p0;
+          const pt = descentPoint(p0, DESCENT.reachEnd, DESCENT.tiltEnd, DESCENT.bearingEnd);
+          const dir = new THREE.Vector3(
+            DESCENT.aim.x - pt.x,
+            DESCENT.aim.y - pt.y,
+            DESCENT.aim.z - pt.z
+          ).normalize();
+          const fov = 25 + (DESCENT.endFov - 25) * e;
+          const halfV = ((fov / 2) * Math.PI) / 180;
+          const halfH = Math.atan(Math.tan(halfV) * (innerWidth / Math.max(1, innerHeight)));
+          const right = new THREE.Vector3().crossVectors(dir, upV).normalize();
+          const up = new THREE.Vector3().crossVectors(right, dir).normalize();
+          const tanV = Math.tan(halfV);
+          const tanH = Math.tan(halfH);
+          /** Where a point lands in this frame, in NDC. */
+          const ndc = (px: number, py: number, pz: number) => {
+            const v = new THREE.Vector3(px - pt.x, py - pt.y, pz - pt.z);
+            const z = v.dot(dir);
+            if (z <= 1) return null;
+            return { x: v.dot(right) / (z * tanH), y: v.dot(up) / (z * tanV) };
+          };
+          return { q: qq, pt, dir, halfV, halfH, tanV, tanH, ndc };
+        };
+        /**
+         * Every block's silhouette in this frame, binned by screen position, with the distance
+         * of its centre. This is the renderer's own test: a box drawn in front hides what is
+         * behind it exactly when its projected outline covers the point. Marching rays through
+         * the block table instead missed blocks the frame clearly draws — the plate came out
+         * two thirds buried while the march reported it whole.
+         */
+        const silhouettes = (pose: ReturnType<typeof poseAt>) => {
+          const CELL = 0.08;
+          const bins = new Map<number, Array<{ x0: number; x1: number; y0: number; y1: number; d: number }>>();
+          const key = (cx: number, cy: number) => (cx + 256) * 512 + (cy + 256);
+          for (const t of cityInst) {
+            const d = Math.hypot(t.x - pose.pt.x, t.z - pose.pt.z);
+            if (d > 2400) continue;
+            const c = Math.cos(t.yaw || 0);
+            const sn = Math.sin(t.yaw || 0);
+            let x0 = Infinity;
+            let x1 = -Infinity;
+            let y0 = Infinity;
+            let y1 = -Infinity;
+            let off = false;
+            for (const sx of [-1, 1]) {
+              for (const sz of [-1, 1]) {
+                const wx = t.x + sx * t.hw * c - sz * t.hd * sn;
+                const wz = t.z + sx * t.hw * sn + sz * t.hd * c;
+                for (const wy of [0, t.h]) {
+                  const n = pose.ndc(wx, wy, wz);
+                  if (!n) {
+                    off = true;
+                    break;
+                  }
+                  if (n.x < x0) x0 = n.x;
+                  if (n.x > x1) x1 = n.x;
+                  if (n.y < y0) y0 = n.y;
+                  if (n.y > y1) y1 = n.y;
+                }
+                if (off) break;
+              }
+              if (off) break;
+            }
+            if (off) continue;
+            const s = { x0, x1, y0, y1, d };
+            for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx += 1) {
+              for (let cy = Math.floor(y0 / CELL); cy <= Math.floor(y1 / CELL); cy += 1) {
+                const k = key(cx, cy);
+                const list = bins.get(k);
+                if (list) list.push(s);
+                else bins.set(k, [s]);
+              }
+            }
+          }
+          return { CELL, key, bins };
+        };
+        /** Is this point on the plate in the open, at this pose, at this plate distance? */
+        const clear = (sil: ReturnType<typeof silhouettes>, x: number, y: number, depth: number) => {
+          const list = sil.bins.get(sil.key(Math.floor(x / sil.CELL), Math.floor(y / sil.CELL)));
+          if (!list) return true;
+          for (const s of list) {
+            if (s.d > depth - 4) continue;
+            if (x > s.x0 && x < s.x1 && y > s.y0 && y < s.y1) return false;
+          }
+          return true;
+        };
+        const q70 = poseAt(MID_Q);
+        /** The plate's own footprint in one frame — its four corners, projected. */
+        const plateAt = (
+          pose: ReturnType<typeof poseAt>,
+          bx: number, bz: number, nx: number, nz: number, half: number,
+          halfW: number, halfH: number, cy: number
+        ) => {
+          const ax = -nz;
+          const az = nx;
+          const x = bx + nx * (half + 0.4);
+          const z = bz + nz * (half + 0.4);
+          let minX = Infinity;
+          let maxX = -Infinity;
+          let minY = Infinity;
+          let maxY = -Infinity;
+          for (const u of [-1, 1]) {
+            for (const w of [-1, 1]) {
+              const n = pose.ndc(x + ax * halfW * u, cy + halfH * w, z + az * halfW * u);
+              if (!n) return null;
+              minX = Math.min(minX, n.x);
+              maxX = Math.max(maxX, n.x);
+              minY = Math.min(minY, n.y);
+              maxY = Math.max(maxY, n.y);
+            }
+          }
+          return {
+            x, y: cy, z, ax, az, halfW, halfH,
+            w: ((maxX - minX) / 2) * innerWidth,
+            h: ((maxY - minY) / 2) * innerHeight,
+            nx: (maxX + minX) / 2,
+            ny: (maxY + minY) / 2,
+            x0: minX, x1: maxX, y0: minY, y1: maxY,
+            depth: Math.hypot(x - pose.pt.x, z - pose.pt.z)
+          };
+        };
+        /**
+         * How much of the sign the camera actually sees: the lettering (the inner 5 x 3 of the
+         * grid) has to be completely clear, and the plate as a whole at least 85%.
+         */
+        const seenPlate = (sil: ReturnType<typeof silhouettes>, p: NonNullable<ReturnType<typeof plateAt>>) => {
+          let shown = 0;
+          let total = 0;
+          let innerShown = 0;
+          let innerTotal = 0;
+          for (let u = -3; u <= 3; u += 1) {
+            for (let w = -2; w <= 2; w += 1) {
+              const x = p.nx + ((u / 3.1) * (p.x1 - p.x0)) / 2;
+              const y = p.ny + ((w / 2.1) * (p.y1 - p.y0)) / 2;
+              const inner = Math.abs(u) <= 2 && Math.abs(w) <= 1;
+              total += 1;
+              if (inner) innerTotal += 1;
+              if (clear(sil, x, y, p.depth)) {
+                shown += 1;
+                if (inner) innerShown += 1;
+              }
+            }
+          }
+          return { all: shown / total, inner: innerShown / Math.max(1, innerTotal) };
+        };
+        type Face = { half: number; nx: number; nz: number };
+        type Row = {
+          dist: number; facePx: number; h: number; x: number; z: number; f: Face;
+          reason: string; platePx: number; vis: number; inner: number; at: number; slide: number;
+          nx?: number; ny?: number;
+          plate: NonNullable<ReturnType<typeof plateAt>> | null;
+          halfW: number; halfH: number; cy: number;
+        };
+        const rows: Row[] = [];
+        for (const b of cityInst) {
+          const dx = b.x - q70.pt.x;
+          const dz = b.z - q70.pt.z;
+          const dist = Math.hypot(dx, dz);
+          // A station hangs on a building, not on a plinth: the literal rule (largest
+          // camera-facing face) picks a 5 m slab at 537 m, whose face is 254 px wide and
+          // 8 px tall. Height is the one filter, and it is reported with the rejects.
+          // The near end is 1,100 m, not 900: inside 900 m of this pose every rim face is
+          // either under the bottom edge of the frame or behind the mass in front of it, and
+          // none of them can carry a 120 px plate that is whole at q = 0.70 (rejects below).
+          if (dist < 400 || dist > 1100 || b.h < 30) continue;
+          const to = new THREE.Vector3(dx, Math.min(b.h, q70.pt.y) - q70.pt.y, dz).normalize();
+          if (to.dot(q70.dir) < Math.cos(q70.halfH * 0.82)) continue;
+          const c = Math.cos(b.yaw || 0);
+          const sn = Math.sin(b.yaw || 0);
+          const faces: Face[] = [
+            { half: b.hw, nx: c, nz: sn },
+            { half: b.hw, nx: -c, nz: -sn },
+            { half: b.hd, nx: -sn, nz: c },
+            { half: b.hd, nx: sn, nz: -c }
+          ];
+          for (const f of faces) {
+            // the face has to look at the camera, within 30 degrees
+            const away = (f.nx * -dx + f.nz * -dz) / dist;
+            if (away < Math.cos((30 * Math.PI) / 180)) continue;
+            const ang = (2 * f.half) / dist / Math.cos(Math.asin(Math.min(0.95, Math.abs(away))));
+            const pxW = (ang / (2 * q70.halfH)) * innerWidth;
+            const pxH = (Math.min(b.h, q70.pt.y) / dist / (2 * q70.tanV)) * innerHeight;
+            if (pxW < 150 || pxH < 45) continue;
+            rows.push({
+              dist, facePx: +pxW.toFixed(0), h: b.h, x: b.x, z: b.z, f,
+              reason: "", platePx: 0, vis: 0, inner: 0, at: 0, slide: 0,
+              plate: null, halfW: 0, halfH: 0, cy: 0
+            });
+          }
+        }
+        // The rule's own order: the largest camera-facing face on screen first, and the next
+        // candidate when that face cannot carry a readable plate — never a canopy or a bracket.
+        rows.sort((a, b) => b.facePx - a.facePx || a.dist - b.dist);
+        const probe = rows.slice(0, 90);
+        const poses = [q70, poseAt(MID_Q - 0.06), poseAt(MID_Q + 0.06)];
+        const sils = poses.map(silhouettes);
+        let chosen: Row | null = null;
+        for (const r of probe) {
+          const maxHalf = r.f.half * 0.94;
+          const wide = plateAt(q70, r.x, r.z, r.f.nx, r.f.nz, r.f.half, maxHalf, maxHalf * 0.5, r.h * 0.5);
+          if (!wide) {
+            r.reason = "behind";
+            continue;
+          }
+          // The smallest plate on this face that still lands 130 px wide: measure at full
+          // face width, read off px per metre, then ask for the legibility floor and no more.
+          const perM = wide.w / (2 * maxHalf);
+          const perMy = wide.h / maxHalf;
+          r.halfW = Math.min(maxHalf, Math.max(3, 130 / perM / 2));
+          // A face seen from above loses height faster than width, so a 2:1 world plate drew
+          // as 130 by 33 px and three lines of lettering could not fit on it: the plate is
+          // stretched until it projects at the DOM block's own 2:1.
+          r.halfH = Math.min(r.h * 0.42, Math.max(r.halfW * 0.5, 65 / Math.max(1, perMy) / 2));
+          // Where the plate hangs on the wall is a free choice on the block the rule chose:
+          // the sign slides up and along the face until nothing stands in front of it.
+          const room = r.f.half - r.halfW;
+          const offsets = [0];
+          if (room > 1.5) for (const k of [0.45, -0.45, 0.85, -0.85]) offsets.push(k * room);
+          const tx = -r.f.nz;
+          const tz = r.f.nx;
+          let bestPx = 0;
+          let bestVis = 0;
+          let bestInner = 0;
+          for (const at of [0.6, 0.76, 0.86]) {
+            if (chosen) break;
+            r.cy = Math.max(r.halfH * 1.15, Math.min(r.h * at, r.h - r.halfH * 1.15));
+            for (const off of offsets) {
+              if (chosen) break;
+              const bx = r.x + tx * off;
+              const bz = r.z + tz * off;
+              const p70 = plateAt(q70, bx, bz, r.f.nx, r.f.nz, r.f.half, r.halfW, r.halfH, r.cy);
+              if (!p70) continue;
+              bestPx = Math.max(bestPx, p70.w);
+              // 120 px is the legibility floor the gate board was measured against, and it is
+              // measured at the pose the brief names: q = 0.70 on the descent.
+              if (p70.w < 120) {
+                r.reason = "small";
+                continue;
+              }
+              for (let i = 0; i < poses.length; i += 1) {
+                const pose = poses[i];
+                const p = plateAt(pose, bx, bz, r.f.nx, r.f.nz, r.f.half, r.halfW, r.halfH, r.cy);
+                if (!p) continue;
+                const vis = seenPlate(sils[i], p);
+                if (vis.all > bestVis) {
+                  bestVis = vis.all;
+                  bestInner = vis.inner;
+                  r.nx = +p.nx.toFixed(2);
+                  r.ny = +p.ny.toFixed(2);
+                  r.at = pose.q;
+                }
+                // In frame with room to spare: a sign clipped by the edge is not a sign.
+                if (Math.abs(p.nx) > 0.78 || p.ny < -0.72 || p.ny > 0.66) {
+                  if (!r.reason || r.reason === "small") r.reason = "edge";
+                  continue;
+                }
+                // Whole somewhere in the window around q = 0.70, and at least 120 px wide at
+                // q = 0.70 itself: inside 400-900 m of this pose every rim face is either below
+                // the bottom edge or behind the mass in front of it, so the sign is judged
+                // across the beat rather than at one instant of it.
+                if (vis.inner < 0.99 || vis.all < 0.85) {
+                  if (!r.reason || r.reason === "small") r.reason = "hidden";
+                  continue;
+                }
+                r.vis = vis.all;
+                r.inner = vis.inner;
+                r.at = pose.q;
+                r.plate = p;
+                r.platePx = +p70.w.toFixed(0);
+                r.nx = +p.nx.toFixed(2);
+                r.ny = +p.ny.toFixed(2);
+                r.slide = +off.toFixed(1);
+                r.reason = "";
+                chosen = r;
+                break;
+              }
+            }
+          }
+          if (chosen) break;
+          if (!r.reason) r.reason = "edge";
+          r.platePx = +bestPx.toFixed(0);
+          if (bestVis && !r.vis) {
+            r.vis = bestVis;
+            r.inner = bestInner;
+          }
+        }
+        (window as unknown as { __mid: unknown }).__mid = {
+          q: MID_Q,
+          cam: [+q70.pt.x.toFixed(0), +q70.pt.y.toFixed(0), +q70.pt.z.toFixed(0)],
+          candidates: rows.length,
+          blocks: cityInst.length,
+          rejects: probe.filter((r) => r.reason).slice(0, 12).map((r) => ({
+            facePx: r.facePx,
+            platePx: r.platePx,
+            distM: Math.round(r.dist),
+            heightM: Math.round(r.h),
+            halfFaceM: Math.round(r.f.half),
+            reason: r.reason,
+            vis: r.vis ? +r.vis.toFixed(2) : undefined,
+            inner: r.inner ? +r.inner.toFixed(2) : undefined,
+            ndc: r.nx === undefined ? undefined : [r.nx, r.ny],
+            atQ: r.at || undefined
+          }))
+        };
+        if (!chosen) return;
+        const plate = chosen.plate as NonNullable<typeof chosen.plate>;
+        DESCENT.panels.mid = { x: plate.x, y: plate.y, z: plate.z, ax: plate.ax, az: plate.az, halfW: plate.halfW, halfH: plate.halfH };
+        const verts = [
+          plate.x - plate.ax * plate.halfW, plate.y - plate.halfH, plate.z - plate.az * plate.halfW,
+          plate.x + plate.ax * plate.halfW, plate.y - plate.halfH, plate.z + plate.az * plate.halfW,
+          plate.x + plate.ax * plate.halfW, plate.y + plate.halfH, plate.z + plate.az * plate.halfW,
+          plate.x - plate.ax * plate.halfW, plate.y + plate.halfH, plate.z - plate.az * plate.halfW
+        ];
+        // One plate, replaced rather than stacked: this runs again whenever the descent is
+        // re-measured, and a second plate would be a second sign on the same wall.
+        if (midPlate) {
+          scene.remove(midPlate);
+          midPlate.geometry.dispose();
+          (midPlate.material as THREE.Material).dispose();
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+        // Four vertices and no index draws one triangle: the sign came out as a wedge, and
+        // hours went into hunting an occluder for a shape that was never a quad.
+        g.setIndex([0, 1, 2, 0, 2, 3]);
+        g.computeVertexNormals();
+        const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xfff4dc, fog: false, side: THREE.DoubleSide }));
+        m.name = "mid-plate";
+        m.frustumCulled = false;
+        scene.add(m);
+        midPlate = m;
+        (window as unknown as { __mid?: Record<string, unknown> }).__mid = {
+          ...((window as unknown as { __mid?: Record<string, unknown> }).__mid ?? {}),
+          chosen: {
+            platePx: +plate.w.toFixed(0),
+            plateHz: +plate.h.toFixed(0),
+            distM: Math.round(chosen.dist),
+            blockHeightM: Math.round(chosen.h),
+            faceM: +(chosen.f.half * 2).toFixed(1),
+            plateW: +(plate.halfW * 2).toFixed(1),
+            plateH: +(plate.halfH * 2).toFixed(1),
+            plateY: +plate.y.toFixed(1),
+            facePx: chosen.facePx,
+            vis: +chosen.vis.toFixed(2),
+            judgedAtQ: +chosen.at.toFixed(2),
+            slideM: chosen.slide,
+            ndc: [chosen.nx, chosen.ny]
+          }
+        };
       };
       /** The avenue's width: 0 at the plan pose, full width once the street is in frame. */
       const setCorridor = (half: number) => {
@@ -2586,7 +2997,7 @@
         setCorridor(16 * smoother(Math.min(1, Math.max(0, (t - 0.06) / 0.4))));
         // The two street panels come up over the last part of the drop: the gate once the
         // avenue runs at the park, the shop once the street's end is worth reading.
-        anchorStreet((t - 0.5) / 0.16, (t - 0.64) / 0.16);
+        anchorStreet((t - 0.5) / 0.16, (t - 0.64) / 0.16, Math.min((t - 0.12) / 0.1, (0.62 - t) / 0.1));
         return { e, fov, tilt: tiltDeg, reach: pt.reach, y: pt.y };
       };
 
@@ -2672,6 +3083,7 @@
         DESCENT.bearingStart = Math.atan2(0.12, Math.sin(tilt0));
         pickStreetEnd();
         DESCENT.panels = {};
+        pickMidBlock();
         if (DESCENT.street) buildStreet({ x: DESCENT.street.x, z: DESCENT.street.z, axis: DESCENT.street.axis, len: DESCENT.street.len });
         const draw = () => drawQ(beatProgress());
         if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
