@@ -757,9 +757,12 @@ export function shotAt(t: number): Shot {
     return {
       pos: addDrift(c.pos, time),
       look: c.look,
-      // 54 → 50, which is what the audited capture actually renders: the table's
-      // 56 → 52 is documentation the greybox driver never read.
-      fov: 50 + 4 * (1 - Math.min(1, time / 2.6)),
+      // fov is a channel along the scroll, not a constant. The plan pose at the top
+      // of the descent is a 25-degree lens, which is the lens their board reads at;
+      // the descent settles on the authored 50 by the time the camera reaches the deck
+      // at 2.6 s. One smoothstep over the descent's own window, so the slope is zero at
+      // both ends: no pop where tilt and radius change, and no slope to inherit after.
+      fov: 25 + 25 * smoother(Math.min(1, time / 2.6)),
       roll: drift.roll,
       pose: "hide",
       body: [RUN.x, 0, RUN.z0],
