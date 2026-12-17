@@ -115,10 +115,15 @@
       // older invented sun for comparison.
       const LIGHT_NCZ = (new URLSearchParams(location.search).get("light") ?? "ncz") !== "base";
       const EDGE_K = (() => {
-        const raw = Number(new URLSearchParams(location.search).get("edge"));
-        // Cyan rims: 0.55 puts density at 0.1921 of the mass against their 0.194
-        // (0.45 was 0.1769, 0.65 was 0.2027 with the paper tone swapped out).
-        return Number.isFinite(raw) && raw >= 0 && raw <= 2 ? raw : 0.55;
+        const val = new URLSearchParams(location.search).get("edge");
+        // A bare load has no ?edge at all, and Number(null) is 0 — which silently turned the
+        // rim off on the route Carter opens. Absent means the default, not zero.
+        const raw = val === null ? NaN : Number(val);
+        // Cyan rims, measured as rim pixels (luma > 0.45) over a projected mass mask: 0.55 was
+        // 0.1986 of the mass before the `_m` fold existed. Their shader multiplies the rim by the
+        // same modulation (`mix(base, edgeTint, edge) * modulation`), which halves that density at
+        // 0.55 — 1.20 restores it (0.1956 against their board's 0.194; 1.10 measures 0.1892).
+        return Number.isFinite(raw) && raw >= 0 && raw <= 2 ? raw : 1.2;
       })();
       const SUN_AZ = (107 * Math.PI) / 180;
       const SUN_EL = (7 * Math.PI) / 180;
@@ -138,6 +143,9 @@
       // lit by the sun and casts nothing: the lit/shadowed face pair is the sun's, not a map's.
       // Their instance table is the mass. `?mass=parcels` is the legacy flag.
       const MASS_MODE = new URLSearchParams(location.search).get("mass") ?? "dds";
+      // Their `_m` surface fold is on by default; `?m=0` is the A/B switch that proves the
+      // difference in a frame rather than in a description.
+      const MASS_DETAIL = new URLSearchParams(location.search).get("m") !== "0";
 
       const CELL_M = (() => {
         const raw = Number(new URLSearchParams(location.search).get("cell"));
@@ -361,6 +369,75 @@
         return inst;
       };
 
+      /**
+       * Their district surface map, `_m.dds`, decoded the way their loader does: a DX10 header,
+       * DXGI 61 (R8_UNORM), mip 0 at byte 148, one byte per texel. Nothing is kept: the file is
+       * fetched from their asset path on load, exactly like `_data.dds`.
+       *
+       * Their `_m` is not a panel pattern. It is a top-down district map — streets bright, block
+       * interiors mid, roofs pale — stretched over the district's own CET bounding box, and every
+       * wall samples it at the building's footprint. The pattern's size is therefore theirs: one
+       * texel is spanX/width by spanY/height CET metres, which for city_center is 4.08 m by 2.31 m.
+       */
+      const loadMassDetail = async (
+        district: string,
+        meta: { transMin: number[]; transMax: number[]; offset: number[] }
+      ): Promise<{ tex: THREE.DataTexture; origin: THREE.Vector4; stats: Record<string, number> }> => {
+        const res = await fetch(`${DDS_BASE}${district}_m.dds`);
+        if (!res.ok) throw new Error(`_m.dds ${res.status}`);
+        const buf = await res.arrayBuffer();
+        const dv = new DataView(buf);
+        const fourCC = String.fromCharCode(dv.getUint8(84), dv.getUint8(85), dv.getUint8(86), dv.getUint8(87));
+        const width = dv.getUint32(16, true);
+        const height = dv.getUint32(12, true);
+        const dxgi = fourCC === "DX10" ? dv.getUint32(128, true) : -1;
+        if (fourCC !== "DX10" || dxgi !== 61 || width < 2 || height < 2 || buf.byteLength < 148 + width * height) {
+          throw new Error(`_m.dds is not R8_UNORM mip 0 (fourCC ${fourCC}, dxgi ${dxgi}, ${width}x${height})`);
+        }
+        const src = new Uint8Array(buf, 148, width * height);
+        // Their loader sets flipY = true. Flipping the rows here is the same thing done once, so
+        // the upload itself stays unflipped (a DataTexture defaults to flipY false).
+        const rows = new Uint8Array(width * height);
+        for (let y = 0; y < height; y += 1) rows.set(src.subarray(y * width, (y + 1) * width), (height - 1 - y) * width);
+        let sum = 0;
+        let lo = 255;
+        let hi = 0;
+        for (const v of rows) {
+          sum += v;
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+        const tex = new THREE.DataTexture(rows, width, height, THREE.RedFormat, THREE.UnsignedByteType);
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = true;
+        tex.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy() || 1);
+        tex.needsUpdate = true;
+        const spanX = meta.transMax[0] - meta.transMin[0];
+        const spanY = meta.transMax[1] - meta.transMin[1];
+        // Their UV, rearranged to one multiply-add: vUv = (cet - (transMin + offset)) / span.
+        const origin = new THREE.Vector4(
+          meta.transMin[0] + meta.offset[0],
+          meta.transMin[1] + meta.offset[1],
+          1 / spanX,
+          1 / spanY
+        );
+        return {
+          tex,
+          origin,
+          stats: {
+            width,
+            height,
+            dxgi,
+            mean: sum / rows.length / 255,
+            min: lo / 255,
+            max: hi / 255,
+            mPerTexelX: spanX / width,
+            mPerTexelY: spanY / height
+          }
+        };
+      };
+
       /** Their instance table from a district _data.dds, decoded the way their loader does. */
       const decodeDds = (buf: ArrayBuffer, meta: { cubeSize: number; transMin: number[]; transMax: number[]; offset: number[] }): Inst[] => {
         const view = new DataView(buf);
@@ -460,7 +537,12 @@
             uGndCol: { value: GND_RGB.clone() },
             uNcz: { value: LIGHT_NCZ ? 1 : 0 },
             uEdge: { value: EDGE_K },
-            uLight: { value: new THREE.Vector3(-0.45, 0.78, 0.44) }
+            uLight: { value: new THREE.Vector3(-0.45, 0.78, 0.44) },
+            // Their `_m` surface map. uMOn stays 0 until the district's DDS has decoded, so a
+            // failed fetch leaves the mass on its unmodulated albedo rather than a flat tint.
+            uM: { value: new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1) },
+            uMOn: { value: 0 },
+            uMUvX: { value: new THREE.Vector4(0, 0, 1, 1) }
           },
           vertexShader: [
             "precision highp float;",
@@ -474,10 +556,12 @@
             "uniform float uGrow;",
             "uniform vec2 uCam;",
             "uniform float uLodFar;",
+            "uniform vec4 uMUvX;",
             "out vec3 vN;",
             "out float vH;",
             "out float vInterior;",
             "out vec3 vLocal;",
+            "out vec2 vMUv;",
             "void main() {",
             "  int i = gl_InstanceID * 2;",
             "  vec4 A = texelFetch(uData, ivec2(i % uW, i / uW), 0);",
@@ -500,6 +584,14 @@
             "  vH = B.x;",
             "  vInterior = interior;",
             "  vLocal = position;",
+            // Their planar UV: the world XZ of the fragment, normalised against the district's CET
+            // bounds (their three-space z is -cetY, ours is too). A sloped face would read a
+            // squashed image of the district map, so their shader falls back to the instance
+            // centre's own texel above ~18 deg of pitch, blended by the world normal's up-ness;
+            // our boxes are far more tilted than theirs, so this guard does real work here.
+            "  vec2 planar = vec2(p.x - uMUvX.x, -p.z - uMUvX.y) * uMUvX.zw;",
+            "  vec2 centre = vec2(A.x - uMUvX.x, -A.y - uMUvX.y) * uMUvX.zw;",
+            "  vMUv = mix(centre, planar, smoothstep(0.95, 0.995, normalize(vN).y));",
             "  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);",
             "}"
           ].join("\n"),
@@ -509,7 +601,10 @@
             "in float vH;",
             "in float vInterior;",
             "in vec3 vLocal;",
+            "in vec2 vMUv;",
             "uniform vec3 uLight;",
+            "uniform sampler2D uM;",
+            "uniform float uMOn;",
             "uniform float uExposure;",
             "uniform vec3 uSun;",
             "uniform vec3 uSunCol;",
@@ -535,6 +630,13 @@
             "  vec3 n = normalize(vN);",
             "  float roof = smoothstep(0.45, 0.9, n.y);",
             "  vec3 albedo = mix(vec3(0.05, 0.09, 0.12), vec3(0.20, 0.34, 0.42), roof);",
+            // Their gbuffer fold: surface = 0.5 * (0.8 + m) = 0.4 + 0.5*m, multiplied into the
+            // albedo before lighting. The map is a district image, so what it gives a wall is the
+            // tone of the ground it stands on — blocks inside a district read darker than the
+            // ones along a bright street, and the pattern's own size is theirs, not ours.
+            "  float m = uMOn > 0.5 ? texture(uM, clamp(vMUv, 0.0, 1.0)).r : 1.0;",
+            "  float mMod = mix(1.0, 0.4 + 0.5 * m, uMOn);",
+            "  albedo *= mMod;",
             "  float sun = max(dot(n, normalize(uLight)), 0.0);",
             "  float k = mix(0.72, 0.55 + 0.45 * sun, roof);",
             "  float ao = mix(0.62, 1.05, vInterior);",
@@ -560,7 +662,7 @@
             // intensity is the only variable and the grade cannot colour-shift a rim.
             // White rims at this density read as a lit architectural model; cyan reads
             // as the city's own light, which is what the register asks for.
-            "    c += vec3(0.208, 0.878, 0.878) * e * uEdge;",
+            "    c += vec3(0.208, 0.878, 0.878) * e * uEdge * mMod;",
             "    c = grade(acesSsts(c * uExposure * 3.2));",
             "    outColor = vec4(c, 1.0);",
             "  } else {",
@@ -774,6 +876,24 @@
             (window as unknown as { __massMode: string }).__massMode = "dds";
           }
           scene.add(buildMass(inst));
+          // Their `_m` map, fetched and decoded after the table so a slow or missing texture
+          // cannot hold the masses back; until it lands the shader runs unmodulated.
+          if (MASS_MODE !== "parcels" && MASS_DETAIL) {
+            try {
+              const meta = DDS_META[DDS_DISTRICT];
+              const detail = await loadMassDetail(DDS_DISTRICT, meta);
+              if (massMaterial) {
+                massMaterial.uniforms.uM.value = detail.tex;
+                massMaterial.uniforms.uMUvX.value.copy(detail.origin);
+                massMaterial.uniforms.uMOn.value = 1;
+              }
+              (window as unknown as { __massDetail: unknown }).__massDetail = { mode: "m.dds", ...detail.stats };
+            } catch (err) {
+              (window as unknown as { __massDetail: unknown }).__massDetail = { mode: "off", error: String(err).slice(0, 240) };
+            }
+          } else {
+            (window as unknown as { __massDetail: unknown }).__massDetail = { mode: "off" };
+          }
           // The mass decides the frame: refit once it exists, or the camera stays on the
           // whole ground mesh and the district lands off-centre.
           fit();
