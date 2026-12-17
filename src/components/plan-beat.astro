@@ -116,8 +116,9 @@
       const LIGHT_NCZ = (new URLSearchParams(location.search).get("light") ?? "ncz") !== "base";
       const EDGE_K = (() => {
         const raw = Number(new URLSearchParams(location.search).get("edge"));
-        // 0.45 puts rim density at 0.195 of the mass, against their 0.194.
-        return Number.isFinite(raw) && raw >= 0 && raw <= 2 ? raw : 0.45;
+        // Cyan rims: 0.55 puts density at 0.1921 of the mass against their 0.194
+        // (0.45 was 0.1769, 0.65 was 0.2027 with the paper tone swapped out).
+        return Number.isFinite(raw) && raw >= 0 && raw <= 2 ? raw : 0.55;
       })();
       const SUN_AZ = (107 * Math.PI) / 180;
       const SUN_EL = (7 * Math.PI) / 180;
@@ -555,9 +556,11 @@
             "    float lo = clamp(X - hw, 0.0, 1.0);",
             "    float hi = clamp(X + hw, 0.0, 1.0);",
             "    float e = clamp((pow(hi, 9.0) - pow(lo, 9.0)) / max((hi - lo) * 9.0, 1e-5), 0.0, 1.0);",
-            // One tone from the ramp — paper #FFF4DC — constant on every face, so
+            // One tone from the ramp — cyan #35E0E0 — constant on every face, so
             // intensity is the only variable and the grade cannot colour-shift a rim.
-            "    c += vec3(1.0, 0.957, 0.863) * e * uEdge;",
+            // White rims at this density read as a lit architectural model; cyan reads
+            // as the city's own light, which is what the register asks for.
+            "    c += vec3(0.208, 0.878, 0.878) * e * uEdge;",
             "    c = grade(acesSsts(c * uExposure * 3.2));",
             "    outColor = vec4(c, 1.0);",
             "  } else {",
