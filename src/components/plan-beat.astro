@@ -3713,7 +3713,10 @@
         fov: 25
       };
       const EST_RING = { cx: -1422.14, cz: 72.15, r: 119, stillElevation: 69.377, stillMinorPx: 95.14, stillMajorPx: 101.65 };
-      const EST_PX_H = 900;
+      // The still's ring is 101.65 / 95.14 px in a 1920x1080 frame. Every pixel comparison is
+      // normalised to that frame's height: 95.14 px there is 8.81 % of the height, which is
+      // 79.28 px in a 900-high viewport. A px number without its viewport is not a measurement.
+      const EST_PX_H = 1080;
       const estGround = (pos: THREE.Vector3, toward: THREE.Vector3) => {
         const d = toward.clone().sub(pos);
         return pos.clone().addScaledVector(d, -pos.y / d.y);
