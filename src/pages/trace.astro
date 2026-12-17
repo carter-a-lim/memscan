@@ -68,6 +68,31 @@ if (dev) {
       <div><dt>road : block</dt><dd id="reg-ratio">â€”</dd></div>
     </dl>
 
+    <section class="trace-fit" id="fitpanel" hidden>
+      <h2>FIT THE DECODED LAYER</h2>
+      <p class="trace-fit-note">
+        The dials move the Decoded layer only, live, with no reload. Rotation turns the layer about the map
+        origin; dx is metres east and dz metres south. Road overlap is the share of decoded building
+        footprint that lands on a road, weighted by footprint area: lower is better, and it will never reach
+        zero because their tables stack several boxes inside one building.
+      </p>
+      <div class="trace-fit-grid">
+        <label for="fit-rot">rotation <output id="fit-rot-out">0.00</output></label>
+        <input id="fit-rot" type="range" min="-180" max="180" step="0.05" value="0" aria-label="rotation, degrees" />
+        <label for="fit-dx">dx <output id="fit-dx-out">0.0</output></label>
+        <input id="fit-dx" type="range" min="-500" max="500" step="0.5" value="0" aria-label="east offset, metres" />
+        <label for="fit-dz">dz <output id="fit-dz-out">0.0</output></label>
+        <input id="fit-dz" type="range" min="-500" max="500" step="0.5" value="0" aria-label="south offset, metres" />
+      </div>
+      <p class="trace-fit-live">road overlap <strong id="fit-overlap">reading...</strong></p>
+      <div class="trace-fit-values">
+        <code id="fit-line">&#123;"rotation_deg": 0, "dx_m": 0, "dz_m": 0&#125;</code>
+        <button id="fit-copy" type="button">copy</button>
+        <button id="fit-reset" type="button">reset to solved</button>
+      </div>
+      <p class="trace-fit-solved" id="fit-solved">-</p>
+    </section>
+
     <p class="trace-credit">
       Street and park geometry: Â© OpenStreetMap contributors, ODbL (see the
       <a href="https://opendatacommons.org/licenses/odbl/1-0/" rel="license noopener">licence</a>),
@@ -290,6 +315,7 @@ if (dev) {
         .then((r) => (r.ok ? r.json() : null))
         .then((tab) => {
           if (!tab?.instances) return;
+          decodedTab = tab;
           g.innerHTML = tab.instances
             .map((b) => {
               const a = (b.ry * Math.PI) / 180;
@@ -307,6 +333,7 @@ if (dev) {
           decodedCells = tab.cells ?? 0;
           const box = document.querySelector('[data-layer="decoded"]');
           if (box) g.style.display = box.checked ? "" : "none";
+          applyFit();
           statusEl.textContent = `${latestDoc?.roads.length ?? 0} road ways · ${latestDoc?.blocks.length ?? 0} blocks · ${buildingsCount} drawn footprints · ${decodedCount} decoded boxes`;
         })
         .catch(() => {});
@@ -392,6 +419,155 @@ if (dev) {
         .catch(() => {});
     };
 
+    // --- ?fit=1: dials over the Decoded layer, with the objective live next to them ----
+    const FIT = new URLSearchParams(location.search).has("fit");
+    // Filled by scripts/ncz-refit.py; printed on the page so the dials have a reference.
+    const FIT_SOLVED = {
+      shipped: { rotation_deg: -18.087, overlap: 34.23 },
+      road: { rotation_deg: -15.506, dx_m: -6.1, dz_m: 55.8, overlap: 31.32 },
+      plate: { update_deg: 2.56, absolute_deg: -15.528, residual_median_m: 30.2 }
+    };
+    const FRAC = [-0.375, -0.125, 0.125, 0.375];
+    let decodedTab = null;
+    let roadGrid = null;
+    const fitState = { rot: 0, dx: 0, dz: 0 };
+
+    const buildRoadGrid = (doc) => {
+      const [x0, z0, x1, z1] = doc.extent;
+      const cell = 4;
+      const nx = Math.ceil((x1 - x0) / cell) + 1;
+      const nz = Math.ceil((z1 - z0) / cell) + 1;
+      const bits = new Uint8Array(nx * nz);
+      for (const r of doc.roads) {
+        const c = CLASS[r.k];
+        if (!c) continue;
+        const half = c.w / 2;
+        const p = r.p;
+        for (let i = 0; i + 1 < p.length; i += 1) {
+          const [ax, az] = p[i];
+          const [bx, bz] = p[i + 1];
+          const dx = bx - ax;
+          const dz = bz - az;
+          const L2 = dx * dx + dz * dz;
+          if (L2 <= 0) continue;
+          const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - half - x0) / cell));
+          const i1 = Math.min(nx - 1, Math.ceil((Math.max(ax, bx) + half - x0) / cell));
+          const j0 = Math.max(0, Math.floor((Math.min(az, bz) - half - z0) / cell));
+          const j1 = Math.min(nz - 1, Math.ceil((Math.max(az, bz) + half - z0) / cell));
+          for (let j = j0; j <= j1; j += 1) {
+            const z = z0 + j * cell;
+            for (let i2 = i0; i2 <= i1; i2 += 1) {
+              const x = x0 + i2 * cell;
+              const u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2));
+              const ex = x - (ax + u * dx);
+              const ez = z - (az + u * dz);
+              if (ex * ex + ez * ez <= half * half) bits[j * nx + i2] = 1;
+            }
+          }
+        }
+      }
+      roadGrid = { x0, z0, cell, nx, nz, bits };
+    };
+
+    /** Area-weighted share of the decoded footprint landing on a road, under the dials. */
+    const overlapShare = () => {
+      if (!roadGrid || !decodedTab) return null;
+      const { x0, z0, cell, nx, nz, bits } = roadGrid;
+      const a = (fitState.rot * Math.PI) / 180;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      let on = 0;
+      let total = 0;
+      for (const b of decodedTab.instances) {
+        const area = b.w * b.d;
+        const weight = area / 16;
+        total += area;
+        const cx = b.x * ca - b.z * sa + fitState.dx;
+        const cz = b.x * sa + b.z * ca + fitState.dz;
+        const ang = ((b.ry + fitState.rot) * Math.PI) / 180;
+        const cb = Math.cos(ang);
+        const sb = Math.sin(ang);
+        for (const fx of FRAC) {
+          for (const fz of FRAC) {
+            const ox = fx * b.w;
+            const oz = fz * b.d;
+            const px = cx + ox * cb - oz * sb;
+            const pz = cz + ox * sb + oz * cb;
+            const i = Math.round((px - x0) / cell);
+            const j = Math.round((pz - z0) / cell);
+            if (i < 0 || i >= nx || j < 0 || j >= nz) continue;
+            if (bits[j * nx + i]) on += weight;
+          }
+        }
+      }
+      return total > 0 ? (100 * on) / total : null;
+    };
+
+    const applyFit = () => {
+      const g = svg.querySelector(".layer-decoded");
+      if (g) g.setAttribute("transform", `translate(${fitState.dx} ${fitState.dz}) rotate(${fitState.rot})`);
+      if (!FIT) return;
+      const rotOut = document.getElementById("fit-rot-out");
+      if (!rotOut) return;
+      rotOut.textContent = `${fitState.rot.toFixed(2)} deg`;
+      document.getElementById("fit-dx-out").textContent = `${fitState.dx.toFixed(1)} m`;
+      document.getElementById("fit-dz-out").textContent = `${fitState.dz.toFixed(1)} m`;
+      document.getElementById("fit-line").textContent =
+        `{"rotation_deg": ${fitState.rot.toFixed(2)}, "dx_m": ${fitState.dx.toFixed(1)}, "dz_m": ${fitState.dz.toFixed(1)}}`;
+      const share = overlapShare();
+      document.getElementById("fit-overlap").textContent = share === null
+        ? "reading..."
+        : `${share.toFixed(2)} %` + (share <= FIT_SOLVED.road.overlap ? "  (better than the solve)" : "");
+    };
+
+    const wireFit = (doc) => {
+      const panel = document.getElementById("fitpanel");
+      if (!FIT || panel.dataset.wired === "1") return;
+      panel.hidden = false;
+      panel.dataset.wired = "1";
+      const bind = (id, key) => {
+        const el = document.getElementById(id);
+        el.value = String(fitState[key]);
+        el.addEventListener("input", () => {
+          fitState[key] = Number(el.value);
+          applyFit();
+        });
+      };
+      bind("fit-rot", "rot");
+      bind("fit-dx", "dx");
+      bind("fit-dz", "dz");
+      document.getElementById("fit-copy").addEventListener("click", async () => {
+        const line = document.getElementById("fit-line").textContent;
+        try {
+          await navigator.clipboard.writeText(line);
+          document.getElementById("fit-copy").textContent = "copied";
+          setTimeout(() => { document.getElementById("fit-copy").textContent = "copy"; }, 1400);
+        } catch {
+          const range = document.createRange();
+          range.selectNodeContents(document.getElementById("fit-line"));
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      });
+      document.getElementById("fit-reset").addEventListener("click", () => {
+        fitState.rot = 0;
+        fitState.dx = 0;
+        fitState.dz = 0;
+        document.getElementById("fit-rot").value = "0";
+        document.getElementById("fit-dx").value = "0";
+        document.getElementById("fit-dz").value = "0";
+        applyFit();
+      });
+      document.getElementById("fit-solved").textContent =
+        `solved, road overlap: rotation ${FIT_SOLVED.road.rotation_deg.toFixed(3)} deg, dx ${FIT_SOLVED.road.dx_m.toFixed(1)} m, `
+        + `dz ${FIT_SOLVED.road.dz_m.toFixed(1)} m, overlap ${FIT_SOLVED.road.overlap.toFixed(2)} % (as shipped: rotation `
+        + `${FIT_SOLVED.shipped.rotation_deg.toFixed(3)} deg, overlap ${FIT_SOLVED.shipped.overlap.toFixed(2)} %). `
+        + `plate procrustes: ${FIT_SOLVED.plate.update_deg.toFixed(2)} deg rigid update (absolute `
+        + `${FIT_SOLVED.plate.absolute_deg.toFixed(3)} deg), residual ${FIT_SOLVED.plate.residual_median_m.toFixed(1)} m median. `
+        + `Drop ?fit=1 from the URL to hide the dials.`;
+    };
+
     const wantTraced = () => new URLSearchParams(location.search).get("traced") === "1";
     for (const box of document.querySelectorAll("[data-layer]")) {
       box.addEventListener("change", () => {
@@ -420,6 +596,11 @@ if (dev) {
         drawBuildings();
         drawDecoded();
         drawLots(doc.extent);
+        if (FIT) {
+          if (!roadGrid) buildRoadGrid(doc);
+          wireFit(doc);
+          applyFit();
+        }
         statusEl.dataset.error = "";
       } catch (err) {
         statusEl.dataset.error = String(err instanceof Error ? err.message : err);
@@ -470,6 +651,20 @@ if (dev) {
     .trace-reg div { display: flex; justify-content: space-between; gap: 8px; }
     .trace-reg dt { color: #6b7290; }
     .trace-reg dd { margin: 0; color: #fff4dc; font-variant-numeric: tabular-nums; }
+    .trace-fit { border: 1px solid #232840; padding: 12px 14px; margin: 0 0 12px; background: #080a15; }
+    .trace-fit h2 { font-size: 12px; letter-spacing: 0.08em; margin: 0 0 6px; color: #35e0e0; }
+    .trace-fit-note { max-width: 78ch; font-size: 12px; color: #6b7290; margin: 0 0 10px; }
+    .trace-fit-grid { display: grid; grid-template-columns: 150px 1fr; gap: 6px 14px; align-items: center; font-size: 12px; }
+    .trace-fit-grid label { display: flex; justify-content: space-between; gap: 8px; color: #9aa0bd; }
+    .trace-fit-grid output { color: #fff4dc; font-variant-numeric: tabular-nums; }
+    .trace-fit-grid input[type="range"] { width: 100%; accent-color: #35e0e0; }
+    .trace-fit-live { font-size: 13px; color: #9aa0bd; margin: 10px 0 6px; }
+    .trace-fit-live strong { color: #ffc24a; font-variant-numeric: tabular-nums; }
+    .trace-fit-values { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .trace-fit-values code { flex: 1 1 320px; font-size: 12px; padding: 5px 8px; background: #05060f; border: 1px solid #232840; color: #fff4dc; user-select: all; }
+    .trace-fit-values button { font: inherit; font-size: 12px; padding: 4px 10px; background: transparent; color: #fff4dc; border: 1px solid #3a3f5c; border-radius: 2px; cursor: pointer; }
+    .trace-fit-values button:hover { border-color: #35e0e0; }
+    .trace-fit-solved { font-size: 12px; color: #6b7290; margin: 8px 0 0; max-width: 78ch; }
     .trace-stage { position: relative; overflow: hidden; margin: 0; border: 1px solid #232840; background: #05060f; touch-action: none; cursor: grab; }
     .trace-stage.dragging { cursor: grabbing; }
     .trace-frame { position: relative; transform-origin: 0 0; will-change: transform; }
