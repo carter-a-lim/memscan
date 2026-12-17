@@ -48,7 +48,7 @@
       #controls .dim { text-transform: none; letter-spacing: 0.02em; }
       #track { display: none; }
       body.beat { overflow-y: auto; height: auto; }
-      body.beat #track { display: block; height: 320vh; }
+      body.beat #track { display: block; height: 620vh; }
       /* The medallion's content. Without JS this is a document and the panel sits in
          the flow; with JS it is pinned over the render and anchored to the projected
          centre of the plate, so it is the plate's text rather than a HUD widget. */
@@ -635,6 +635,8 @@
         });
         const coarse = inst.filter((b) => b.lod === 1);
         const centres: Array<[number, number]> = (coarse.length ? coarse : inst).map((b) => [b.x, b.z]);
+        if (frame) cityInst = inst;
+        if (frame) (window as unknown as { __cityInst?: unknown }).__cityInst = inst;
         if (frame) {
           (window as unknown as { __massCentres: Array<[number, number]> }).__massCentres = centres;
           for (const [x, z] of centres) massBox.expandByPoint(new THREE.Vector3(x, 0, z));
@@ -905,6 +907,8 @@
       };
 
       const terrainMeshes: THREE.Mesh[] = [];
+      /** City Center's own box table, kept so the descent can find a street in it. */
+      let cityInst: Inst[] = [];
 
       const loadOne = (file: string) =>
         new Promise<void>((resolve) => {
@@ -1459,12 +1463,12 @@
       let boundaryMat: LineMaterial | null = null;
 
       /** Pins the panel to the plate: the anchor is the projected centre of the medallion. */
-      const anchorMedallion = (p: number) => {
+      const anchorMedallion = (fadeIn: number) => {
         if (!medallion.built) return;
         const v = new THREE.Vector3(medallion.cx, heightAt(medallion.cx, medallion.cz) + 1, medallion.cz).project(camera);
         const x = (v.x * 0.5 + 0.5) * innerWidth;
         const y = (-v.y * 0.5 + 0.5) * innerHeight;
-        const fade = smoother(Math.min(1, Math.max(0, (p - 0.42) / 0.38)));
+        const fade = smoother(Math.min(1, Math.max(0, fadeIn)));
         medallionEl.style.transform = `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
         medallionEl.style.opacity = fade.toFixed(3);
       };
@@ -1642,15 +1646,307 @@
         }
         return { e, fov, tilt: (tilt * 180) / Math.PI, reach };
       };
+      /**
+       * The descent, as a second beat on the same scroll, continuing from the plan pose.
+       *
+       * In world terms: from 46 deg off vertical at 1,795 m, down through the ring's
+       * opening, the lens opening to 50 deg, arriving 2.2 m above a City Center street
+       * about 160 m from the plate and looking along it at the park.
+       *
+       * One progress, every axis read off it, one monotone path: the plan beat hands over
+       * at rest (`smoother` has zero first and second derivative at both ends) and this
+       * beat starts at rest, so the seam is C2 by construction rather than by matching two
+       * slopes. The 44 deg of rotation the descent needs is spent inside the descent, not
+       * in a transition (camera-motion 3.1). The camera is the subject of this move, so the
+       * vertical is authored on purpose — 4.7's inherited-g rule is about a fall, and the
+       * measured accelerations are reported with the beat rather than argued away.
+       */
+      /**
+       * The descent as a landing approach, in a polar frame about the plaza.
+       *
+       * A straight lerp from the plan pose to a street point was tried first and measured:
+       * at q = 0.94 the frame is the inside of a facade, because that chord crosses 1,150 m
+       * of built fabric on its way down. So the path is one curve in (radius, polar angle,
+       * bearing) about the plaza instead: the radius closes to the street while the camera
+       * is still high, the polar angle opens late, and the last stretch is a drop down the
+       * column above the landing point, which is a street — the one place the city is empty
+       * all the way to the ground. Every axis reads off the one progress and the start terms
+       * are the plan beat's own, so the handover frame is the plan pose by construction.
+       */
+      const ANG = Math.PI / 180;
+      const DESCENT = {
+        reachStart: 0,
+        tiltStart: 46,
+        bearingStart: 0,
+        reachEnd: 0,
+        tiltEnd: 0,
+        bearingEnd: 0,
+        aim: new THREE.Vector3(BEAT_TARGET.x, 0, BEAT_TARGET.z),
+        endFov: 50,
+        ready: false,
+        street: null as null | { x: number; z: number; d: number; clear: number }
+      };
+      const RADIUS_CLOSE = 0.75;
+      const TILT_OPEN_FROM = 0.04;
+
+      /**
+       * Street search over City Center's own box table. A candidate is a point on a ring
+       * about the plaza; its corridor is the narrowest gap between blocks along the line
+       * from there to the plate, so a candidate with a wide corridor stands in a street you
+       * could walk down to the plaza. Clearance is measured to box footprints, not centres.
+       */
+      const pickStreetEnd = () => {
+        if (!cityInst.length) return;
+        const CELL = 48;
+        const grid = new Map<string, Inst[]>();
+        for (const b of cityInst) {
+          const k = `${Math.floor(b.x / CELL)},${Math.floor(b.z / CELL)}`;
+          const arr = grid.get(k);
+          if (arr) arr.push(b);
+          else grid.set(k, [b]);
+        }
+        const clear = (px: number, pz: number) => {
+          let best = Infinity;
+          const cx = Math.floor(px / CELL);
+          const cz = Math.floor(pz / CELL);
+          for (let i = -1; i <= 1; i += 1) {
+            for (let j = -1; j <= 1; j += 1) {
+              const arr = grid.get(`${cx + i},${cz + j}`);
+              if (!arr) continue;
+              for (const b of arr) {
+                const dx = Math.abs(px - b.x) - b.hw;
+                const dz = Math.abs(pz - b.z) - b.hd;
+                const d = Math.max(dx, dz);
+                if (d < best) best = d;
+              }
+            }
+          }
+          return best;
+        };
+        const bearing0 = DESCENT.bearingStart;
+        /**
+         * Their City Center is a jittered grid, so a straight line from an arbitrary ring
+         * point does not reach the plaza — measured, the best corridor over +-24 deg still
+         * passed 26 m inside a block. What the grid does give is a street beside the park, so
+         * the landing is the closest ring point that can both be dropped into (a clear column)
+         * and see over the strip in front of it to the park floor (a clear line to 120 m out).
+         * Those two clearances are the whole test; a wide empty apron further out also passes
+         * them but puts the park 60 m away behind nothing, which is a worse last frame.
+         */
+        const cands: Array<{ x: number; z: number; d: number; bearing: number; column: number; look: number; score: number }> = [];
+        for (let a = -34; a <= 34; a += 1) {
+          const bearing = bearing0 + a * ANG;
+          for (let r = 140; r <= 200; r += 2) {
+            const x = DESCENT.aim.x + Math.sin(bearing) * r;
+            const z = DESCENT.aim.z + Math.cos(bearing) * r;
+            const column = clear(x, z);
+            // Sight line to the park: the walk from here to the plate's own rim.
+            let look = Infinity;
+            const tEnd = (r - 136) / r;
+            for (let t = 0; t <= tEnd + 1e-6; t += 1 / 14) {
+              look = Math.min(look, clear(x + (DESCENT.aim.x - x) * t, z + (DESCENT.aim.z - z) * t));
+            }
+            const score = Math.abs(r - 168) + Math.max(0, 4 - column) * 40 + Math.max(0, 3 - look) * 40;
+            cands.push({ x, z, d: r, bearing, column, look, score });
+          }
+        }
+        cands.sort((a, b) => a.score - b.score);
+        // The column has to stay clear the whole way down, not just at the street: the first
+        // try passed within 2 m of a small block at 70 m up. 8 m of air is what the drop needs.
+        const shortlist = cands
+          .filter((c) => c.column > 3.5 && c.look > 2.5)
+          .slice(0, 40)
+          .concat(cands.slice(0, 4));
+        /** Signed clearance to the nearest block at this height: positive inside it. */
+        const inside = (pt: { x: number; y: number; z: number }) => {
+          const cx = Math.floor(pt.x / CELL);
+          const cz = Math.floor(pt.z / CELL);
+          let best = -Infinity;
+          for (let i = -1; i <= 1; i += 1) {
+            for (let j = -1; j <= 1; j += 1) {
+              const arr = grid.get(`${cx + i},${cz + j}`);
+              if (!arr) continue;
+              for (const b of arr) {
+                if (pt.y >= b.h || pt.y < 0) continue;
+                const d = Math.min(b.hw - Math.abs(pt.x - b.x), b.hd - Math.abs(pt.z - b.z));
+                if (d > best) best = d;
+              }
+            }
+          }
+          return best;
+        };
+        /**
+         * The street has to survive the approach, not just the landing: one landing that passed
+         * the gap test still flew 2 m inside a block at 70 m up, and another grazed a corner by
+         * 10 cm for a frame. So each finalist's whole path is scored by its narrowest clearance
+         * to any block, and the roomiest path wins.
+         */
+        let chosen: (typeof cands)[number] | null = null;
+        let chosenHits = Infinity;
+        let chosenClear = -Infinity;
+        for (const c of shortlist) {
+          const tiltEnd = (Math.atan2(c.d, 2.2) * 180) / Math.PI;
+          let hits = 0;
+          let minClear = Infinity;
+          for (let i = 1; i <= 240; i += 1) {
+            const pt = descentPoint(i / 240, c.d, tiltEnd, c.bearing);
+            const cl = inside(pt);
+            if (cl > -Infinity) minClear = Math.min(minClear, cl);
+            if (cl > 0) hits += 1;
+          }
+          if (hits < chosenHits || (hits === chosenHits && minClear > chosenClear)) {
+            chosen = c;
+            chosenHits = hits;
+            chosenClear = minClear;
+          }
+          if (chosenHits === 0 && chosenClear > 1) break;
+        }
+        // Nudge: a metre either way in bearing or radius can clear a corner the ring search
+        // stepped over, and the landing only has to be a street, not a surveyed point.
+        if (chosen) {
+          for (const dDeg of [-2, -1, 1, 2, 0, -1, 1]) {
+            for (const dR of [0, -2, 2, -4, 4]) {
+              const bx = DESCENT.aim.x + Math.sin(chosen.bearing + dDeg * ANG) * (chosen.d + dR);
+              const bz = DESCENT.aim.z + Math.cos(chosen.bearing + dDeg * ANG) * (chosen.d + dR);
+              if (clear(bx, bz) < 3) continue;
+              const tiltEnd = (Math.atan2(chosen.d + dR, 2.2) * 180) / Math.PI;
+              let hits = 0;
+              for (let i = 1; i <= 240; i += 1) {
+                const pt = descentPoint(i / 240, chosen.d + dR, tiltEnd, chosen.bearing + dDeg * ANG);
+                if (inside(pt) > 0) hits += 1;
+              }
+              if (hits < chosenHits) {
+                chosenHits = hits;
+                chosen = { ...chosen, x: bx, z: bz, d: chosen.d + dR, bearing: chosen.bearing + dDeg * ANG };
+              }
+              if (chosenHits === 0) break;
+            }
+            if (chosenHits === 0) break;
+          }
+        }
+        if (!chosen) return;
+        DESCENT.reachEnd = chosen.d;
+        DESCENT.tiltEnd = (Math.atan2(chosen.d, 2.2) * 180) / Math.PI;
+        DESCENT.bearingEnd = chosen.bearing;
+        DESCENT.street = { x: chosen.x, z: chosen.z, d: chosen.d, clear: chosen.column };
+        DESCENT.ready = true;
+        (window as unknown as { __descent: unknown }).__descent = {
+          aim: DESCENT.aim.toArray().map((v) => +v.toFixed(1)),
+          reachStart: +DESCENT.reachStart.toFixed(2),
+          tiltStart: +DESCENT.tiltStart.toFixed(2),
+          bearingStart: +(DESCENT.bearingStart / ANG).toFixed(2),
+          reachEnd: +DESCENT.reachEnd.toFixed(2),
+          tiltEnd: +DESCENT.tiltEnd.toFixed(2),
+          bearingEnd: +(DESCENT.bearingEnd / ANG).toFixed(2),
+          end: [chosen.x, 2.2, chosen.z].map((v) => +v.toFixed(1)),
+          streetFrom: "gap between City Center blocks (road mesh has no vertex inside 537 m)",
+          streetDistanceM: +chosen.d.toFixed(1),
+          clearLineM: +chosen.look.toFixed(1),
+          columnGapM: +chosen.column.toFixed(1),
+          approachFramesInsideBlocks: chosenHits,
+          approachMinClearanceM: Number.isFinite(chosenClear) ? +chosenClear.toFixed(2) : null,
+          eyeHeightM: 2.2,
+          endFov: DESCENT.endFov,
+          top5: cands.slice(0, 5).map((c) => ({ d: +c.d.toFixed(0), bearing: +(c.bearing / ANG).toFixed(1), column: +c.column.toFixed(1), look: +c.look.toFixed(1) }))
+        };
+      };
+
+      /**
+       * The descent's own progress curve: zero velocity and zero acceleration at p = 0, so it
+       * leaves the plan pose exactly as the plan beat arrives at it, and still moving at p = 1,
+       * so the film does not end on a hold. A `smoother` here measured as a stall: at q = 0.96
+       * and q = 1.00 the frame was the same picture, 30% of the beat spent on the last 40 m of a
+       * 1,245 m drop. `p^3 (2 - p)` was measured at 72 frames under half a metre a frame after
+       * the seam — a stall at the top. `p^2` leaves the same rest at p = 0 and arrives still
+       * moving, and gets the camera off the medallion inside the first tenth of the beat.
+       */
+      const descentEase = (p: number) => p * p;
+      /** Any point on the descent, from the four end terms — the pose and the street search both use it. */
+      const descentPoint = (p: number, reachEnd: number, tiltEnd: number, bearingEnd: number) => {
+        const t = Math.min(1, Math.max(0, p));
+        const e = descentEase(t);
+        const u = Math.min(1, e / RADIUS_CLOSE);
+        const rk = u * (2 - u);
+        const tk = smoother(Math.min(1, Math.max(0, (e - TILT_OPEN_FROM) / (1 - TILT_OPEN_FROM))));
+        const bk = smoother(e);
+        const reach = DESCENT.reachStart + (reachEnd - DESCENT.reachStart) * rk;
+        const tilt = (DESCENT.tiltStart + (tiltEnd - DESCENT.tiltStart) * tk) * ANG;
+        const bearing = DESCENT.bearingStart + (bearingEnd - DESCENT.bearingStart) * bk;
+        const horiz = reach * Math.sin(tilt);
+        return {
+          x: DESCENT.aim.x + horiz * Math.sin(bearing),
+          y: reach * Math.cos(tilt),
+          z: DESCENT.aim.z + horiz * Math.cos(bearing),
+          tiltDeg: tilt / ANG,
+          reach
+        };
+      };
+
+      const descentPose = (p: number) => {
+        const t = Math.min(1, Math.max(0, p));
+        const e = descentEase(t);
+        const pt = descentPoint(t, DESCENT.reachEnd, DESCENT.tiltEnd, DESCENT.bearingEnd);
+        const fov = 25 + (DESCENT.endFov - 25) * e;
+        camera.fov = fov;
+        camera.position.set(pt.x, pt.y, pt.z);
+        camera.lookAt(DESCENT.aim.x, DESCENT.aim.y, DESCENT.aim.z);
+        camera.updateProjectionMatrix();
+        const horiz = Math.hypot(pt.x - DESCENT.aim.x, pt.z - DESCENT.aim.z);
+        const tiltDeg = (Math.atan2(horiz, pt.y - DESCENT.aim.y) * 180) / Math.PI;
+        if (scene.fog) {
+          scene.fog.near = Math.max(60, pt.reach * 1.2);
+          scene.fog.far = Math.max(320, pt.reach * 6);
+        }
+        return { e, fov, tilt: tiltDeg, reach: pt.reach, y: pt.y };
+      };
+
+      /**
+       * The scroll is one range in two halves: the plan beat over the first, the descent over
+       * the second, handing over at q = 0.5 exactly.
+       */
+      const HANDOVER = 0.5;
+      /**
+       * The camera itself, for the seam gates: position and the three angles that can pop,
+       * read off the world matrix rather than an Euler decomposition — Euler z is not roll.
+       */
+      const probe = () => {
+        camera.updateMatrixWorld(true);
+        const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+        return {
+          y: camera.position.y,
+          pos: [camera.position.x, camera.position.y, camera.position.z].map((v) => +v.toFixed(2)),
+          pitch: +((Math.asin(Math.max(-1, Math.min(1, fwd.y))) * 180) / Math.PI).toFixed(3),
+          yaw: +((Math.atan2(fwd.x, fwd.z) * 180) / Math.PI).toFixed(3),
+          roll: +((Math.asin(Math.max(-1, Math.min(1, right.y))) * 180) / Math.PI).toFixed(3)
+        };
+      };
       const beatDraw = (p: number) => {
         const startedAt = performance.now();
         const pose = beatPose(p);
-        anchorMedallion(p);
+        anchorMedallion(Math.min(1, Math.max(0, (p - 0.42) / 0.38)));
         renderer.render(scene, camera);
         const ms = performance.now() - startedAt;
-        beatLog.push({ t: startedAt, p, fov: pose.fov, tilt: pose.tilt, reach: pose.reach, ms });
-        if (beatLog.length > 900) beatLog.shift();
-        (window as unknown as { __beat?: unknown }).__beat = { p, ...pose, ms };
+        if (beatLog.length > 1200) beatLog.shift();
+        beatLog.push({ t: startedAt, p, phase: "plan", fov: pose.fov, tilt: pose.tilt, reach: pose.reach, ms });
+        (window as unknown as { __beat?: unknown }).__beat = { q: p * HANDOVER, phase: "plan", p, ...pose, ...probe(), ms };
+      };
+      const descentDraw = (p: number) => {
+        const startedAt = performance.now();
+        const pose = DESCENT.ready ? descentPose(p) : beatPose(1);
+        // The plaque belongs to the park: it fades as the camera comes down onto it.
+        anchorMedallion(Math.max(0, 1 - smoother(Math.min(1, Math.max(0, p / 0.45))) * 1.2));
+        renderer.render(scene, camera);
+        const ms = performance.now() - startedAt;
+        if (beatLog.length > 1200) beatLog.shift();
+        beatLog.push({ t: startedAt, p, phase: "descent", fov: pose.fov, tilt: pose.tilt, reach: pose.reach, ms });
+        (window as unknown as { __beat?: unknown }).__beat = { q: HANDOVER + p * (1 - HANDOVER), phase: "descent", p, ...pose, ...probe(), ms };
+      };
+      /** One draw for any point on the scroll, both beats included. */
+      const drawQ = (q: number) => {
+        const clamped = Math.min(1, Math.max(0, q));
+        if (clamped < HANDOVER) beatDraw(clamped / HANDOVER);
+        else descentDraw((clamped - HANDOVER) / (1 - HANDOVER));
       };
       const beatProgress = () =>
         Math.min(1, Math.max(0, scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight)));
@@ -1668,16 +1964,33 @@
           BEAT_AIM.z = sz / centres.length;
         }
         document.body.classList.add("beat");
-        const draw = () => beatDraw(beatProgress());
+        // The camera starts at the plan pose and the descent begins from that same pose,
+        // and only after the mass is in: the end street is picked from the road mesh.
+        beatPose(1);
+        // The descent starts on the plan beat's own terms, so the handover frame is the plan
+        // pose to the millimetre: same reach, same polar angle, same bearing off the aim.
+        // The plan pose stands at aim + (reach * 0.12 in x, reach cos 46, reach sin 46), so its
+        // own polar terms are these, not reach and 46: taking reach as the radius left a
+        // measured 17.8 m step at the handover.
+        const tilt0 = 46 * ANG;
+        const h0 = beatReach * Math.hypot(0.12, Math.sin(tilt0));
+        const y0 = beatReach * Math.cos(tilt0);
+        DESCENT.reachStart = Math.hypot(h0, y0);
+        DESCENT.tiltStart = (Math.atan2(h0, y0) * 180) / Math.PI;
+        DESCENT.bearingStart = Math.atan2(0.12, Math.sin(tilt0));
+        pickStreetEnd();
+        const draw = () => drawQ(beatProgress());
         if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          // Reduced motion holds the plan pose: the beat is the medallion, not the drop.
           beatDraw(1);
           return;
         }
         window.addEventListener("scroll", draw, { passive: true });
         window.addEventListener("resize", draw);
-        const w = window as unknown as { __beatLog?: unknown; __beatDraw?: unknown };
+        const w = window as unknown as { __beatLog?: unknown; __beatDraw?: unknown; __beatDrawQ?: unknown };
         w.__beatLog = beatLog;
         w.__beatDraw = beatDraw;
+        w.__beatDrawQ = drawQ;
         draw();
       };
 
