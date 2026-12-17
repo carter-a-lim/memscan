@@ -46,6 +46,65 @@
       #track { display: none; }
       body.beat { overflow-y: auto; height: auto; }
       body.beat #track { display: block; height: 320vh; }
+      /* The medallion's content. Without JS this is a document and the panel sits in
+         the flow; with JS it is pinned over the render and anchored to the projected
+         centre of the plate, so it is the plate's text rather than a HUD widget. */
+      #medallion {
+        position: relative; z-index: 1;
+        margin: 12vh auto 0; max-width: 46ch; padding: 0 24px 8vh;
+        font: 400 15px/1.55 "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+        color: #fff4dc;
+      }
+      #medallion .mm-kicker {
+        margin: 0 0 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.14em;
+        text-transform: uppercase; color: #35e0e0;
+      }
+      #medallion .mm-kicker .dim { color: #8a90b8; }
+      #medallion h1 {
+        margin: 0 0 8px; font-size: 30px; line-height: 1.1; font-weight: 700;
+        letter-spacing: 0.06em; text-transform: uppercase;
+        text-shadow: 2px 0 #ff2a5a, -2px 0 #35e0e0;
+      }
+      #medallion .mm-line { margin: 0 0 16px; font-size: 16px; color: #dfe6f5; }
+      #medallion .mm-projects {
+        list-style: none; margin: 0; padding: 0;
+        display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
+      }
+      #medallion .mm-projects li {
+        border-top: 1px solid #35e0e0; padding-top: 6px;
+        font-size: 11px; line-height: 1.35; letter-spacing: 0.04em; color: #c9d4e8;
+      }
+      #medallion .mm-seg { display: block; color: #ffc24a; font-weight: 600; }
+      /* Pinned, the panel is printed inside the plate, so it is a plaque: one column,
+         centred, sized to fit the disc's inner 90% at the plan pose (274 px). */
+      body.beat #medallion { text-align: center; max-width: 300px; }
+      body.beat #medallion h1 { font-size: 22px; letter-spacing: 0.05em; }
+      body.beat #medallion .mm-line { font-size: 12px; line-height: 1.4; }
+      body.beat #medallion .mm-projects { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+      body.beat #medallion .mm-projects li {
+        display: flex; gap: 6px; align-items: baseline; justify-content: center;
+        border-top: 0; padding-top: 0; font-size: 10px; letter-spacing: 0.03em;
+      }
+      body.beat #medallion .mm-seg { display: inline; }
+      body.beat #medallion {
+        position: fixed; left: 0; top: 0; z-index: 3;
+        margin: 0; padding: 0;
+        transform: translate(-50%, -50%);
+        opacity: 0; pointer-events: none;
+        will-change: transform, opacity;
+      }
+      /* On the plate the text is printed, not projected: ink on parkland, with the
+         display split in the two accents the register allows. */
+      body.beat #medallion, body.beat #medallion .mm-line { color: #0b1220; }
+      body.beat #medallion .mm-kicker { color: #123a44; }
+      body.beat #medallion .mm-kicker .dim { color: #2c3a4a; }
+      body.beat #medallion h1 { text-shadow: 2px 0 #ff2a5a, -2px 0 #0f5f66; }
+      body.beat #medallion .mm-projects li { border-top-color: #123a44; color: #16202e; }
+      body.beat #medallion .mm-seg { color: #7a4a05; }
+      @media (max-width: 560px) {
+        #medallion .mm-projects { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        body.beat #medallion { max-width: 320px; }
+      }
     </style>
   </head>
   <body>
@@ -56,6 +115,18 @@
       <span class="dim" id="hud-bytes"></span><br />
       <span class="dim">measured in Chrome on an Adreno X1-85: 16.7 ms median frame</span>
     </p>
+    <section id="medallion" aria-labelledby="mm-name">
+      <p class="mm-kicker">MEMSCAN <span class="dim">· CITY CENTER</span></p>
+      <h1 id="mm-name">TODO(carter)</h1>
+      <p class="mm-line">TODO(carter)</p>
+      <ol class="mm-projects" aria-label="projects">
+        <li><span class="mm-seg">01</span> TODO(carter)</li>
+        <li><span class="mm-seg">02</span> TODO(carter)</li>
+        <li><span class="mm-seg">03</span> TODO(carter)</li>
+        <li><span class="mm-seg">04</span> TODO(carter)</li>
+        <li><span class="mm-seg">05</span> TODO(carter)</li>
+      </ol>
+    </section>
     <div id="controls">
       <label for="view">view radius</label>
       <input id="view" type="range" min="200" max="2000" step="50" value="600" />
@@ -68,6 +139,9 @@
       import parcels from "../islands/plan/parcels.json";
       import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
       import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+      import { Line2 } from "three/examples/jsm/lines/Line2.js";
+      import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
+      import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 
       const BASE = "https://nczoning.net/assets/glb-meshopt/";
       // Their structural set: everything that is already in world space in the GLB.
@@ -594,6 +668,11 @@
             uGndCol: { value: GND_RGB.clone() },
             uNcz: { value: LIGHT_NCZ ? 1 : 0 },
             uEdge: { value: EDGE_K },
+            // Instances inside the medallion are culled in the vertex stage: the plate is
+            // parkland, so nothing is drawn on it. The table itself is untouched — the
+            // district still reports 41,291.
+            uMed: { value: new THREE.Vector2() },
+            uMedR: { value: 0 },
             uLight: { value: new THREE.Vector3(-0.45, 0.78, 0.44) },
             // Their `_m` surface map. uMOn stays 0 until the district's DDS has decoded, so a
             // failed fetch leaves the mass on its unmodulated albedo rather than a flat tint.
@@ -614,6 +693,8 @@
             "uniform vec2 uCam;",
             "uniform float uLodFar;",
             "uniform vec4 uMUvX;",
+            "uniform vec2 uMed;",
+            "uniform float uMedR;",
             "out vec3 vN;",
             "out float vH;",
             "out float vInterior;",
@@ -628,6 +709,10 @@
             "  float interior = mod(B.z, 2.0);",
             "  float lod = floor(B.z * 0.5);",
             "  float dist = distance(uCam, A.xy);",
+            "  if (uMedR > 0.0 && distance(A.xy, uMed) < uMedR) {",
+            "    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);",
+            "    return;",
+            "  }",
             "  if ((lod < 0.5 && dist > uLodFar) || (lod > 0.5 && dist <= uLodFar)) {",
             "    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);",
             "    return;",
@@ -1017,6 +1102,182 @@
       };
 
       /**
+       * The medallion: the plate the beat lands on, and the anchor Carter's content is
+       * pinned to. Their plaza is a ring of buildings around a park, and the beat already
+       * aims at its middle, so the disc is **fitted to the measured ring** rather than to a
+       * radius chosen by eye: the emptiest band of radii around the aim, from the district's
+       * own instance centres, is the parkland's edge. Its radius and centre go into
+       * `__medallion` so a capture can measure against them instead of trusting the drawing.
+       */
+      const medallionEl = document.getElementById("medallion")!;
+      // The plate is a plinth, not a decal: it has to sit above the plaza's own low
+      // structures and the road surface to read as parkland with nothing drawn on it.
+      const MEDALLION_Y = 18;
+      const medallion = { cx: -1422.14, cz: 72.15, radius: 150, built: false, cleared: 0 };
+
+      const fitRing = (inst: Inst[]) => {
+        const aim = { x: medallion.cx, z: medallion.cz };
+        const counts = new Array(40).fill(0);
+        for (const b of inst) {
+          const d = Math.hypot(b.x - aim.x, b.z - aim.z);
+          if (d < 400) counts[Math.min(39, Math.floor(d / 10))] += 1;
+        }
+        let bandMin = 15;
+        for (let i = 13; i <= 19; i += 1) if (counts[i] < counts[bandMin]) bandMin = i;
+        // The emptiest band is the parkland just inside the building ring; the plate is
+        // drawn inside that ring, not under it, so every avenue terminates at its rim.
+        const radius = Math.round((bandMin + 1) * 10 * 0.85);
+        let sx = 0;
+        let sz = 0;
+        let n = 0;
+        for (const b of inst) {
+          if (Math.hypot(b.x - aim.x, b.z - aim.z) > radius * 0.5) continue;
+          sx += b.x;
+          sz += b.z;
+          n += 1;
+        }
+        if (n > 20) {
+          medallion.cx = sx / n;
+          medallion.cz = sz / n;
+        }
+        medallion.radius = radius;
+        medallion.cleared = inst.filter((b) => Math.hypot(b.x - medallion.cx, b.z - medallion.cz) < radius * 1.02).length;
+        (window as unknown as { __medallion: unknown }).__medallion = {
+          cx: +medallion.cx.toFixed(2),
+          cz: +medallion.cz.toFixed(2),
+          radius,
+          bandCounts: counts.slice(10, 26),
+          cleared: medallion.cleared,
+          bandMinM: bandMin * 10
+        };
+      };
+
+      const buildMedallion = () => {
+        const geom = new THREE.CircleGeometry(medallion.radius, 192);
+        geom.rotateX(-Math.PI / 2);
+        const mat = new THREE.RawShaderMaterial({
+          glslVersion: THREE.GLSL3,
+          uniforms: {
+            uC: { value: new THREE.Vector2(medallion.cx, medallion.cz) },
+            uR: { value: medallion.radius }
+          },
+          vertexShader: [
+            "precision highp float;",
+            "in vec3 position;",
+            "uniform mat4 modelViewMatrix;",
+            "uniform mat4 projectionMatrix;",
+            "uniform mat4 modelMatrix;",
+            "out vec3 vWorld;",
+            "void main() {",
+            "  vWorld = (modelMatrix * vec4(position, 1.0)).xyz;",
+            "  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);",
+            "}"
+          ].join("\n"),
+          fragmentShader: [
+            "precision highp float;",
+            "in vec3 vWorld;",
+            "uniform vec2 uC;",
+            "uniform float uR;",
+            "out vec4 outColor;",
+            "float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }",
+            "float vnoise(vec2 p) {",
+            "  vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);",
+            "  float a = hash(i), b = hash(i + vec2(1.0, 0.0)), c = hash(i + vec2(0.0, 1.0)), d = hash(i + vec2(1.0, 1.0));",
+            "  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);",
+            "}",
+            "void main() {",
+            "  float r = length(vWorld.xz - uC) / uR;",
+            // Parkland: two scales of value noise so the plate reads as ground, not as a
+            // flat decal — 46 m beds with 13 m break-up, the scale a park reads at from
+            // 1.8 km. No markings and no lane stripes: there is nothing to read inside it.
+            "  float n = vnoise(vWorld.xz / 46.0) * 0.65 + vnoise(vWorld.xz / 13.0) * 0.35;",
+            "  vec3 c = mix(vec3(0.415, 0.475, 0.415), vec3(0.545, 0.585, 0.495), n);",
+            // A pale kerb inside the rim, then one sodium line at the rim itself — the
+            // plate's edge, which is also where every avenue terminates.
+            "  float kerb = smoothstep(0.962, 0.974, r);",
+            "  c = mix(c, vec3(0.585, 0.605, 0.565), kerb);",
+            "  float rim = smoothstep(0.992, 0.996, r);",
+            "  c = mix(c, vec3(1.0, 0.76, 0.29), rim);",
+            "  outColor = vec4(c, 1.0);",
+            "}"
+          ].join("\n")
+        });
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.position.set(medallion.cx, MEDALLION_Y, medallion.cz);
+        mesh.frustumCulled = false;
+        mesh.name = "medallion";
+        scene.add(mesh);
+        medallion.built = true;
+      };
+
+      /**
+       * City Center's own boundary, from their `subdistricts.json` (CET polygons from the
+       * 3dmap trigger areas), drawn dashed and labelled by nobody: the beat's subject is
+       * City Center, so only its outline is drawn and no district names, pins or markers
+       * come with it.
+       */
+      const loadBoundary = async () => {
+        try {
+          const res = await fetch("https://nczoning.net/data/subdistricts.json");
+          const data = (await res.json()) as { districts?: Array<{ id: string; name?: string; polygon?: number[][] }> };
+          const alias: Record<string, string> = { dogtown: "dogtown", spaceport: "ncx_morro_rock" };
+          const id = alias[DDS_DISTRICT] ?? DDS_DISTRICT;
+          const dist = (data.districts ?? []).find((d) => d.id === id);
+          if (!dist?.polygon?.length) throw new Error(`no polygon for ${id}`);
+          const pts = dist.polygon;
+          const pos: number[] = [];
+          for (let i = 0; i < pts.length; i += 1) {
+            const [x, y] = pts[i];
+            pos.push(x, 6, -y);
+          }
+          pos.push(pts[0][0], 6, -pts[0][1]);
+          // A fat line, not GL `Line`: WebGL draws every line 1 px wide, and this one is
+          // ink at plan scale, so its width is a decision (2 px) rather than a driver's.
+          const geom = new LineGeometry();
+          geom.setPositions(pos);
+          // Their boundary reads through the city rather than behind it — the ring is the
+          // district's claim on the map, so it is drawn over the mass with depth off, the
+          // way their `district-line-material` does ("the outline shows through even tall
+          // downtown towers"). Dashes are 22 m on, 16 m off: about 19 px and 14 px at the
+          // plan pose, a hairline broken into readable segments at this scale.
+          const mat = new LineMaterial({
+            color: lift(0xffc24a).getHex(),
+            linewidth: 2,
+            dashed: true,
+            dashSize: 22,
+            gapSize: 16,
+            transparent: true,
+            opacity: 0.62,
+            depthTest: false,
+            depthWrite: false
+          });
+          mat.resolution.set(innerWidth, innerHeight);
+          boundaryMat = mat;
+          const line = new Line2(geom, mat);
+          line.computeLineDistances();
+          line.renderOrder = 10;
+          line.name = "district-boundary";
+          scene.add(line);
+          (window as unknown as { __boundary: unknown }).__boundary = { id, points: pts.length, dash: [22, 16] };
+        } catch (err) {
+          (window as unknown as { __boundary: unknown }).__boundary = { error: String(err).slice(0, 200) };
+        }
+      };
+
+      let boundaryMat: LineMaterial | null = null;
+
+      /** Pins the panel to the plate: the anchor is the projected centre of the medallion. */
+      const anchorMedallion = (p: number) => {
+        if (!medallion.built) return;
+        const v = new THREE.Vector3(medallion.cx, MEDALLION_Y, medallion.cz).project(camera);
+        const x = (v.x * 0.5 + 0.5) * innerWidth;
+        const y = (-v.y * 0.5 + 0.5) * innerHeight;
+        const fade = smoother(Math.min(1, Math.max(0, (p - 0.42) / 0.38)));
+        medallionEl.style.transform = `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+        medallionEl.style.opacity = fade.toFixed(3);
+      };
+
+      /**
        * Their other seven district tables, as context. Ordered by distance from the beat's aim
        * so `?districts=3` means the three nearest rather than whichever name sorts first. The
        * neighbours get their own mass and their own material with `uMOn` at 0: their `_m` map is
@@ -1090,6 +1351,11 @@
           }
           // Neighbours load after the district the beat is framed on, so a slow or missing
           // neighbourhood table can never hold the beat back.
+          fitRing(inst);
+          buildMedallion();
+          frameMat.uniforms.uMed.value.set(medallion.cx, medallion.cz);
+          frameMat.uniforms.uMedR.value = medallion.radius * 1.02;
+          await loadBoundary();
           if (MASS_MODE !== "parcels" && DISTRICTS > 1) await addNeighbours();
           // The mass decides the frame: refit once it exists, or the camera stays on the
           // whole ground mesh and the district lands off-centre.
@@ -1134,6 +1400,7 @@
         renderer.setSize(w, h);
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
+        boundaryMat?.resolution.set(w, h);
         draw();
       };
       /** The plan beat, on this pipeline: the authored route costs 65 s a frame on the
@@ -1185,6 +1452,7 @@
       const beatDraw = (p: number) => {
         const startedAt = performance.now();
         const pose = beatPose(p);
+        anchorMedallion(p);
         renderer.render(scene, camera);
         const ms = performance.now() - startedAt;
         beatLog.push({ t: startedAt, p, fov: pose.fov, tilt: pose.tilt, reach: pose.reach, ms });
