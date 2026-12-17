@@ -941,12 +941,29 @@
       const BEAT_TARGET = { x: -1423, z: 67 };
       const beatLog: Array<{ t: number; p: number; fov: number; tilt: number; reach: number; ms: number }> = [];
       const smoother = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
+      // The lens and the travel used to run on one curve, so a lens change and an approach
+      // were indistinguishable and the beat read as a zoom. They are separate windows now:
+      // the dolly and the tilt carry the whole scroll, the lens finishes at 40% of it, and the
+      // rest of the beat is the camera travelling into the city with the frame already set.
+      const LENS_SPAN = (() => {
+        const raw = Number(new URLSearchParams(location.search).get("lens"));
+        return Number.isFinite(raw) && raw > 0.1 && raw <= 1 ? raw : 0.4;
+      })();
+      const TILT0 = (() => {
+        const raw = Number(new URLSearchParams(location.search).get("tilt0"));
+        // 70 deg off vertical is the widest opening that stays composed: the terrain fills the
+        // top of the frame and the district is whole, where 62 opened nearly top-down and made
+        // the beat read as a map being zoomed. The tilt supply is therefore 24 deg, not 16.
+        return Number.isFinite(raw) && raw >= 50 && raw <= 70 ? raw : 70;
+      })();
       let beatReach = 0;
       const BEAT_AIM = { x: BEAT_TARGET.x, z: BEAT_TARGET.z };
       const beatPose = (p: number) => {
-        const e = smoother(Math.min(1, Math.max(0, p)));
-        const tilt = (62 + (46 - 62) * e) * (Math.PI / 180);
-        const fov = 50 + (25 - 50) * e;
+        const t = Math.min(1, Math.max(0, p));
+        const e = smoother(t);
+        const el = smoother(Math.min(1, t / LENS_SPAN));
+        const tilt = (TILT0 + (46 - TILT0) * e) * (Math.PI / 180);
+        const fov = 50 + (25 - 50) * el;
         const reach = beatReach * (2.4 + (1 - 2.4) * e);
         // The opening frame is composed on the district's built centroid; the aim
         // eases onto the ring and is dead centre by the plan pose, where the
