@@ -17,12 +17,21 @@ re-imported; the panel prints that solve beside these numbers.
 """
 import numpy as np
 
-ROTATION_DEG = -160.00
+ROTATION_DEG = -159.39
 FLIP_X = True
 FLIP_Z = False
-DX = -238.0
-DZ = -714.0
-SCALE = 1.0
+DX = 1005.0
+DZ = -482.5
+# Map units per instance metre. The instance tables are in metres; our map is in
+# SVG units of 1.18 m, so scale 1 in this frame draws their city 18 % too big —
+# which is the error Carter could see and could not reach, because the dial's
+# floor was 0.90. Two anchors agree on the value and are kept here:
+#   park circle   137.9 instance metres against 115.97 units -> 0.8410
+#   plate fit     closed-form similarity over the 28 drawn plates -> 0.8156
+# The plate value is the one taken: it is a four-parameter closed-form solve over
+# 16 credible correspondences, and it scores a smaller residual against the plates
+# (20.7 m median) than the park-only value does.
+SCALE = 0.8156
 
 _A = np.radians(ROTATION_DEG)
 _R = np.array([[np.cos(_A), -np.sin(_A)], [np.sin(_A), np.cos(_A)]])
