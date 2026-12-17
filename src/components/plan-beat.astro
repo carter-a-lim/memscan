@@ -2397,7 +2397,16 @@
         if (BEAT) startBeat();
         else draw();
         // Off the critical path: the mass is on screen and the beat is running by now.
-        for (const f of LATE_FILES) void loadOne(f);
+        // Each late file ends in `fit(); draw();`, and `draw()` only puts a camera back through
+        // `applyHold()`, which returns early unless a hold is on — and the establishing pose is not
+        // a hold. So the late `fit()` reframes the shot and nothing restores it until the next
+        // scroll. Put back whatever the beat is drawing at that moment; `fit()` stays for the
+        // non-beat path.
+        for (const f of LATE_FILES)
+          void loadOne(f).then(() => {
+            if (!BEAT || free.on) return;
+            drawQ(beatProgress());
+          });
       })();
 
       const resize = () => {
