@@ -183,11 +183,50 @@
       body.beat #street .st-contact { font-size: 11px; line-height: 1.45; max-width: 250px; margin: 0 auto; }
       body.beat #street .st-kicker { font-size: 10px; margin: 0 0 4px; }
       body.beat #street .st-seg { color: #7a4a05; }
+      /* Overlay calibration: a translucent reference image over the render, above the canvas
+         (z 1) and below every panel (z 3). No image is ever shipped: it arrives by drop or
+         picker as a blob URL and lives in memory for the session. */
+      #ovl { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
+      #ovl[hidden] { display: none; }
+      #ovl-img {
+        position: absolute; left: 50%; top: 50%; transform-origin: 50% 50%;
+        pointer-events: auto; cursor: grab; touch-action: none; user-select: none;
+        will-change: transform;
+      }
+      #ovl-img.dragging { cursor: grabbing; }
+      #ovl-panel {
+        position: absolute; right: 16px; bottom: 16px; pointer-events: auto;
+        display: grid; gap: 6px; padding: 10px 12px; min-width: 264px;
+        background: rgba(6, 8, 16, 0.82); border: 1px solid rgba(53, 224, 224, 0.28);
+        font: 500 10px/1.4 var(--font-mono, ui-monospace, monospace); letter-spacing: 0.06em;
+        color: #cfe6e8; text-transform: uppercase;
+      }
+      #ovl-panel .row { display: flex; align-items: center; gap: 8px; }
+      #ovl-panel input[type="range"] { flex: 1; accent-color: #35e0e0; }
+      #ovl-panel button {
+        font: inherit; text-transform: uppercase; letter-spacing: 0.08em; color: #05060f;
+        background: #35e0e0; border: 0; padding: 4px 8px; cursor: pointer;
+      }
+      #ovl-panel button.ghost { background: transparent; color: #35e0e0; border: 1px solid rgba(53, 224, 224, 0.4); }
+      #ovl-read { margin: 0; white-space: pre; font: inherit; color: #8fa6ad; text-transform: none; letter-spacing: 0.02em; }
+      #ovl-hint { color: #6d8188; text-transform: none; letter-spacing: 0.02em; }
+      #ovl-copied { color: #ffc24a; text-transform: none; letter-spacing: 0.02em; min-height: 12px; }
     </style>
   </head>
   <body>
     <div id="track" aria-hidden="true"></div>
     <div id="stage"></div>
+    <div id="ovl" hidden>
+      <img id="ovl-img" alt="reference overlay" hidden />
+      <div id="ovl-panel">
+        <div class="row"><span>overlay</span><button id="ovl-pick" type="button">load image</button><button id="ovl-copy" type="button" class="ghost">copy · C</button></div>
+        <div class="row"><span>opacity</span><input id="ovl-op" type="range" min="0" max="100" value="55" /><span id="ovl-op-val">55</span></div>
+        <pre id="ovl-read">drop a reference image</pre>
+        <div id="ovl-hint">drag move · wheel scale · shift+wheel or [ ] rotate · 0 reset · C copy · O hide</div>
+        <div id="ovl-copied"></div>
+        <input id="ovl-file" type="file" accept="image/*" hidden />
+      </div>
+    </div>
     <p id="hud">
       MEMSCAN — their ground · <b id="hud-loaded">loading…</b>
       <span class="dim" id="hud-bytes"></span><br />
@@ -489,6 +528,9 @@
       })();
 
       const camera = new THREE.PerspectiveCamera(FOV_DEG, stage.clientWidth / Math.max(1, stage.clientHeight), 1, 20000);
+      /** What the lens is actually pointed at, kept by every draw path so the overlay can read
+       * the pose in the pose sheet's own language rather than guess it from a ray. */
+      const poseAim = new THREE.Vector3(-1423, 0, 67);
 
       const light = LIGHT_NCZ
         ? new THREE.DirectionalLight(new THREE.Color(SUN_RGB.x, SUN_RGB.y, SUN_RGB.z), 3.1)
@@ -1250,6 +1292,7 @@
         if (!hold.on) return;
         camera.position.copy(hold.position);
         camera.lookAt(hold.target);
+        poseAim.copy(hold.target);
         camera.fov = hold.fov;
         camera.updateProjectionMatrix();
       };
@@ -1336,6 +1379,7 @@
         const roof = roofUnder(camera.position.x, camera.position.z);
         if (camera.position.y < roof + 1.5) camera.position.y = roof + 1.5;
         camera.lookAt(free.pivot);
+        poseAim.copy(free.pivot);
         camera.fov = free.fov;
         camera.updateProjectionMatrix();
       };
@@ -2430,6 +2474,7 @@
         camera.fov = fov;
         camera.position.set(ax + reach * 0.12, reach * Math.cos(tilt), az + reach * Math.sin(tilt));
         camera.lookAt(ax, 0, az);
+        poseAim.set(ax, 0, az);
         camera.updateProjectionMatrix();
         if (scene.fog) {
           scene.fog.near = reach * 1.2;
@@ -3617,6 +3662,7 @@
         camera.fov = fov;
         camera.position.set(pt.x, pt.y, pt.z);
         camera.lookAt(DESCENT.aim.x, DESCENT.aim.y, DESCENT.aim.z);
+        poseAim.copy(DESCENT.aim);
         camera.updateProjectionMatrix();
         const horiz = Math.hypot(pt.x - DESCENT.aim.x, pt.z - DESCENT.aim.z);
         const tiltDeg = (Math.atan2(horiz, pt.y - DESCENT.aim.y) * 180) / Math.PI;
@@ -3847,6 +3893,11 @@
         camera.fov = pose.fov;
         camera.updateProjectionMatrix();
         if (e < est.cullUntil) cullEstablishing(pose);
+        camera.quaternion.copy(pose.quat);
+        poseAim.copy(EST.target);
+        camera.fov = pose.fov;
+        camera.updateProjectionMatrix();
+        if (e < est.cullUntil) cullEstablishing(pose);
         else restoreMass();
         setCorridor(0);
         anchorStreet(0, 0);
@@ -3986,6 +4037,240 @@
         drawScroll();
       };
 
+      /**
+       * Overlay calibration: a reference image laid over the live render so a person can line it
+       * up by eye and hand back the numbers. Nothing about the image is ours: it arrives by drop
+       * or file picker as a blob URL, lives in memory for the session, is never fetched, written
+       * or committed, and the page is untouched when no overlay is asked for. It sits above the
+       * canvas and below every panel, and while it is up a drag moves the image rather than the
+       * camera — free look's keys, wheel and drag are unchanged whenever the image is not under
+       * the pointer.
+       */
+      const OVL_START = new URLSearchParams(location.search).get("overlay") === "1";
+      const ovlEl = document.getElementById("ovl") as HTMLDivElement;
+      const ovlImg = document.getElementById("ovl-img") as HTMLImageElement;
+      const ovlRead = document.getElementById("ovl-read") as HTMLElement;
+      const ovlOp = document.getElementById("ovl-op") as HTMLInputElement;
+      const ovlOpVal = document.getElementById("ovl-op-val") as HTMLElement;
+      const ovlFile = document.getElementById("ovl-file") as HTMLInputElement;
+      const ovlCopied = document.getElementById("ovl-copied") as HTMLElement;
+      const ovl = {
+        on: false,
+        has: false,
+        x: 0,
+        y: 0,
+        scale: 1,
+        rot: 0,
+        op: 0.55,
+        url: "",
+        drag: null as null | { x: number; y: number; ox: number; oy: number },
+        lastCopy: ""
+      };
+      const ovlFit = () => {
+        const nw = ovlImg.naturalWidth || 1;
+        const nh = ovlImg.naturalHeight || 1;
+        return Math.min(1, (Math.min(innerWidth, innerHeight) * 0.8) / Math.max(nw, nh));
+      };
+      const ovlApply = () => {
+        ovlImg.style.opacity = String(ovl.op);
+        ovlImg.style.transform =
+          `translate(-50%, -50%) translate(${ovl.x.toFixed(2)}px, ${ovl.y.toFixed(2)}px) ` +
+          `scale(${ovl.scale.toFixed(5)}) rotate(${ovl.rot.toFixed(3)}deg)`;
+      };
+      /**
+       * The camera, in the language the sheet states it: position and target, azimuth measured
+       * from +X toward +Z (the convention MEMS-40's pose.json uses, so 95.237 deg is this pose),
+       * elevation above the horizontal plane, reach, roll as `asin(right.y)`, and the lens.
+       */
+      const ovlPose = () => {
+        camera.updateMatrixWorld(true);
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+        const pos = camera.position;
+        const target = free.on ? free.pivot : poseAim;
+        const dx = pos.x - target.x;
+        const dy = pos.y - target.y;
+        const dz = pos.z - target.z;
+        const horiz = Math.hypot(dx, dz);
+        const r6 = (v: number) => +v.toFixed(6);
+        let az = (Math.atan2(dz, dx) * 180) / Math.PI;
+        if (az < 0) az += 360;
+        return {
+          position: [r6(pos.x), r6(pos.y), r6(pos.z)],
+          target: [r6(target.x), r6(target.y), r6(target.z)],
+          azimuth: r6(az),
+          elevation: r6((Math.atan2(dy, horiz) * 180) / Math.PI),
+          reach: r6(Math.hypot(dx, dy, dz)),
+          roll: r6((Math.asin(Math.max(-1, Math.min(1, right.y))) * 180) / Math.PI),
+          fov: r6(camera.fov)
+        };
+      };
+      const ovlJson = () =>
+        JSON.stringify({
+          pose: ovlPose(),
+          image: {
+            x: +ovl.x.toFixed(3),
+            y: +ovl.y.toFixed(3),
+            scale: +ovl.scale.toFixed(6),
+            rotation: +ovl.rot.toFixed(4),
+            opacity: +ovl.op.toFixed(3)
+          }
+        });
+      const ovlRefresh = () => {
+        const p = ovlPose();
+        ovlRead.textContent = [
+          `camera  x ${p.position[0].toFixed(2)}  y ${p.position[1].toFixed(2)}  z ${p.position[2].toFixed(2)}`,
+          `target  x ${p.target[0].toFixed(2)}  y ${p.target[1].toFixed(2)}  z ${p.target[2].toFixed(2)}`,
+          `az ${p.azimuth.toFixed(3)}  el ${p.elevation.toFixed(3)}  reach ${p.reach.toFixed(2)}`,
+          `roll ${p.roll.toFixed(3)}  fov ${p.fov.toFixed(2)}`,
+          `image   x ${ovl.x.toFixed(0)}  y ${ovl.y.toFixed(0)}  s ${ovl.scale.toFixed(3)}  r ${ovl.rot.toFixed(1)}  op ${ovl.op.toFixed(2)}`
+        ].join("\n");
+        return p;
+      };
+      const ovlShow = (v: boolean) => {
+        ovl.on = v;
+        ovlEl.hidden = !v;
+        if (v) ovlRefresh();
+      };
+      const ovlLoad = (file: File) => {
+        if (!file || !/^image\//.test(file.type)) return;
+        if (ovl.url) URL.revokeObjectURL(ovl.url);
+        ovl.url = URL.createObjectURL(file);
+        ovl.has = true;
+        ovlImg.hidden = false;
+        ovlImg.onload = () => {
+          ovl.scale = ovlFit();
+          ovl.x = 0;
+          ovl.y = 0;
+          ovl.rot = 0;
+          ovlApply();
+          ovlRefresh();
+        };
+        ovlImg.src = ovl.url;
+        ovlShow(true);
+      };
+      const ovlReset = () => {
+        ovl.x = 0;
+        ovl.y = 0;
+        ovl.rot = 0;
+        ovl.scale = ovlFit();
+        ovlApply();
+        ovlRefresh();
+      };
+      const ovlCopy = () => {
+        const json = ovlJson();
+        ovl.lastCopy = json;
+        console.log("[overlay] " + json);
+        try {
+          void navigator.clipboard?.writeText(json).catch(() => undefined);
+        } catch {
+          /* clipboard is a convenience; the console line is the record */
+        }
+        ovlCopied.textContent = "copied · " + json.slice(0, 56) + "…";
+      };
+      ovlImg.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        ovlImg.setPointerCapture(e.pointerId);
+        ovl.drag = { x: e.clientX, y: e.clientY, ox: ovl.x, oy: ovl.y };
+        ovlImg.classList.add("dragging");
+      });
+      ovlImg.addEventListener("pointermove", (e) => {
+        if (!ovl.drag) return;
+        ovl.x = ovl.drag.ox + (e.clientX - ovl.drag.x);
+        ovl.y = ovl.drag.oy + (e.clientY - ovl.drag.y);
+        ovlApply();
+      });
+      const ovlRelease = (e: PointerEvent) => {
+        if (!ovl.drag) return;
+        ovl.drag = null;
+        ovlImg.classList.remove("dragging");
+        try {
+          ovlImg.releasePointerCapture(e.pointerId);
+        } catch {
+          /* already released */
+        }
+        ovlRefresh();
+      };
+      ovlImg.addEventListener("pointerup", ovlRelease);
+      ovlImg.addEventListener("pointercancel", ovlRelease);
+      ovlImg.addEventListener(
+        "wheel",
+        (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.shiftKey) ovl.rot -= e.deltaY * 0.05;
+          else ovl.scale = Math.max(0.02, Math.min(20, ovl.scale * Math.exp(-e.deltaY * 0.0015)));
+          ovlApply();
+          ovlRefresh();
+        },
+        { passive: false }
+      );
+      ovlOp.addEventListener("input", () => {
+        ovl.op = Number(ovlOp.value) / 100;
+        ovlOpVal.textContent = ovlOp.value;
+        ovlApply();
+      });
+      document.getElementById("ovl-pick")!.addEventListener("click", () => ovlFile.click());
+      document.getElementById("ovl-copy")!.addEventListener("click", () => ovlCopy());
+      ovlFile.addEventListener("change", () => {
+        const f = ovlFile.files?.[0];
+        if (f) ovlLoad(f);
+      });
+      window.addEventListener("dragover", (e) => {
+        if (!e.dataTransfer?.types.includes("Files")) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      });
+      window.addEventListener("drop", (e) => {
+        const f = e.dataTransfer?.files?.[0];
+        if (!f) return;
+        e.preventDefault();
+        ovlLoad(f);
+      });
+      window.addEventListener("keydown", (e) => {
+        const el = e.target as HTMLElement | null;
+        if (el && /^(input|textarea|select)$/i.test(el.tagName)) return;
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.code === "KeyO") {
+          e.preventDefault();
+          ovlShow(!ovl.on);
+          return;
+        }
+        if (!ovl.on) return;
+        if (e.code === "BracketLeft") {
+          ovl.rot -= 1.5;
+          ovlApply();
+          ovlRefresh();
+        } else if (e.code === "BracketRight") {
+          ovl.rot += 1.5;
+          ovlApply();
+          ovlRefresh();
+        } else if (e.code === "Digit0") {
+          ovlReset();
+        } else if (e.code === "KeyC") {
+          ovlCopy();
+        }
+      });
+      setInterval(() => {
+        if (ovl.on) ovlRefresh();
+      }, 120);
+      (window as unknown as { __overlay?: unknown }).__overlay = {
+        get on() {
+          return ovl.on;
+        },
+        get has() {
+          return ovl.has;
+        },
+        get copy() {
+          return ovl.lastCopy;
+        },
+        state: () => ({ on: ovl.on, has: ovl.has, x: ovl.x, y: ovl.y, scale: ovl.scale, rot: ovl.rot, op: ovl.op }),
+        pose: ovlPose,
+        json: ovlJson,
+        show: ovlShow,
+        load: ovlLoad,
+        reset: ovlReset
+      };
+      if (OVL_START) ovlShow(true);
       const slider = document.getElementById("view") as HTMLInputElement;
       const sliderVal = document.getElementById("view-val")!;
       slider.addEventListener("input", () => {
