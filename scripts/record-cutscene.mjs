@@ -17,12 +17,14 @@
  *   --size      1440x900, which is the reference size
  *   --fps       60
  *   --limit     stop after N frames, for a smoke pass
+ *   --from/--to photograph one window of the film (frames still stepped from 1)
  *   --quick     the four stations and the four cuts only, as a short film
  *   --allow-gaps  mux even if frames failed (reported, never silently)
  *   --allow-software  accept a SwiftShader/llvmpipe renderer (never for evidence)
  *   --headless 0 to watch it                          headless by default
  */
 import { chromium } from "playwright";
+import { claim, luma, lumaLine, mode, provenance } from "./provenance.mjs";
 import { mkdir, writeFile, rm, rename, readdir } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -36,7 +38,13 @@ const argv = (() => {
   const list = process.argv.slice(2);
   for (let i = 0; i < list.length; i += 1) {
     const arg = list[i].replace(/^--/, "");
-    const [k, v] = arg.split("=");
+    // Keep everything after the FIRST "=", so a query string survives:
+    // --route=/cutscene?bare=1&outline=1. Splitting on every "=" turned that into
+    // "?bare", which silently dropped every flag after the first and is why a
+    // capture could be asked for outlines and come back without them.
+    const eq = arg.indexOf("=");
+    const k = eq === -1 ? arg : arg.slice(0, eq);
+    const v = eq === -1 ? undefined : arg.slice(eq + 1);
     if (v !== undefined) out[k] = v;
     else if (list[i + 1] && !list[i + 1].startsWith("--")) out[k] = list[++i];
     else out[k] = "1";
@@ -63,7 +71,13 @@ const CUTS = [493, 583, 1393, 1669];
 /** A quick pass: each station and each cut, with two frames either side to read the cut. */
 const QUICK = [...new Set([...STATIONS, ...CUTS.flatMap((c) => [c - 2, c - 1, c, c + 1, c + 2])])].sort((a, b) => a - b);
 
-const frames = quick ? QUICK : Array.from({ length: limit ?? 1824 }, (_, i) => i + 1);
+// --from/--to take a window out of the film: `shotAt` is total and stateless, so
+// frame 480 of a window is frame 480 of the film.
+const FROM = Math.max(1, Number(argv.from ?? 1));
+const TO = Math.min(1824, Number(argv.to ?? 1824));
+const frames = quick
+  ? QUICK
+  : Array.from({ length: Math.max(0, Math.min(limit ?? 1824, TO - FROM + 1)) }, (_, i) => i + FROM);
 const outAbs = join(root, out);
 const workDir = join(dirname(outAbs), ".frames");
 const tmpMp4 = join(dirname(outAbs), `${out.split(/[\\/]/).pop().replace(/\.mp4$/, "")}.tmp-${Date.now()}.mp4`);
@@ -185,6 +199,9 @@ const t0 = Date.now();
 run(`${ff}/ffmpeg.exe`, [
   "-v", "error", "-y",
   ...(quick ? [] : ["-framerate", String(FPS)]),
+  // A window does not start at frame 1, and image2 will happily look for a file
+  // that cannot exist rather than say so.
+  ...(frames.length ? ["-start_number", String(frames[0])] : []),
   "-i", pattern,
   "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "medium",
   "-r", String(FPS),
@@ -219,12 +236,33 @@ if (!framesOk || !sizeOk || !secondsOk) {
   process.exit(1);
 }
 
+// The commit this window was drawn from, written beside it before anything is
+// reported: a capture is deliverable only if its sidecar names the commit and
+// that commit is the head being described.
 await rename(tmpMp4, outAbs);
 await rm(workDir, { recursive: true, force: true });
+
+const prov = provenance();
+const lum = luma(outAbs, { stride: 5 });
+const claimed = claim(outAbs, prov, {
+  tier: "master",
+  evidence: true,
+  mode: mode(route),
+  route,
+  size: `${W}x${H}`,
+  frames: { from: frames[0] ?? 1, to: frames[frames.length - 1] ?? 1, drawn: got.frames },
+  seconds: got.seconds,
+  telemetry: jsonl,
+  luma: lum
+}, { strict: argv.strict === "1" });
 
 const bandAt = (f) => rows.find((r) => r.i === f);
 console.log(`\nfilm    ${out}  accepted: ${got.frames} frames at ${got.fps}, ${got.seconds} s, ${got.width}x${got.height}`);
 console.log(`sidecar ${jsonl}  (${rows.length} row(s))`);
+console.log(`commit  ${prov.short}${prov.dirty ? " (dirty worktree)" : " (clean worktree)"}`);
+console.log(lumaLine(lum));
+if (claimed.stale) console.log(`STALE   replaced a capture written from ${String(claimed.before?.commit).slice(0, 8)}`);
+console.log(`capture ${claimed.sidecar}`);
 if (quick) {
   console.log(`        this is a QUICK pass: stations ${STATIONS.join(", ")} and cuts ${CUTS.join(", ")}, ${frames.length} of 1824 frames. It is not the film.`);
 }

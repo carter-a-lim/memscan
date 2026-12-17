@@ -55,7 +55,20 @@ export interface CutStats {
   pose: () => string;
   calls: () => number;
   fps: () => number;
-  telemetry: () => { i: number; t: number; band: string; pose: string; pos: number[]; rot: number[]; fov: number; cut: boolean };
+  telemetry: () => {
+    i: number;
+    t: number;
+    band: string;
+    pose: string;
+    pos: number[];
+    rot: number[];
+    fov: number;
+    cut: boolean;
+    /** The film's own look point and body, in cutscene metres — what the camera
+     * was pointed at, which a euler triple cannot tell you unambiguously. */
+    look: number[];
+    body: number[];
+  };
   scrollTo: (vh: number) => void;
   land: () => void;
 }
@@ -84,7 +97,7 @@ interface LiveFrame {
 
 const frameState = live as unknown as LiveFrame;
 
-const blank = { i: 0, t: 0, band: "lead", pose: "hide", pos: [0, 0, 0], rot: [0, 0, 0], fov: 50, cut: false };
+const blank = { i: 0, t: 0, band: "lead", pose: "hide", pos: [0, 0, 0], rot: [0, 0, 0], fov: 50, cut: false, look: [0, 0, 0], body: [0, 0, 0] };
 
 export const stats: CutStats = {
   ready: false,
@@ -278,7 +291,9 @@ export function Drive(): null {
       pos: [camera.position.x, camera.position.y, camera.position.z].map((n) => Math.round(n * 1000) / 1000),
       rot: [camera.rotation.x, camera.rotation.y, camera.rotation.z].map((n) => Math.round(n * 10000) / 10000),
       fov: Math.round(camera.fov * 100) / 100,
-      cut: shot.cut
+      cut: shot.cut,
+      look: shot.look.map((n) => Math.round(n * 1000) / 1000),
+      body: shot.body.map((n) => Math.round(n * 1000) / 1000)
     };
     // The count is taken after the post pass, in its own frame (priority 2),
     // because the post pass is the last thing that draws: reading here counts

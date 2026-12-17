@@ -1,0 +1,976 @@
+---
+/**
+ * /trace — his map, in our units.
+ *
+ * The base layer is Night City Navigator's own network as Carter's export of it
+ * draws it: roads by class, the park and the bay as fills, district boundaries as
+ * dashes, north up. `scripts/ncn-map-export.py` registers that export to the API's
+ * lat/lon and writes the whole thing in site units to `public/trace/ncn-map.json`,
+ * which is fetched at runtime and polled — so a re-run lands here without a rebuild.
+ *
+ * Two local-only inputs, both git-ignored and never built: his SVG export
+ * (`ref/ncn-map.svg`) and his anime frame (`ref/city-plan-target.jpg`). The map
+ * layer is a derivative of ODbL data kept locally; it is not committed and a
+ * production build does not ship it, which the page says out loud when it is missing.
+ */
+import Base from "../layouts/Base.astro";
+
+const dev = import.meta.env.DEV;
+let base = "";
+if (dev) {
+  try {
+    const { readFile } = await import("node:fs/promises");
+    const buf = await readFile(new URL("../../ref/city-plan-target.jpg", import.meta.url));
+    base = `data:image/jpeg;base64,${buf.toString("base64")}`;
+  } catch {
+    base = "";
+  }
+}
+---
+
+<Base title="MEMSCAN — trace" description="Night City Navigator's district in site units, with blocks as the complement of its roads.">
+  <main class="trace">
+    <header class="trace-head">
+      <h1>TRACE — HIS MAP, OUR UNITS</h1>
+      <p>
+        Streets, park and blocks from the city map Carter pointed at, drawn north up in the same units the district is
+        built in. Blocks are the complement of the roads: every enclosed gap becomes one block with its own
+        orientation. Wheel to zoom, drag to pan, double-click to reset.
+      </p>
+      <p class="trace-note-slot" id="build-note" hidden></p>
+    </header>
+
+    <div class="trace-controls">
+      <nav class="trace-layers" aria-label="Layers">
+        <label><input type="checkbox" data-layer="roads" checked /> Roads</label>
+        <label><input type="checkbox" data-layer="blocks" checked /> Blocks</label>
+        <label><input type="checkbox" data-layer="buildings" checked /> Buildings</label>
+        <label><input type="checkbox" data-layer="decoded" checked /> Decoded</label>
+        <label><input type="checkbox" data-layer="lots" /> Lots</label>
+        <label><input type="checkbox" data-layer="districts" checked /> Districts</label>
+        <label><input type="checkbox" data-layer="traced" /> Traced frame table</label>
+        <label><input type="checkbox" data-layer="frame" /> Anime frame</label>
+      </nav>
+      <div class="trace-live">
+        <span id="status" class="trace-status" role="status" aria-live="polite">reading the map…</span>
+        <button id="refresh" type="button">refresh</button>
+      </div>
+    </div>
+
+    <dl class="trace-reg" id="reg">
+      <div><dt>metres per unit</dt><dd id="reg-mpu">—</dd></div>
+      <div><dt>rotation</dt><dd id="reg-rot">—</dd></div>
+      <div><dt>residual, roads</dt><dd id="reg-roads">—</dd></div>
+      <div><dt>residual, park boundary</dt><dd id="reg-park">—</dd></div>
+      <div><dt>residual, Night Ring</dt><dd id="reg-ring">—</dd></div>
+      <div><dt>extent</dt><dd id="reg-extent">—</dd></div>
+      <div><dt>blocks</dt><dd id="reg-blocks">—</dd></div>
+      <div><dt>road : block</dt><dd id="reg-ratio">—</dd></div>
+    </dl>
+
+    <section class="trace-fit" id="fitpanel" hidden>
+      <h2>FIT THE DECODED LAYER</h2>
+      <p class="trace-fit-note">
+        Solved is the transform the parcel table is built with. Carter's dial stays here,
+        selectable and unmodified, because it is what he judged by eye.
+      </p>
+      <p class="trace-fit-note">
+        The dials move the Decoded layer only, live, with no reload. Rotation turns the layer about the map
+        origin; dx is metres east and dz metres south. Road overlap is the share of decoded building
+        footprint that lands on a road, weighted by footprint area: lower is better, and it will never reach
+        zero because their tables stack several boxes inside one building.
+      </p>
+      <p class="trace-fit-note">
+        The Decoded layer is every instance box that lands inside this map, drawn in their own frame:
+        their metres, each box's own yaw, and the placement carried as data beside them.
+        Each preset places those boxes once, so the switch changes the whole placement and nothing is
+        clipped on the way in. The ring around the park is what an earlier clipped excerpt lost, so every
+        preset counts it: 200, 400 and 600 m from the park centre, over the boxes that preset places.
+      </p>
+      <div class="trace-fit-ab">
+        <button id="fit-ab-dial" type="button" aria-pressed="true">Carter's own</button>
+        <button id="fit-ab-solved" type="button" aria-pressed="false">Plate fit</button>
+      </div>
+      <p class="trace-fit-ab-read" id="fit-ab-read">reading the two transforms...</p>
+      <div class="trace-fit-grid">
+        <label for="fit-rot">rotation</label>
+        <input id="fit-rot" type="range" min="-180" max="180" step="0.05" value="0" aria-label="rotation, degrees" />
+        <input id="fit-rot-num" class="trace-fit-num" type="number" min="-180" max="180" step="0.05" value="0" aria-label="rotation in degrees, typed" />
+        <label for="fit-dx">dx</label>
+        <input id="fit-dx" type="range" min="-3000" max="3000" step="1" value="0" aria-label="east offset, metres" />
+        <input id="fit-dx-num" class="trace-fit-num" type="number" min="-3000" max="3000" step="1" value="0" aria-label="east offset in metres, typed" />
+        <label for="fit-dz">dz</label>
+        <input id="fit-dz" type="range" min="-3000" max="3000" step="1" value="0" aria-label="south offset, metres" />
+        <input id="fit-dz-num" class="trace-fit-num" type="number" min="-3000" max="3000" step="1" value="0" aria-label="south offset in metres, typed" />
+        <label for="fit-scale">scale</label>
+        <input id="fit-scale" type="range" min="0.75" max="1.1" step="0.0001" value="1" aria-label="scale" />
+        <input id="fit-scale-num" class="trace-fit-num" type="number" min="0.75" max="1.1" step="0.0001" value="1" aria-label="scale, typed" />
+        <span class="trace-fit-mirror">mirror</span>
+        <span class="trace-fit-flips">
+          <label><input id="fit-flipx" type="checkbox" /> flip X</label>
+          <label><input id="fit-flipz" type="checkbox" /> flip Z</label>
+        </span>
+        <span></span>
+      </div>
+      <p class="trace-fit-live">road overlap <strong id="fit-overlap">reading...</strong></p>
+      <div class="trace-fit-values">
+        <code id="fit-line">&#123;"rotation_deg": 0, "dx_m": 0, "dz_m": 0&#125;</code>
+        <button id="fit-copy" type="button">copy</button>
+        <button id="fit-reset" type="button">reset to solved</button>
+      </div>
+      <p class="trace-fit-solved" id="fit-solved">-</p>
+    </section>
+
+    <p class="trace-credit">
+      Street and park geometry: © OpenStreetMap contributors, ODbL (see the
+      <a href="https://opendatacommons.org/licenses/odbl/1-0/" rel="license noopener">licence</a>),
+      read through <a href="https://nightcitynavigator.com/" rel="noopener">Night City Navigator</a>.
+      The blocks and the traced table are ours; they are not their data.
+    </p>
+
+    <figure class="trace-stage" id="stage" data-base={base}>
+      <div class="trace-frame" id="frame">
+        <svg class="trace-svg" id="lines" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
+      </div>
+      <div class="trace-readout" id="readout" hidden></div>
+    </figure>
+  </main>
+
+  <script>
+    const MAP = "/trace/ncn-map.json";
+    const LOTS = "/trace/ncn-lots.json";
+    const BUILDINGS = "/trace/ncn-buildings.json";
+    const DECODED = "/trace/ncz-decoded.json";
+    const TRACED = "/trace/district-parcels.json";
+    const POLL_MS = 2000;
+    const stage = document.getElementById("stage");
+    const frame = document.getElementById("frame");
+    const svg = document.getElementById("lines");
+    const statusEl = document.getElementById("status");
+    const readout = document.getElementById("readout");
+    const noteEl = document.getElementById("build-note");
+    const FRAME_SRC = stage.dataset.base ?? "";
+
+    /** His export's classes, measured: casing colour, fill colour, widths in metres. */
+    /**
+     * His export's classes, measured: casing colour, fill colour, and the width of
+     * the fill in metres. The casing is what his map draws behind the fill; locals
+     * carry none, so the mesh reads as fine as his export does at default zoom.
+     */
+    const CLASS = {
+      motorway: { casing: "#DC2A67", fill: "#E892A2", w: 20.8 },
+      motorway_link: { casing: "#DC2A67", fill: "#E892A2", w: 15.3 },
+      trunk: { casing: "#C84E2F", fill: "#F9B29C", w: 20.8 },
+      trunk_link: { casing: "#C84E2F", fill: "#F9B29C", w: 15.3 },
+      primary: { casing: "#A06B00", fill: "#FCD6A4", w: 20.8 },
+      primary_link: { casing: "#A06B00", fill: "#FCD6A4", w: 15.3 },
+      secondary: { casing: "#707D05", fill: "#F7FABF", w: 20.8 },
+      secondary_link: { casing: "#707D05", fill: "#F7FABF", w: 15.3 },
+      tertiary: { casing: "#8F8F8F", fill: "#FFFFFF", w: 21.3 },
+      tertiary_link: { casing: "#8F8F8F", fill: "#FFFFFF", w: 15.3 },
+      unclassified: { casing: null, fill: "#F2F2F2", w: 14.5 },
+      residential: { casing: null, fill: "#EDEDED", w: 11.6 },
+      living_street: { casing: null, fill: "#EDEDED", w: 11.6 },
+      pedestrian: { casing: null, fill: "#E6E6E6", w: 9.0 },
+      service: { casing: null, fill: "#E6E6E6", w: 8.5 }
+    };
+    const ORDER = ["service", "residential", "living_street", "pedestrian", "unclassified", "tertiary", "tertiary_link", "secondary", "secondary_link", "primary", "primary_link", "trunk", "trunk_link", "motorway", "motorway_link"];
+
+    const view = { s: 1, x: 0, y: 0 };
+    const applyView = () => {
+      frame.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
+    };
+    const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    stage.addEventListener("wheel", (e) => {
+      if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaY) < 1) return;
+      e.preventDefault();
+      const r = stage.getBoundingClientRect();
+      const px = e.clientX - r.left;
+      const py = e.clientY - r.top;
+      const next = clamp(view.s * Math.exp(-e.deltaY * 0.0015), 0.5, 24);
+      view.x = px - ((px - view.x) * next) / view.s;
+      view.y = py - ((py - view.y) * next) / view.s;
+      view.s = next;
+      applyView();
+    }, { passive: false });
+
+    let drag = null;
+    stage.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      drag = { x: e.clientX - view.x, y: e.clientY - view.y };
+      stage.setPointerCapture(e.pointerId);
+      stage.classList.add("dragging");
+    });
+    stage.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      view.x = e.clientX - drag.x;
+      view.y = e.clientY - drag.y;
+      applyView();
+    });
+    const endDrag = () => {
+      drag = null;
+      stage.classList.remove("dragging");
+    };
+    stage.addEventListener("pointerup", endDrag);
+    stage.addEventListener("pointercancel", endDrag);
+    stage.addEventListener("dblclick", () => {
+      view.s = 1;
+      view.x = 0;
+      view.y = 0;
+      applyView();
+    });
+
+    const path = (pts, close) => `M ${pts.map(([x, z]) => `${x.toFixed(1)} ${z.toFixed(1)}`).join(" L ")}${close ? " Z" : ""}`;
+    const m2u = (m) => m / 1.18;
+
+    let stamp = "";
+    let reg = null;
+
+    const setReg = (r, doc) => {
+      const res = r.residual_m;
+      document.getElementById("reg-mpu").textContent = `${r.metres_per_unit} m`;
+      document.getElementById("reg-rot").textContent = `${r.rotation_deg.toFixed(2)}° (${r.north_up ? "north up" : "rotated"})`;
+      document.getElementById("reg-roads").textContent = `${res.roads.median.toFixed(2)} m median · ${res.roads.p90.toFixed(2)} m p90`;
+      document.getElementById("reg-park").textContent = `${res.park.median.toFixed(2)} m median`;
+      document.getElementById("reg-ring").textContent = `${res.night_ring.median.toFixed(2)} m median`;
+      const [x0, z0, x1, z1] = doc.extent;
+      document.getElementById("reg-extent").textContent =
+        `${((x1 - x0) * r.metres_per_unit).toFixed(0)} × ${((z1 - z0) * r.metres_per_unit).toFixed(0)} m`;
+      document.getElementById("reg-blocks").textContent = `${doc.blocks.length} · median ${(doc.blocks.map(b => b.area).sort((a, b) => a - b)[doc.blocks.length >> 1] / 1e4).toFixed(1)} ha`;
+      const ratio = doc.ratio ?? 0;
+      document.getElementById("reg-ratio").textContent = ratio ? ratio.toFixed(3) : "—";
+    };
+
+    const render = (doc) => {
+      const [x0, z0, x1, z1] = doc.extent;
+      svg.setAttribute("viewBox", `${x0} ${z0} ${x1 - x0} ${z1 - z0}`);
+      svg.style.aspectRatio = `${(x1 - x0).toFixed(1)} / ${(z1 - z0).toFixed(1)}`;
+      const layers = [];
+      // Land under everything, as his export has: without it the ground the cells do
+      // not reach reads as a black stripe hugging every road.
+      layers.push(`<g class="layer-land"><rect x="${x0}" y="${z0}" width="${x1 - x0}" height="${z1 - z0}" fill="#111A2C"/></g>`);
+
+      const blocks = doc.blocks
+        .map((b) => `<path data-id="${b.id}" data-area="${b.area}" data-ry="${b.ry}" data-w="${b.w}" data-d="${b.d}" fill-rule="evenodd" d="${path(b.poly, true)}"/>`)
+        .join("");
+      // The cells are cut from a raster of the same roads, so their edge sits a few
+      // metres inside the drawn casing. Stroking each cell with its own fill closes
+      // that sliver; a contrasting stroke would read as a second outline per road.
+      layers.push(`<g class="layer-blocks" fill="#1A1F3C" fill-opacity="0.92" stroke="#1A1F3C" stroke-opacity="0.92" stroke-width="${m2u(10)}" stroke-linejoin="round">${blocks}</g>`);
+
+      const water = doc.areas.filter((a) => a.k === "water").map((a) => path(a.p, true)).join(" ");
+      const green = doc.areas.filter((a) => a.k !== "water").map((a) => path(a.p, true)).join(" ");
+      // His export draws the bay as one path with the land knocked out of it, so the
+      // subpaths have to stay together under even-odd: split into separate polygons
+      // the outer ring floods the city and the knockouts paint over the cells.
+      layers.push(`<g class="layer-water"><path d="${water}" fill="#173244" fill-opacity="0.9" fill-rule="evenodd"/></g>`);
+      layers.push(`<g class="layer-green"><path d="${green}" fill="#1B3B2A" fill-opacity="0.95" fill-rule="evenodd"/></g>`);
+
+      const byClass = new Map();
+      for (const r of doc.roads) {
+        if (!CLASS[r.k]) continue;
+        if (!byClass.has(r.k)) byClass.set(r.k, []);
+        byClass.get(r.k).push(path(r.p, false));
+      }
+      // Casing and fill stay concentric, and every casing is laid under every fill:
+      // a casing drawn after a neighbouring fill leaves a dark line inside that road,
+      // which reads as a doubled outline wherever two ways overlap.
+      const casingPaths = [];
+      const fillPaths = [];
+      for (const k of ORDER) {
+        if (!byClass.has(k)) continue;
+        const c = CLASS[k];
+        const d = byClass.get(k).join(" ");
+        if (c.casing) casingPaths.push(`<path d="${d}" fill="none" stroke="${c.casing}" stroke-width="${m2u(c.w + 4)}" stroke-linecap="butt" stroke-linejoin="round"/>`);
+        fillPaths.push(`<path d="${d}" fill="none" stroke="${c.fill}" stroke-width="${m2u(c.w + 2.2)}" stroke-linecap="butt" stroke-linejoin="round"/>`);
+      }
+      const roads = casingPaths.join("") + fillPaths.join("");
+      layers.push(`<g class="layer-roads">${roads}</g>`);
+
+      const districts = doc.districts.map((d) => `<path d="${path(d.p, false)}"/>`).join("");
+      layers.push(`<g class="layer-districts" fill="none" stroke="#B9A8E0" stroke-width="${m2u(1.8)}" stroke-dasharray="${m2u(30)} ${m2u(20)}" stroke-opacity="0.75">${districts}</g>`);
+
+      layers.push(`<g class="layer-buildings"></g>`);
+      layers.push(`<g class="layer-decoded"></g>`);
+      layers.push(`<g class="layer-lots"></g>`);
+
+      if (doc.traced) {
+        layers.push(`<g class="layer-traced" fill="none" stroke="#35E0E0" stroke-width="${m2u(4)}" stroke-opacity="0.95"></g>`);
+      }
+      layers.push(`<g class="layer-frame"></g>`);
+
+      svg.innerHTML = layers.join("");
+      for (const box of document.querySelectorAll("[data-layer]")) {
+        const group = svg.querySelector(`.layer-${box.dataset.layer}`);
+        if (group) group.style.display = box.checked ? "" : "none";
+      }
+      stamp = doc.generated ?? "";
+      const when = doc.generated ? new Date(doc.generated) : null;
+      const clock = when && !Number.isNaN(when.getTime())
+        ? when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+        : "—";
+      statusEl.textContent = `${doc.roads.length} road ways · ${doc.blocks.length} blocks · updated ${clock}`;
+      statusEl.dataset.error = "";
+    };
+
+    /** The buildings his map draws: one outline per footprint, no fill. */
+    const drawBuildings = () => {
+      const g = svg.querySelector(".layer-buildings");
+      if (!g) return;
+      fetch(`${BUILDINGS}?t=${Date.now()}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((tab) => {
+          if (!tab?.buildings) return;
+          g.innerHTML = tab.buildings
+            .map((b) => {
+              const d = b.poly.map(([x, z], i) => `${i ? "L" : "M"} ${x.toFixed(1)} ${z.toFixed(1)}`).join(" ");
+              return `<path data-area="${Math.round(b.area_m2)}" data-w="${b.w.toFixed(0)}" data-d="${b.d.toFixed(0)}" d="${d} Z" fill="#FFF4DC" fill-opacity="0.16" stroke="#FFF4DC" stroke-opacity="0.95" stroke-width="${m2u(2.6)}"/>`;
+            })
+            .join("");
+          buildingsCount = tab.buildings.length;
+          const box = document.querySelector('[data-layer="buildings"]');
+          if (box) g.style.display = box.checked ? "" : "none";
+          stampBuildings(tab.generated);
+        })
+        .catch(() => {});
+    };
+
+    /** Their fabric, decoded: one rectangle per instance, shaded by height. */
+    const drawDecoded = () => {
+      const g = svg.querySelector(".layer-decoded");
+      if (!g) return;
+      fetch(`${DECODED}?t=${Date.now()}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((tab) => {
+          if (!tab?.instances) return;
+          decodedTab = tab;
+          const scope = scopeRows(tab);
+          const drawn = scope.rows;
+          drawnCount = drawn.length;
+          scopeLabel = scope.label;
+          scopeTotal = tab.instances.length;
+          const outline = (tab.district_outline || [])
+            .map(([a2, b2]) => `M ${a2[0].toFixed(1)} ${a2[1].toFixed(1)} L ${b2[0].toFixed(1)} ${b2[1].toFixed(1)}`)
+            .join(" ");
+          g.innerHTML = drawn
+            .map((b) => {
+              const a = (b[5] * Math.PI) / 180;
+              const ca = Math.cos(a), sa = Math.sin(a);
+              const hw = b[2] / 2, hd = b[3] / 2;
+              const pts = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]]
+                .map(([px, pz]) => `${(b[0] + px * ca - pz * sa).toFixed(1)} ${(b[1] + px * sa + pz * ca).toFixed(1)}`)
+                .join(" L ");
+              const t = Math.min(1, b[4] / 200);
+              const fill = t > 0.5 ? "#FF2A5A" : t > 0.22 ? "#FFC24A" : "#7FB2FF";
+              return `<path d="M ${pts} Z" fill="${fill}" fill-opacity="${(0.16 + 0.45 * t).toFixed(2)}" stroke="none"/>`;
+            })
+            .join("")
+            + (outline
+              ? ` <path d="${outline}" fill="none" stroke="#35E0E0" stroke-width="1.6" stroke-dasharray="7 6" stroke-opacity="0.9" vector-effect="non-scaling-stroke"/>`
+              : "");
+          decodedCount = tab.count ?? tab.instances.length;
+          decodedCells = tab.cells ?? 0;
+          const box = document.querySelector('[data-layer="decoded"]');
+          if (box) g.style.display = box.checked ? "" : "none";
+          applyFit();
+          statusEl.textContent = `${latestDoc?.roads.length ?? 0} road ways, ${latestDoc?.blocks.length ?? 0} blocks, ` + `${buildingsCount} drawn footprints, ${drawnCount.toLocaleString()} decoded boxes drawn of ${scopeTotal.toLocaleString()} (${scopeLabel})`;
+        })
+        .catch(() => {});
+    };
+
+    let drawnCount = 0;
+    let scopeLabel = "";
+    let scopeTotal = 0;
+
+    /**
+     * The plan camera's own ground envelope: three authored poses from the path,
+     * fov 50 vertical, the frustum's four corner rays projected onto y = 0, at
+     * 16:9 and 21:9, grown 400 m. Poses match scripts/plan-pose-gate.mjs's report
+     * (r 1270 / 1054 / 793, tilt 46 off vertical, aim [0, 0, -900]).
+     */
+    const ENVELOPE_POSES = [[163.3, 882.2, -1.2], [135.6, 732.2, -154.0], [225.6, 550.9, -376.1]];
+    const ENVELOPE_AIM = [0, 0, -900];
+    const ENVELOPE_FOV = (50 * Math.PI) / 180;
+    const ENVELOPE_GROW = 400 / 1.18;
+
+    const envelopeQuads = () => {
+      const quads = [];
+      const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+      const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      const unit = (a) => { const n = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / n, a[1] / n, a[2] / n]; };
+      for (const pos of ENVELOPE_POSES) {
+        const fwd = unit(sub(ENVELOPE_AIM, pos));
+        const right = unit(cross(fwd, [0, 1, 0]));
+        const up = cross(right, fwd);
+        const ty = Math.tan(ENVELOPE_FOV / 2);
+        for (const aspect of [16 / 9, 21 / 9]) {
+          const tx = ty * aspect;
+          const quad = [];
+          for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+            const d = [0, 1, 2].map((i) => fwd[i] + sx * tx * right[i] + sy * ty * up[i]);
+            const k = -pos[1] / d[1];
+            quad.push([pos[0] + k * d[0], pos[2] + k * d[2]]);
+          }
+          const cx = quad.reduce((a, p) => a + p[0], 0) / 4;
+          const cz = quad.reduce((a, p) => a + p[1], 0) / 4;
+          quads.push(quad.map(([x, z]) => {
+            const vx = x - cx, vz = z - cz;
+            const n = Math.hypot(vx, vz) || 1;
+            return [x + (vx / n) * ENVELOPE_GROW, z + (vz / n) * ENVELOPE_GROW];
+          }));
+        }
+      }
+      return quads;
+    };
+
+    /** Site units back to the instance frame this layer was decoded in, on the pipeline's constants. */
+    const toInstance = ([px, pz]) => {
+      const st = PRESETS.dial;
+      const a = (st.rot * Math.PI) / 180;
+      const u = (px - st.dx) / st.fx / st.s;
+      const v = (pz - st.dz) / st.fz / st.s;
+      return [u * Math.cos(a) + v * Math.sin(a), -u * Math.sin(a) + v * Math.cos(a)];
+    };
+
+    // Built on first use: `toInstance` reads PRESETS, which this script declares further down.
+    let envelopeScope = null;
+    const envelopeOf = () => {
+      if (!envelopeScope) envelopeScope = envelopeQuads().map((q) => q.map(toInstance));
+      return envelopeScope;
+    };
+
+    const inPoly = (poly, x, z) => {
+      let area = 0;
+      for (let i = 0; i < poly.length; i += 1) {
+        const [x1, z1] = poly[i];
+        const [x2, z2] = poly[(i + 1) % poly.length];
+        area += x1 * z2 - x2 * z1;
+      }
+      const sign = area > 0 ? 1 : -1;
+      for (let i = 0; i < poly.length; i += 1) {
+        const [x1, z1] = poly[i];
+        const [x2, z2] = poly[(i + 1) % poly.length];
+        if (((x2 - x1) * (z - z1) - (z2 - z1) * (x - x1)) * sign < 0) return false;
+      }
+      return true;
+    };
+
+    /**
+     * What reaches the map by default: everything inside the camera's envelope,
+     * plus City Center, since the district alone covers 29 % of the plan frame.
+     * `?district=all` draws the whole payload; a district name draws that one.
+     */
+    const scopeRows = (tab) => {
+      const asked = new URLSearchParams(location.search).get("district") || "envelope";
+      const names = tab.districts || [];
+      if (asked === "all") return { rows: tab.instances, label: "every district" };
+      const at = names.indexOf(asked);
+      if (at >= 0) return { rows: tab.instances.filter((row) => row[6] === at), label: asked.replace(/_/g, " ") };
+      const cc = names.indexOf("city_center");
+      const rows = tab.instances.filter((row) => row[6] === cc || envelopeOf().some((q) => inPoly(q, row[0], row[1])));
+      return { rows, label: "camera envelope + city center" };
+    };
+    let decodedCount = 0;
+    let decodedCells = 0;
+
+    let buildingsCount = 0;
+    const stampBuildings = (generated) => {
+      const clock = generated ? new Date(generated).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "�";
+      statusEl.textContent = `${latestDoc?.roads.length ?? 0} road ways � ${latestDoc?.blocks.length ?? 0} blocks � ${buildingsCount} drawn footprints � ${decodedCount} decoded boxes`;
+    };
+
+    /** Lots: one rectangle per lot, at the block's own angle, coloured by height. */
+    const drawLots = (extent) => {
+      const g = svg.querySelector(".layer-lots");
+      if (!g) return;
+      fetch(`${LOTS}?t=${Date.now()}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((tab) => {
+          if (!tab?.lots) return;
+          const hi = 470;
+          const body = tab.lots
+            .map((l) => {
+              const a = (l.ry * Math.PI) / 180;
+              const c = Math.cos(a);
+              const si = Math.sin(a);
+              const hw = l.w / 2;
+              const hd = l.d / 2;
+              const pts = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]]
+                .map(([px, pz]) => `${(l.c[0] + px * c - pz * si).toFixed(1)} ${(l.c[1] + px * si + pz * c).toFixed(1)}`)
+                .join(" L ");
+              const t = Math.min(1, l.height / hi);
+              const fill = t > 0.55 ? "#FF2A5A" : t > 0.28 ? "#FFC24A" : "#35E0E0";
+              return `<path data-heights="${Math.round(l.height)}" data-area="${Math.round(l.area)}" data-name="${l.name ?? ""}" d="M ${pts} Z" fill="${fill}" fill-opacity="${(0.18 + 0.5 * t).toFixed(2)}" stroke="${fill}" stroke-opacity="0.7" stroke-width="${m2u(1.2)}"/>`;
+            })
+            .join("");
+          g.innerHTML = body;
+          lotsCount = tab.lots.length;
+          const box = document.querySelector('[data-layer="lots"]');
+          if (box) g.style.display = box.checked ? "" : "none";
+          const clock = new Date(tab.generated).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+          statusEl.textContent = `${latestDoc?.roads.length ?? 0} road ways � ${latestDoc?.blocks.length ?? 0} blocks � ${buildingsCount || lotsCount} ${buildingsCount ? "drawn footprints" : "lots"} � updated ${clock}`;
+        })
+        .catch(() => {});
+    };
+
+    let lotsCount = 0;
+
+    /** The old frame-derived table, drawn where the fit puts it, and the still under it. */
+    const drawTraced = (doc) => {
+      const g = svg.querySelector(".layer-traced");
+      const f = svg.querySelector(".layer-frame");
+      if (!g || !f || !doc?.traced) return;
+      g.innerHTML = "";
+      f.innerHTML = "";
+      const { rot_deg: rd, tx, tz } = doc.traced;
+      const th = (rd * Math.PI) / 180;
+      const t = `translate(${tx.toFixed(1)} ${tz.toFixed(1)}) rotate(${rd.toFixed(3)})`;
+      fetch(`${TRACED}?t=${Date.now()}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((tab) => {
+          if (!tab) return;
+          g.setAttribute("transform", t);
+          const body = (tab.parcels ?? [])
+            .map((p) => {
+              const pts = (Array.isArray(p.pts) && p.pts.length > 2 ? p.pts : []).map(([x, z]) => `${x.toFixed(1)} ${z.toFixed(1)}`).join(" L ");
+              return pts ? `<path d="M ${pts} Z" data-id="${p.id}" data-area="${Math.round(p.area)}" data-height="${Math.round(p.height ?? 0)}"/>` : "";
+            })
+            .join("");
+          g.innerHTML = body;
+          if (FRAME_SRC && tab.frame) {
+            const fr = tab.frame;
+            const k = fr.k;
+            const sq = fr.squash;
+            const wx = -fr.cx / k + fr.x0;
+            const wz = -fr.cy / (k * sq) + fr.z0;
+            f.setAttribute("transform", t);
+            f.innerHTML = `<image href="${FRAME_SRC}" x="${wx.toFixed(1)}" y="${wz.toFixed(1)}" width="${(fr.w / k).toFixed(1)}" height="${(fr.h / (k * sq)).toFixed(1)}" opacity="0.55"/>`;
+          }
+        })
+        .catch(() => {});
+    };
+
+    // --- ?fit=1: dials over the Decoded layer, with the objective live next to them ----
+    const FIT = new URLSearchParams(location.search).has("fit");
+    // Filled by scripts/ncz-refit.py; printed on the page so the dials have a reference.
+    const FIT_SOLVED = {
+      shipped: { rotation_deg: -18.087, overlap: 34.23 },
+      road: { rotation_deg: -15.506, dx_m: -6.1, dz_m: 55.8, overlap: 31.32 },
+      plate: { update_deg: 2.56, absolute_deg: -15.528, residual_median_m: 30.2 }
+    };
+    const FRAC = [-0.375, -0.125, 0.125, 0.375];
+    let decodedTab = null;
+    let roadGrid = null;
+    // Carter's own dial-in, from his screen: the page opens where he left it.
+    // Two transforms, one switch: the dial Carter set by eye, and the one solved
+    // from the park circle and the map's own plates. The solved one is the default
+    // because it is the one being adopted; his is kept because he judged it.
+    const PRESETS = {
+      dial: { label: "Carter's hand-set", rot: -177.40, dx: 1181.0, dz: -124.0, fx: -1, fz: 1, s: 0.8200 },
+      solved: { label: "Plate fit", rot: -159.39, dx: 1005.0, dz: -482.5, fx: -1, fz: 1, s: 0.8156 }
+    };
+    let fitAb = "dial";
+    const fitState = { rot: PRESETS.solved.rot, dx: PRESETS.solved.dx, dz: PRESETS.solved.dz,
+      fx: PRESETS.solved.fx, fz: PRESETS.solved.fz, s: PRESETS.solved.s };
+
+    const buildRoadGrid = (doc) => {
+      const [x0, z0, x1, z1] = doc.extent;
+      const cell = 4;
+      const nx = Math.ceil((x1 - x0) / cell) + 1;
+      const nz = Math.ceil((z1 - z0) / cell) + 1;
+      const bits = new Uint8Array(nx * nz);
+      for (const r of doc.roads) {
+        const c = CLASS[r.k];
+        if (!c) continue;
+        const half = c.w / 2;
+        const p = r.p;
+        for (let i = 0; i + 1 < p.length; i += 1) {
+          const [ax, az] = p[i];
+          const [bx, bz] = p[i + 1];
+          const dx = bx - ax;
+          const dz = bz - az;
+          const L2 = dx * dx + dz * dz;
+          if (L2 <= 0) continue;
+          const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - half - x0) / cell));
+          const i1 = Math.min(nx - 1, Math.ceil((Math.max(ax, bx) + half - x0) / cell));
+          const j0 = Math.max(0, Math.floor((Math.min(az, bz) - half - z0) / cell));
+          const j1 = Math.min(nz - 1, Math.ceil((Math.max(az, bz) + half - z0) / cell));
+          for (let j = j0; j <= j1; j += 1) {
+            const z = z0 + j * cell;
+            for (let i2 = i0; i2 <= i1; i2 += 1) {
+              const x = x0 + i2 * cell;
+              const u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2));
+              const ex = x - (ax + u * dx);
+              const ez = z - (az + u * dz);
+              if (ex * ex + ez * ez <= half * half) bits[j * nx + i2] = 1;
+            }
+          }
+        }
+      }
+      roadGrid = { x0, z0, cell, nx, nz, bits };
+    };
+
+    /** Area-weighted share of the decoded footprint landing on a road, under the dials. */
+    const overlapShare = () => {
+      if (!roadGrid || !decodedTab) return null;
+      const { x0, z0, cell, nx, nz, bits } = roadGrid;
+      const a = (fitState.rot * Math.PI) / 180;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      let on = 0;
+      let inside = 0;
+      let total = 0;
+      for (const b of decodedTab.instances) {
+        const area = b[2] * b[3];
+        const weight = area / 16;
+        total += area;
+        const cx = (b[0] * ca - b[1] * sa) * fitState.s;
+        const cz = (b[0] * sa + b[1] * ca) * fitState.s;
+        const ang = ((b[5] + fitState.rot) * Math.PI) / 180;
+        const cb = Math.cos(ang);
+        const sb = Math.sin(ang);
+        for (const fx of FRAC) {
+          for (const fz of FRAC) {
+            const ox = fx * b[2];
+            const oz = fz * b[3];
+            const px = fitState.fx * (cx + ox * cb - oz * sb) + fitState.dx;
+            const pz = fitState.fz * (cz + ox * sb + oz * cb) + fitState.dz;
+            const i = Math.round((px - x0) / cell);
+            const j = Math.round((pz - z0) / cell);
+            if (i < 0 || i >= nx || j < 0 || j >= nz) continue;
+            inside += weight;
+            if (bits[j * nx + i]) on += weight;
+          }
+        }
+      }
+      // Normalised by the footprint that stays inside the map. Dividing by all of
+      // it lets a transform that slides the city off the sheet score zero without
+      // putting a single box in a block, which is the answer this objective will
+      // find if you let it.
+      if (!(total > 0)) return null;
+      return { overlap: inside > 0 ? (100 * on) / inside : null, covered: (100 * inside) / total };
+    };
+
+    const applyFit = () => {
+      const g = svg.querySelector(".layer-decoded");
+      if (g) {
+        g.setAttribute("transform",
+          `translate(${fitState.dx} ${fitState.dz}) scale(${fitState.s * fitState.fx} ${fitState.s * fitState.fz}) rotate(${fitState.rot})`);
+      }
+      if (!FIT) return;
+      if (!document.getElementById("fit-rot-num")) return;
+      document.getElementById("fit-scale").value = String(fitState.s);
+      document.getElementById("fit-scale-num").value = String(Number(fitState.s.toFixed(4)));
+      document.getElementById("fit-rot").value = String(fitState.rot);
+      document.getElementById("fit-rot-num").value = String(Number(fitState.rot.toFixed(2)));
+      document.getElementById("fit-dx").value = String(fitState.dx);
+      document.getElementById("fit-dx-num").value = String(Number(fitState.dx.toFixed(1)));
+      document.getElementById("fit-dz").value = String(fitState.dz);
+      document.getElementById("fit-dz-num").value = String(Number(fitState.dz.toFixed(1)));
+      document.getElementById("fit-flipx").checked = fitState.fx < 0;
+      document.getElementById("fit-flipz").checked = fitState.fz < 0;
+      document.getElementById("fit-line").textContent =
+        `{"rotation_deg": ${fitState.rot.toFixed(2)}, "dx_m": ${fitState.dx.toFixed(1)}, "dz_m": ${fitState.dz.toFixed(1)}, `
+        + `"flip_x": ${fitState.fx < 0}, "flip_z": ${fitState.fz < 0}, "scale": ${fitState.s.toFixed(4)}}`;
+      const share = overlapShare();
+      const best = FIT_SOLVED.road.overlap;
+      document.getElementById("fit-overlap").textContent = share === null || share.overlap === null
+        ? "reading..."
+        : `${share.overlap.toFixed(2)} %` + (share.overlap <= best ? "  (better than the solve)" : "")
+          + ` of the footprint inside the map, and ${share.covered.toFixed(1)} % of the city is on it`;
+    };
+
+    /** Decoded boxes whose transformed centre lands on the map, and the overlap. */
+    /** How many boxes land on the map under a transform. */
+    const scoreOf = (st) => {
+      if (!roadGrid || !decodedTab) return null;
+      const { x0, z0, cell, nx, nz } = roadGrid;
+      const x1 = x0 + (nx - 1) * cell;
+      const z1 = z0 + (nz - 1) * cell;
+      const a = (st.rot * Math.PI) / 180;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      let n = 0;
+      for (const bx of decodedTab.instances) {
+        const px = st.fx * ((bx[0] * ca - bx[1] * sa) * st.s) + st.dx;
+        const pz = st.fz * ((bx[0] * sa + bx[1] * ca) * st.s) + st.dz;
+        if (px >= x0 && px <= x1 && pz >= z0 && pz <= z1) n += 1;
+      }
+      return n;
+    };
+
+    /**
+     * Boxes within 200, 400 and 600 m of the park, placed by this transform.
+     * The ring is the thing the old clipped excerpt lost, so it is counted on
+     * every preset instead of assumed: if a preset loses the ring, this says so.
+     */
+    const ringOf = (st) => {
+      if (!decodedTab) return null;
+      const park = decodedTab.park || [0, 0];
+      const upm = (decodedTab.frame && decodedTab.frame.units_per_metre) || 1.18;
+      const a = (st.rot * Math.PI) / 180;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      return [200, 400, 600].map((m) => {
+        let n = 0;
+        for (const bx of decodedTab.instances) {
+          const px = st.fx * ((bx[0] * ca - bx[1] * sa) * st.s) + st.dx;
+          const pz = st.fz * ((bx[0] * sa + bx[1] * ca) * st.s) + st.dz;
+          if (Math.hypot(px - park[0], pz - park[1]) * upm <= m) n += 1;
+        }
+        return `${m} m ${n.toLocaleString()}`;
+      }).join(", ");
+    };
+
+    const abReadout = () => {
+      const el = document.getElementById("fit-ab-read");
+      if (!el) return;
+      if (!roadGrid || !decodedTab) { setTimeout(abReadout, 250); return; }
+      const keep = { ...fitState };
+      const line = (key) => {
+        const st = PRESETS[key];
+        const share = overlapShare.call(null, Object.assign(fitState, st));
+        const onMap = scoreOf(st);
+        const ring = ringOf(st);
+        return `${key === fitAb ? "> " : ""}${st.label}: rotation ${st.rot.toFixed(2)}, scale ${st.s.toFixed(4)}, `
+          + `dx ${st.dx.toFixed(1)}, dz ${st.dz.toFixed(1)} — `
+          + `${(onMap === null ? "?" : onMap.toLocaleString())} of ${decodedTab.instances.length.toLocaleString()} boxes are placed on the map, `
+          + `ring around the park: ${ring}, road overlap ` + (share && share.overlap !== null ? share.overlap.toFixed(2) + " %" : "?") + ` of that preset's own placed footprint`;
+      };
+      el.textContent = line("dial") + "\n" + line("solved");
+      Object.assign(fitState, keep);
+    };
+
+    const setAb = (key) => {
+      fitAb = key;
+      const st = PRESETS[key];
+      fitState.rot = st.rot;
+      fitState.dx = st.dx;
+      fitState.dz = st.dz;
+      fitState.fx = st.fx;
+      fitState.fz = st.fz;
+      fitState.s = st.s;
+      applyFit();
+      for (const k of ["dial", "solved"]) {
+        const el = document.getElementById(`fit-ab-${k}`);
+        if (el) el.setAttribute("aria-pressed", k === key ? "true" : "false");
+      }
+      abReadout();
+    };
+
+    const wireFit = (doc) => {
+      const panel = document.getElementById("fitpanel");
+      if (!FIT || panel.dataset.wired === "1") return;
+      panel.hidden = false;
+      panel.dataset.wired = "1";
+      const bind = (id, key) => {
+        const range = document.getElementById(id);
+        const typed = document.getElementById(`${id}-num`);
+        const take = (v) => {
+          const n = Number(v);
+          if (!Number.isFinite(n)) return;
+          fitState[key] = n;
+          applyFit();
+        };
+        range.addEventListener("input", () => take(range.value));
+        typed.addEventListener("input", () => take(typed.value));
+      };
+      bind("fit-rot", "rot");
+      bind("fit-dx", "dx");
+      bind("fit-dz", "dz");
+      bind("fit-scale", "s");
+      const flip = (id, key) => {
+        const el = document.getElementById(id);
+        el.addEventListener("change", () => {
+          fitState[key] = el.checked ? -1 : 1;
+          applyFit();
+        });
+      };
+      flip("fit-flipx", "fx");
+      flip("fit-flipz", "fz");
+      document.getElementById("fit-copy").addEventListener("click", async () => {
+        const line = document.getElementById("fit-line").textContent;
+        try {
+          await navigator.clipboard.writeText(line);
+          document.getElementById("fit-copy").textContent = "copied";
+          setTimeout(() => { document.getElementById("fit-copy").textContent = "copy"; }, 1400);
+        } catch {
+          const range = document.createRange();
+          range.selectNodeContents(document.getElementById("fit-line"));
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      });
+      document.getElementById("fit-reset").addEventListener("click", () => {
+        fitState.rot = 0;
+        fitState.dx = 0;
+        fitState.dz = 0;
+        fitState.fx = -1;
+        fitState.fz = 1;
+        fitState.s = 1.0;
+        applyFit();
+      });
+      document.getElementById("fit-ab-dial").addEventListener("click", () => setAb("dial"));
+      document.getElementById("fit-ab-solved").addEventListener("click", () => setAb("solved"));
+      setAb("solved");
+      document.getElementById("fit-solved").textContent =
+        `solved, road overlap: rotation ${FIT_SOLVED.road.rotation_deg.toFixed(3)} deg, dx ${FIT_SOLVED.road.dx_m.toFixed(1)} m, `
+        + `dz ${FIT_SOLVED.road.dz_m.toFixed(1)} m, overlap ${FIT_SOLVED.road.overlap.toFixed(2)} % (as shipped: rotation `
+        + `${FIT_SOLVED.shipped.rotation_deg.toFixed(3)} deg, overlap ${FIT_SOLVED.shipped.overlap.toFixed(2)} %). `
+        + `plate procrustes: ${FIT_SOLVED.plate.update_deg.toFixed(2)} deg rigid update (absolute `
+        + `${FIT_SOLVED.plate.absolute_deg.toFixed(3)} deg), residual ${FIT_SOLVED.plate.residual_median_m.toFixed(1)} m median. `
+        + `Drop ?fit=1 from the URL to hide the dials.`;
+    };
+
+    const wantTraced = () => new URLSearchParams(location.search).get("traced") === "1";
+    for (const box of document.querySelectorAll("[data-layer]")) {
+      box.addEventListener("change", () => {
+        const group = svg.querySelector(`.layer-${box.dataset.layer}`);
+        if (!group) return;
+        group.style.display = box.checked ? "" : "none";
+        if (box.dataset.layer === "traced" && box.checked) drawTraced(latestDoc);
+      });
+    }
+
+    let latestDoc = null;
+    let busy = false;
+    const load = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const res = await fetch(`${MAP}?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`map layer not in this build (${res.status})`);
+        const doc = await res.json();
+        latestDoc = doc;
+        if ((doc.generated ?? "") !== stamp) {
+          render(doc);
+          setReg(doc.registration, doc);
+        }
+        if (document.querySelector('[data-layer="traced"]').checked) drawTraced(doc);
+        drawBuildings();
+        drawDecoded();
+        drawLots(doc.extent);
+        if (FIT) {
+          if (!roadGrid) buildRoadGrid(doc);
+          wireFit(doc);
+          applyFit();
+        }
+        statusEl.dataset.error = "";
+      } catch (err) {
+        fetch(`${TRACED}?t=${Date.now()}`, { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((tab) => {
+            if (!tab) throw new Error("no shipped table");
+            renderShipped(tab);
+          })
+          .catch(() => {
+            statusEl.dataset.error = String(err instanceof Error ? err.message : err);
+            statusEl.textContent = statusEl.dataset.error;
+            noteEl.hidden = false;
+            noteEl.textContent = "This build has no map layer: it is generated from the city map into a local, git-ignored file. Run scripts/ncn-map-export.py and reload.";
+          });
+      } finally {
+        busy = false;
+      }
+    };
+
+    /**
+     * The built route carries no local map layer (ncn-map.json is git-ignored and
+     * stripped from dist), so a page served from a build would otherwise paint an
+     * empty stage. This draws what does ship: the committed district table's own
+     * road lines and lots. Same stage, same viewBox, no fetch loop.
+     */
+    const renderShipped = (tab) => {
+      const roads = (tab.roads ?? []).map((r) => r.pts ?? r.p ?? []).filter((p) => p.length > 1);
+      const lots = (tab.parcels ?? []).map((p) => (Array.isArray(p.pts) && p.pts.length > 2 ? p.pts : null)).filter(Boolean);
+      const all = [...roads, ...lots].flat();
+      if (!all.length) return;
+      const xs = all.map((q) => q[0]);
+      const zs = all.map((q) => q[1]);
+      const x0 = Math.min(...xs);
+      const z0 = Math.min(...zs);
+      const x1 = Math.max(...xs);
+      const z1 = Math.max(...zs);
+      svg.setAttribute("viewBox", `${x0} ${z0} ${x1 - x0} ${z1 - z0}`);
+      svg.style.aspectRatio = `${(x1 - x0).toFixed(1)} / ${(z1 - z0).toFixed(1)}`;
+      const line = (p) => `M${p.map(([x, z]) => `${x.toFixed(1)} ${z.toFixed(1)}`).join("L")}`;
+      const body = lots.map((p) => `<path data-area="${Math.round(Math.abs(p.reduce((a, q, i) => a + q[0] * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * q[1], 0) / 2))}" d="${line(p)}Z" fill="#1A1F3C" stroke="#3A4270" stroke-width="${m2u(0.6)}"/>`).join("");
+      svg.innerHTML =
+        `<g class="layer-land"><rect x="${x0}" y="${z0}" width="${x1 - x0}" height="${z1 - z0}" fill="#111A2C"/></g>`
+        + `<g class="layer-roads" fill="none" stroke="#E892A2" stroke-opacity="0.75" stroke-width="${m2u(18)}" stroke-linejoin="round">${roads.map((p) => `<path d="${line(p)}"/>`).join("")}</g>`
+        + `<g class="layer-blocks">${body}</g>`;
+      statusEl.dataset.error = "";
+      statusEl.textContent = `shipped district table: ${lots.length} lots, ${roads.length} road lines (the full city map is generated locally into public/trace/ncn-map.json)`;
+      noteEl.hidden = true;
+    };
+
+    document.getElementById("refresh").addEventListener("click", load);
+    if (wantTraced()) document.querySelector('[data-layer="traced"]').checked = true;
+    load();
+    setInterval(load, POLL_MS);
+
+    svg.addEventListener("pointerover", (e) => {
+      const p = e.target.closest?.("[data-area]");
+      if (!p) return;
+      readout.hidden = false;
+      const a = Number(p.dataset.area);
+      const ry = p.dataset.ry ? ` · ${Number(p.dataset.ry).toFixed(1)}°` : "";
+      const wd = p.dataset.w ? ` · ${p.dataset.w} × ${p.dataset.d} u (${(p.dataset.w * 1.18).toFixed(0)} × ${(p.dataset.d * 1.18).toFixed(0)} m)` : "";
+      readout.textContent = `${p.dataset.id} · ${(a / 1e4).toFixed(2)} ha${wd}${ry}`;
+    });
+    svg.addEventListener("pointerout", (e) => {
+      if (!e.target.closest?.("[data-area]")) return;
+      readout.hidden = true;
+    });
+  </script>
+
+  <style>
+    .trace { max-width: 1500px; margin: 0 auto; padding: 24px; }
+    .trace-head h1 { font-size: 20px; letter-spacing: 0.04em; margin: 0 0 8px; }
+    .trace-head p { max-width: 72ch; color: var(--dim, #9aa0bd); font-size: 14px; margin: 0 0 6px; }
+    .trace-note-slot { color: #ff2a5a; }
+    .trace-credit { font-size: 12px; color: #6b7290; max-width: 72ch; margin: 6px 0 12px; }
+    .trace-credit a { color: #35e0e0; }
+    .trace-controls { display: flex; flex-wrap: wrap; gap: 22px; align-items: center; font-size: 13px; margin: 14px 0 8px; }
+    .trace-layers { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .trace-layers label { display: inline-flex; gap: 6px; align-items: center; }
+    .trace-live { display: flex; gap: 10px; align-items: center; margin-left: auto; }
+    .trace-status { color: #35e0e0; font-variant-numeric: tabular-nums; }
+    .trace-status[data-error]:not([data-error=""]) { color: #ff2a5a; }
+    .trace-live button { font: inherit; font-size: 12px; padding: 3px 10px; background: transparent; color: #fff4dc; border: 1px solid #3a3f5c; border-radius: 2px; cursor: pointer; }
+    .trace-live button:hover { border-color: #35e0e0; }
+    .trace-reg { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 18px; margin: 0 0 10px; padding: 10px 0; border-top: 1px solid #232840; border-bottom: 1px solid #232840; font-size: 12px; }
+    .trace-reg div { display: flex; justify-content: space-between; gap: 8px; }
+    .trace-reg dt { color: #6b7290; }
+    .trace-reg dd { margin: 0; color: #fff4dc; font-variant-numeric: tabular-nums; }
+    .trace-fit { border: 1px solid #232840; padding: 12px 14px; margin: 0 0 12px; background: #080a15; }
+    .trace-fit h2 { font-size: 12px; letter-spacing: 0.08em; margin: 0 0 6px; color: #35e0e0; }
+    .trace-fit-note { max-width: 78ch; font-size: 12px; color: #6b7290; margin: 0 0 10px; }
+    .trace-fit-grid { display: grid; grid-template-columns: 92px 1fr 104px; gap: 6px 14px; align-items: center; font-size: 12px; }
+    .trace-fit-grid label { color: #9aa0bd; }
+    .trace-fit-grid input[type="range"] { width: 100%; accent-color: #35e0e0; }
+    .trace-fit-num { font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; width: 100%; padding: 3px 6px; background: #05060f; color: #fff4dc; border: 1px solid #3a3f5c; border-radius: 2px; }
+    .trace-fit-num:focus { outline: none; border-color: #35e0e0; }
+    .trace-fit-mirror { color: #9aa0bd; }
+    .trace-fit-flips { display: flex; gap: 16px; align-items: center; }
+    .trace-fit-flips label { display: inline-flex; gap: 6px; align-items: center; color: #fff4dc; }
+    .trace-fit-live { font-size: 13px; color: #9aa0bd; margin: 10px 0 6px; }
+    .trace-fit-live strong { color: #ffc24a; font-variant-numeric: tabular-nums; }
+    .trace-fit-ab { display: flex; gap: 0; margin: 0 0 8px; }
+    .trace-fit-ab button { font: inherit; font-size: 12px; padding: 5px 12px; background: transparent; color: #9aa0bd; border: 1px solid #3a3f5c; cursor: pointer; }
+    .trace-fit-ab button + button { border-left: 0; }
+    .trace-fit-ab button[aria-pressed="true"] { color: #05060f; background: #35e0e0; border-color: #35e0e0; }
+    .trace-fit-ab-read { font-size: 12px; color: #9aa0bd; margin: 0 0 10px; white-space: pre-line; font-variant-numeric: tabular-nums; }
+    .trace-fit-values { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .trace-fit-values code { flex: 1 1 320px; font-size: 12px; padding: 5px 8px; background: #05060f; border: 1px solid #232840; color: #fff4dc; user-select: all; }
+    .trace-fit-values button { font: inherit; font-size: 12px; padding: 4px 10px; background: transparent; color: #fff4dc; border: 1px solid #3a3f5c; border-radius: 2px; cursor: pointer; }
+    .trace-fit-values button:hover { border-color: #35e0e0; }
+    .trace-fit-solved { font-size: 12px; color: #6b7290; margin: 8px 0 0; max-width: 78ch; }
+    .trace-stage { position: relative; overflow: hidden; margin: 0; border: 1px solid #232840; background: #05060f; touch-action: none; cursor: grab; }
+    .trace-stage.dragging { cursor: grabbing; }
+    .trace-frame { position: relative; transform-origin: 0 0; will-change: transform; }
+    .trace-svg { display: block; width: 100%; height: auto; }
+    .trace-readout { position: absolute; left: 12px; bottom: 12px; padding: 4px 8px; background: rgba(5, 6, 15, 0.85); border: 1px solid #35e0e0; color: #fff4dc; font-size: 12px; font-variant-numeric: tabular-nums; }
+  </style>
+</Base>

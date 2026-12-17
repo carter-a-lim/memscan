@@ -16,6 +16,9 @@ interface Props {
   descent?: boolean;
   skipTo?: string;
   skipLabel?: string;
+  /** A route whose body is one canvas has nothing to skip to; the link would be
+   *  the only words on the page. On by default, off for the canvas routes. */
+  skip?: boolean;
 }
 
 const {
@@ -23,7 +26,8 @@ const {
   description,
   descent = false,
   skipTo = "#stations",
-  skipLabel = "Skip to the record"
+  skipLabel = "Skip to the record",
+  skip = true
 } = Astro.props;
 ---
 
@@ -93,7 +97,7 @@ const {
         font-display: swap;
       }
     </style>
-    <a class="skip" href={skipTo}>{skipLabel}</a>
+    {skip ? <a class="skip" href={skipTo}>{skipLabel}</a> : null}
     <slot />
   </body>
 </html>

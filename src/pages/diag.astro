@@ -1,0 +1,156 @@
+---
+/**
+ * One page whose whole job is to say what this browser is.
+ *
+ * No canvas, no bundled module, no framework: a classic inline script reads the
+ * WebGL renderer string, the sizes a canvas actually gets, whether each data file
+ * 200s, and every error since load, then prints them large enough to screenshot.
+ * One screenshot of this page ends a night of guessing from the wrong machine.
+ */
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MEMSCAN — diag</title>
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0;
+        padding: 24px;
+        background: #05060f;
+        color: #fff4dc;
+        font: 16px/1.55 "Consolas", "SF Mono", ui-monospace, monospace;
+      }
+      h1 { font-size: 30px; letter-spacing: 0.02em; margin: 0 0 6px; color: #f5e23a; }
+      h2 { font-size: 13px; letter-spacing: 0.16em; text-transform: uppercase; color: #35e0e0; margin: 22px 0 6px; }
+      p, li { font-size: 17px; }
+      .k { color: #8a90b8; }
+      .v { color: #fff4dc; word-break: break-word; }
+      .ok { color: #35e0e0; }
+      .bad { color: #ff2a5a; }
+      ul { margin: 4px 0 0; padding-left: 20px; }
+      canvas { display: block; width: 300px; height: 150px; margin-top: 8px; opacity: 0.04; }
+    </style>
+  </head>
+  <body>
+    <h1>SCREENSHOT THIS AND SEND IT</h1>
+    <p class="k">Everything below is measured on this browser, at this window size, right now.</p>
+
+    <h2>webgl</h2>
+    <p><span class="k">UNMASKED_RENDERER_WEBGL = </span><span class="v" id="gpu">measuring…</span></p>
+    <p><span class="k">vendor = </span><span class="v" id="vendor">measuring…</span></p>
+    <p><span class="k">webgl2 = </span><span class="v" id="gl2">measuring…</span></p>
+
+    <h2>canvas, after one second</h2>
+    <p><span class="k">client size = </span><span class="v" id="cg">…</span></p>
+    <p><span class="k">drawing buffer = </span><span class="v" id="cb">…</span></p>
+    <p><span class="k">devicePixelRatio = </span><span class="v" id="dpr">…</span></p>
+    <p><span class="k">window = </span><span class="v" id="win">…</span></p>
+
+    <h2>resources</h2>
+    <ul id="res"><li>checking…</li></ul>
+
+    <h2>errors since load</h2>
+    <ul id="errs"><li class="ok">none</li></ul>
+
+    <h2>timing</h2>
+    <p><span class="k">page load = </span><span class="v" id="load">…</span></p>
+    <p><span class="k">user agent = </span><span class="v" id="ua">…</span></p>
+
+    <canvas id="probe" width="300" height="150"></canvas>
+
+    <script is:inline>
+      (function () {
+        var t0 = performance.now();
+        function set(id, text, bad) {
+          var el = document.getElementById(id);
+          if (!el) return;
+          el.textContent = text;
+          el.className = bad ? "bad" : "v";
+        }
+        var errors = [];
+        window.addEventListener("error", function (e) {
+          errors.push((e.message || String(e.error)) + " @ " + (e.filename || "?") + ":" + (e.lineno || 0));
+          paint();
+        });
+        window.addEventListener("unhandledrejection", function (e) {
+          errors.push("promise: " + String(e.reason && e.reason.message ? e.reason.message : e.reason));
+          paint();
+        });
+        function paint() {
+          var ul = document.getElementById("errs");
+          if (!errors.length) {
+            ul.innerHTML = '<li class="ok">none</li>';
+            return;
+          }
+          ul.innerHTML = "";
+          errors.forEach(function (t) {
+            var li = document.createElement("li");
+            li.className = "bad";
+            li.textContent = t;
+            ul.appendChild(li);
+          });
+        }
+
+        var canvas = document.getElementById("probe");
+        var gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+        set("gl2", gl ? (canvas.getContext("webgl2") ? "yes" : "no, webgl1 only") : "no", !gl);
+        if (!gl) {
+          set("gpu", "no WebGL", true);
+          set("vendor", "no WebGL", true);
+        } else {
+          var dbg = gl.getExtension("WEBGL_debug_renderer_info");
+          set("gpu", dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER)));
+          set("vendor", dbg ? String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL)) : String(gl.getParameter(gl.VENDOR)));
+        }
+
+        set("dpr", String(window.devicePixelRatio));
+        set("win", window.innerWidth + " x " + window.innerHeight);
+        set("ua", navigator.userAgent);
+
+        setTimeout(function () {
+          set("cg", canvas.clientWidth + " x " + canvas.clientHeight, canvas.clientWidth === 0 || canvas.clientHeight === 0);
+          set("cb", canvas.width + " x " + canvas.height, canvas.width === 0 || canvas.height === 0);
+        }, 1000);
+
+        var files = [
+          "/trace/district-parcels.json",
+          "/trace/ncn-map.json",
+          "/trace/streets-derived.json",
+          "/trace/ncz-decoded.json",
+          "/island",
+          "/plan2d"
+        ];
+        var list = document.getElementById("res");
+        list.innerHTML = "";
+        files.forEach(function (f) {
+          var li = document.createElement("li");
+          li.innerHTML = '<span class="k">' + f + " — </span><span class=\"v\">checking…</span>";
+          list.appendChild(li);
+          fetch(f, { method: "HEAD", cache: "no-store" })
+            .then(function (r) {
+              var len = r.headers.get("content-length");
+              var span = li.querySelector("span.v");
+              span.textContent = r.status + " · " + (len ? Math.round(Number(len) / 1024) + " KB" : "no length");
+              span.className = r.ok ? "ok" : "bad";
+            })
+            .catch(function (e) {
+              var span = li.querySelector("span.v");
+              span.textContent = "failed: " + String(e && e.message ? e.message : e);
+              span.className = "bad";
+            });
+        });
+
+        window.addEventListener("load", function () {
+          setTimeout(function () {
+            set("load", Math.round(performance.now() - t0) + " ms");
+          }, 200);
+        });
+        set("load", "measuring…");
+      })();
+    </script>
+  </body>
+</html>

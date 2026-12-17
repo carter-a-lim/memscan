@@ -29,8 +29,8 @@ import { live, type Pose } from "./live";
 /** Where the crash rig's own key table starts: frame 1393, t 23.200. */
 export const CRASH_T = 23.2;
 
-/** The lock's hide window: the descent, and the run before he is in shot. */
-const SEEN = 7.55;
+/** The first frame he can be seen: 0.3 of the way into the pull-out. */
+const HAND_OFF = 9.7 + 0.3 * 0.95;
 
 /**
  * The clip table, in exported units. The lengths are the clips' own; the only
@@ -101,11 +101,10 @@ export function clipFor(pose: Pose, t: number): ClipCue | null {
  * reference the assertion is made against, not a second source of truth.
  */
 function poseAt(t: number): Pose {
-  if (t < SEEN) return "hide"; // the descent, and the run while the lens is his eyes
-  if (t < 8.2) return "run"; // he runs on into a frame the camera has stopped in
-  if (t < 8.22) return "stand"; // the watch position, its first frame at rest
-  if (t < 8.4) return "run"; // the last stride
-  if (t < 9.33) return "leap"; // crouch, push, over the lip
+  // The lens is his eyes from the first frame to the pull-out, so he is not drawn
+  // at all until the camera is out of his head — 0.3 of the way into the 0.95 s
+  // move, which is the first frame he can be seen without the head being in shot.
+  if (t < HAND_OFF) return "hide";
   if (t < CRASH_T) return "fall"; // the held fall
   const crashT = t - CRASH_T;
   if (crashT < 2.4) return "fall"; // he arrives into the composed shot

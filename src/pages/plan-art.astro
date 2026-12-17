@@ -1,0 +1,47 @@
+---
+import Base from "../layouts/Base.astro";
+import PlanStage from "../islands/plan/PlanStage";
+---
+
+<Base
+  title="MEMSCAN — the plan view"
+  description="The district from directly above: a lit plaza at the centre, eight avenues leaving it as a star, ring roads, and blocks in the wedges between them."
+  skip={false}
+>
+  <div id="planstage"><PlanStage client:only="react" /></div>
+
+  {/* This beat drops the ink register: the outline pass, chroma split and grain
+      are the first half's language, and against a photograph they read as a
+      hologram. Set before the island hydrates so `Post` reads it in its own
+      construction; `?ink=1` still wins if anyone wants the old pass back. */}
+  <script is:inline>
+    (function () {
+      var u = new URL(location.href);
+      if (!u.searchParams.has("ink")) {
+        u.searchParams.set("ink", "0");
+        history.replaceState(null, "", u);
+      }
+    })();
+  </script>
+
+</Base>
+
+<style>
+  html,
+  body {
+    margin: 0;
+    background: #05060f;
+    overflow: hidden;
+  }
+  #planstage {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    touch-action: none;
+    cursor: grab;
+    outline: none;
+  }
+  #planstage:active {
+    cursor: grabbing;
+  }
+</style>

@@ -60,6 +60,8 @@ const FRAGMENT = /* glsl */ `
   uniform float uGrain;
   uniform vec3 uRim;
   uniform float uMatte;
+  uniform float uGrey;
+  uniform float uBloom;
   uniform float uHaze;
   varying vec2 vUv;
 
@@ -149,6 +151,23 @@ const FRAGMENT = /* glsl */ `
     vec3 col = linearToSrgb(beauty.rgb);
     float alpha = beauty.a;
 
+    // The bright pass: only a neighbour already above the highlight band can
+    // spill, so the core throws light and a lit parapet does not.
+    if (uBloom > 0.001) {
+      vec3 acc = vec3(0.0);
+      for (int i = 0; i < 8; i++) {
+        float a = float(i) * 0.7853981;
+        for (int r = 0; r < 2; r++) {
+          vec2 off = vec2(cos(a), sin(a)) * (r == 0 ? 3.0 : 8.0) * (uRes.y / 900.0);
+          ivec2 q = clamp(ip + ivec2(off), ivec2(0), ivec2(uRes) - 1);
+          vec3 c = linearToSrgb(texelFetch(tBeauty, q, 0).rgb);
+          float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+          acc += c * smoothstep(0.62, 0.95, y);
+        }
+      }
+      col += acc / 16.0 * uBloom;
+    }
+
     float raw = rawDepth(ip);
     bool geo = raw < 0.99995;
     float dc = linDepth(ip);
@@ -217,6 +236,15 @@ const FRAGMENT = /* glsl */ `
     float grainOn = smoothstep(0.0, 0.05, dot(col, vec3(0.2126, 0.7152, 0.0722)));
     float g = (hash21(floor(gl_FragCoord.xy)) - 0.5) * 2.0 * uGrain * grainOn;
     col = clamp(col + vec3(g), 0.0, 1.0);
+
+    // Six greys, on rungs that keep the dark end separable: the film's own
+    // ladder is five bands inside a decade and a half of light, and a plan
+    // view has to hold a roof against a street at the bottom of it.
+    if (uGrey > 0.5) {
+      float y = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      float r = y < 0.045 ? 0.0 : y < 0.10 ? 0.05 : y < 0.18 ? 0.11 : y < 0.32 ? 0.2 : y < 0.55 ? 0.36 : y < 0.8 ? 0.6 : 0.86;
+      col = vec3(r);
+    }
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -289,11 +317,24 @@ export function Post({ dpr = 1 }: { dpr?: number }) {
         uDFar: { value: 100 },
         uHaze: { value: 1400 },
         uInk: { value: INK.clone() },
-        uInkBase: { value: 2.0 },
-        uChromaPx: { value: 2.0 },
-        uGrain: { value: 3 / 255 },
+        uInkBase: { value: new URLSearchParams(location.search).get("ink") === "0" ? 0 : 2.0 },
+        uChromaPx: { value: new URLSearchParams(location.search).get("ink") === "0" ? 0 : 2.0 },
+        uGrain: { value: new URLSearchParams(location.search).get("ink") === "0" ? 0 : 3 / 255 },
         uRim: { value: new Vector3(...SRGB(NEON.cyan)) },
-        uMatte: { value: new URLSearchParams(location.search).has("matte") ? 1 : 0 }
+        uMatte: { value: new URLSearchParams(location.search).has("matte") ? 1 : 0 },
+        /**
+         * The greybox tier: six greys, no chroma split. A plan read is a value
+         * read, and a colour frame can hide a layout that does not work - the
+         * blocks separate from the streets here or they do not separate at all.
+         */
+        uGrey: { value: new URLSearchParams(location.search).get("tier") === "grey" ? 1 : 0 },
+        /**
+         * A tight bright-pass on the emissives: the plaza's core is a light
+         * source and a map with a flat disc where the core should be reads as a
+         * diagram. Eight taps in two rings and a hard threshold, so it adds to a
+         * bright thing and never lifts a face.
+         */
+        uBloom: { value: new URLSearchParams(location.search).get("tier") === "grey" ? 0 : 0.9 }
       },
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,

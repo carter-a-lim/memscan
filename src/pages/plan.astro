@@ -1,0 +1,19 @@
+---
+/**
+ * The plan beat, on the measured pipeline: their instance table, their light,
+ * their ground, and a camera driven by scroll. The authored WebGL route still
+ * exists at /plan-art for the descent's own stations.
+ */
+import PlanBeat from "../components/plan-beat.astro";
+---
+
+<PlanBeat />
+<script is:inline>
+  (function () {
+    var u = new URL(location.href);
+    if (u.searchParams.get("authored") === "1") {
+      u.searchParams.delete("authored");
+      location.replace("/plan-art" + u.search);
+    }
+  })();
+</script>

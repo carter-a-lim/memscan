@@ -39,6 +39,9 @@ import { Crash } from "./Crash";
 import { Fall } from "./Fall";
 import { NameSign } from "./NameSign";
 import { Roof } from "./Roof";
+import { RoofDetail } from "./RoofDetail";
+import { Bare } from "./Bare";
+import { Outlines } from "./Outlines";
 import { SideStreet } from "./SideStreet";
 import { ORIGIN_Z, SET_SCALE, STREET } from "./frame";
 import { live } from "./live";
@@ -92,24 +95,49 @@ function FogAerial() {
 }
 
 /** The set: authored in cutscene metres, scaled once, standing at the deck. */
-function Set() {
+function Set({ bare, outlined = false }: { bare: boolean; outlined?: boolean }) {
+  // `?bare=1` swaps the authored set for boxes: the film's staging with nothing
+  // dressed on it, for judging the camera while the motion is still moving. The
+  // camera, the body and the clock are identical in both — this is a scene swap,
+  // not a second opinion about motion.
   return (
     <group position={[0, STREET * SET_SCALE, ORIGIN_Z]} scale={SET_SCALE} name="cutscene-set">
-      <Roof />
-      <NameSign />
-      <Fall />
-      <Crash />
-      <SideStreet />
+      {bare ? (
+        <>
+          <Bare />
+          {outlined ? <Outlines /> : null}
+        </>
+      ) : (
+        <>
+          <Roof />
+          <RoofDetail />
+          <NameSign />
+          <Fall />
+          <Crash />
+          <SideStreet />
+        </>
+      )}
       <Host />
     </group>
   );
 }
 
-function World() {
+function World({ bare, outline }: { bare: boolean; outline?: boolean }) {
   // The rain field is sized in screen heights, so it takes the frame's own aspect.
   // 1440×900 is 1.6 and this was a constant, which meant the capture size was right
   // by luck and every other width drew a field for a frame it was not in.
   const aspect = useThree((state) => state.size.width / state.size.height);
+  // `?bare=1` is the staging and nothing else: the judge of a camera cannot be a
+  // picture with a city in it, and Carter was right that the old bare tier still
+  // had one. No far city, no rain, no signs, no heroes, no street life, no sky.
+  if (bare) {
+    return (
+      <>
+        <Set bare outlined={outline} />
+        <Drive />
+      </>
+    );
+  }
   return (
     <>
       <FogAerial />
@@ -125,10 +153,26 @@ function World() {
       <StreetLife />
       <Plaza />
       <SkyDome />
-      <Set />
+      <Set bare={false} />
       <Drive />
     </>
   );
+}
+
+/**
+ * The bare tier draws itself. `Drive` counts draw calls at render priority 2, which
+ * is what switches r3f's own render off for the whole canvas — the ink pass fills
+ * that gap in the dressed scene, and without it the frame is the clear colour and
+ * nothing else. One plain render per frame is all the bare scene needs.
+ */
+function Plain() {
+  const gl = useThree((state) => state.gl);
+  const scene = useThree((state) => state.scene);
+  const camera = useThree((state) => state.camera);
+  useFrame(() => {
+    gl.render(scene, camera);
+  }, 1);
+  return null;
 }
 
 /** The one readout in the cutscene, bound to the one state the film has. */
@@ -175,6 +219,17 @@ function Hud() {
 
 export default function Prototype() {
   const [dpr] = useMemo(() => [Math.min(2, typeof window === "undefined" ? 1 : window.devicePixelRatio || 1)], []);
+  const bare = useMemo(
+    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("bare"),
+    []
+  );
+  // `?outline=1` draws every solid's edges on the bare scene, one pixel, near-black:
+  // a reading aid for the greybox review, never part of the film. It is a separate
+  // capture path, and every measurement gate still reads the un-outlined film.
+  const outline = useMemo(
+    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("outline"),
+    []
+  );
   return (
     <Guard>
       <Canvas
@@ -186,15 +241,21 @@ export default function Prototype() {
           gl.setClearColor(0x000000, 0);
           gl.info.autoReset = false;
           scene.fog = new Fog(SKY.fog, 260, 3000);
+          if (bare) {
+            // A flat sky and no haze: the bare frame has to be read as geometry,
+            // and a fog ramp is a value ramp nobody asked the camera to produce.
+            gl.setClearColor(0xcfd4dc, 1);
+            scene.fog = null;
+          }
           // The city's components translate themselves by `world.alt`; the film
           // moves the camera through the city, so that offset is zero here.
           world.alt = 0;
         }}
       >
-        <World />
-        <Post dpr={dpr} />
+        <World bare={bare} outline={outline} />
+        {bare ? <Plain /> : <Post dpr={dpr} />}
       </Canvas>
-      <Hud />
+      {bare ? null : <Hud />}
     </Guard>
   );
 }
