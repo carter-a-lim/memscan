@@ -9,7 +9,7 @@
  * push is a descent, not a pan.
  *
  * The move, measured — `node --experimental-strip-types scripts/seam-c2.mjs
- * --motion push` at 400 Hz for the derivatives, at 3.19 m per site unit, fov 50
+ * --motion push` at 400 Hz for the derivatives, at 1.18 m per site unit, fov 50
  * and 1440×900:
  *
  *   length        5.0 s, 300 frames at 60 fps

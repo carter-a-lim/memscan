@@ -805,7 +805,7 @@ function Marks({ items }: { items: Mark[] }) {
 
 
 /**
- * The deck: his plaza is a lit floor, not a disc of ground.
+ * The deck: parkland inside the Night Ring, lit like the reference draws it.
  *
  * Measured off the reference — the woven web inside `r < 1.0 R` is 92 % of pixels
  * at or above 100 luma with a mean around 132, and it is the brightest thing in
@@ -817,8 +817,11 @@ function Deck() {
   const R = PLAN.core;
   const lanes = useMemo(() => {
     const out: Array<{ x: number; z: number; a: number }> = [];
-    for (let i = 0; i < 24; i += 1) {
-      const a = (i / 24) * Math.PI * 2;
+    // A park, not a traffic plaza: six paths across the grass, no lane stripes.
+    // The game's own map has Memorial Park inside the Night Ring, and its paths
+    // are what the reference's lit web reads as at this height.
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i / 6) * Math.PI * 2 + 0.26;
       out.push({ x: (Math.cos(a) * R) / 2, z: (Math.sin(a) * R) / 2, a });
     }
     return out;
@@ -830,8 +833,8 @@ function Deck() {
         <meshBasicMaterial color={DECK_WARM} toneMapped={false} />
       </mesh>
       {lanes.map((l, i) => (
-        <mesh key={`lane-${i}`} rotation={[-Math.PI / 2, 0, -l.a]} position={[l.x, 0.09, l.z]}>
-          <planeGeometry args={[R, 1.9]} />
+        <mesh key={`path-${i}`} rotation={[-Math.PI / 2, 0, -l.a]} position={[l.x, 0.09, l.z]}>
+          <planeGeometry args={[R, 3.2]} />
           <meshBasicMaterial color={HOT} toneMapped={false} />
         </mesh>
       ))}

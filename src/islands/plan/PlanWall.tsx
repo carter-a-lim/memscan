@@ -37,7 +37,7 @@ import { BufferAttribute, BufferGeometry, Color, DoubleSide, Vector3 } from "thr
 import { NEON, RAMP, mixHex } from "../world/manifest";
 import { blocks, type Block } from "./plan";
 
-/** The wall's own numbers, in site units (1 unit = 3.19 m), and degrees. */
+/** The wall's own numbers, in site units (1 unit = 1.18 m, measured), and degrees. */
 const WALL = {
   x: -58,
   z: -908,
