@@ -885,26 +885,36 @@
       // plates cannot sum to white.
       const buildSignage = (inst: Inst[]) => {
         if (!NIGHT || !inst.length) return;
-        // Plate: the still's top decile in L* per bin. Halo: the bin median, which is the
-        // saturated colour the still keeps in the dimmer pixels around each core.
+        // The still's signage is not one family: its bright sign pixels spread across the
+        // whole wheel, 40.7% in 90-120 deg and 36.9% in 120-180, with warm white, green and
+        // a little blue and magenta. Sample that spread per plate so the boards differ from
+        // each other the way his do. Plate is the bright core, halo the saturated bleed.
         const PLATE = [
-          [0.973, 0.914, 0.871],
-          [0.976, 0.988, 0.851],
-          [0.780, 0.988, 0.902],
-          [0.627, 0.992, 0.957],
-          [0.553, 0.765, 0.878],
-          [0.957, 0.875, 0.945]
+          [0.969, 0.949, 0.859],
+          [0.882, 0.969, 0.843],
+          [0.647, 0.976, 0.808],
+          [0.961, 0.906, 0.831],
+          [0.718, 0.910, 0.965],
+          [0.812, 0.890, 0.957],
+          [0.898, 0.906, 0.961],
+          [0.965, 0.894, 0.969],
+          [0.969, 0.855, 0.863],
+          [0.965, 0.878, 0.847]
         ];
         const HALO = [
-          [0.698, 0.467, 0.365],
           [0.922, 0.925, 0.796],
           [0.490, 0.812, 0.678],
+          [0.180, 0.760, 0.520],
+          [0.698, 0.467, 0.365],
           [0.396, 0.729, 0.737],
           [0.298, 0.427, 0.584],
+          [0.561, 0.400, 0.541],
+          [0.561, 0.400, 0.541],
+          [0.698, 0.467, 0.365],
           [0.561, 0.400, 0.541]
         ];
-        // Shares follow the still's bins, weighted to the ones we are short of.
-        const CUM = [0.06, 0.31, 0.72, 0.86, 0.93, 1.0];
+        // Cumulative shares from the still's own sign-pixel hue histogram.
+        const CUM = [0.407, 0.597, 0.776, 0.855, 0.885, 0.899, 0.910, 0.934, 0.958, 1.0];
         const pick = (u: number) => {
           for (let i = 0; i < CUM.length; i += 1) if (u <= CUM[i]) return i;
           return CUM.length - 1;
@@ -961,8 +971,8 @@
             const px = b.x + nx * (b.hw + off) + (nx === 0 ? (rnd() * 2 - 1) * b.hw : 0);
             const pz = b.z + nz * (b.hd + off) + (nz === 0 ? (rnd() * 2 - 1) * b.hd : 0);
             // Big boards 8-20 m, blade signs 3-8 m, crown accents thin - the plan's classes.
-            const bw = h < 15 ? 14 + rnd() * 16 : h < 45 ? 11 + rnd() * 19 : h < 90 ? 24 + rnd() * 34 : 6 + rnd() * 11;
-            const bh = h < 15 ? 6 + rnd() * 6 : h < 45 ? 8 + rnd() * 15 : h < 90 ? 16 + rnd() * 26 : 3 + rnd() * 8;
+            const bw = h < 15 ? 24 + rnd() * 27 : h < 45 ? 20 + rnd() * 32 : h < 90 ? 42 + rnd() * 57 : 10 + rnd() * 20;
+            const bh = h < 15 ? 10 + rnd() * 10 : h < 45 ? 13 + rnd() * 25 : h < 90 ? 27 + rnd() * 43 : 5 + rnd() * 13;
             const ci = pick(rnd());
             pos.push(px, h, pz);
             size.push(bw, bh);
@@ -1036,11 +1046,11 @@
             "}",
             "void main() {",
             "  vec2 p = abs(vUv - 0.5) * 2.0;",
-            "  float plate = 1.0 - smoothstep(0.80, 1.0, max(p.x, p.y));",
+            "  float plate = 1.0 - smoothstep(0.52, 0.66, max(p.x, p.y));",
             "  float r = length(p);",
-            "  float halo = exp(-r * r * 1.2) * vHalo * (1.0 - plate);",
+            "  float halo = exp(-max(r - 0.58, 0.0) * 3.2) * vHalo * (1.0 - plate);",
             // Premultiplied: the plate replaces, the halo adds. One draw, no summing to white.
-            "  vec3 c = vCol * plate + vHaloCol * halo * 1.5;",
+            "  vec3 c = vCol * plate + vHaloCol * halo * 1.7;",
             "  float a = clamp(plate + halo * 0.75, 0.0, 1.0);",
             "  gl_FragColor = vec4(hazeOut(c), a);",
             "}"
@@ -1488,7 +1498,13 @@
           .replace("#include <common>", "#include <common>" + NL + "varying vec3 vRoadW;")
           .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>" + NL
             + "float roadCell = fract(sin(dot(floor(vRoadW.xz / 26.0), vec2(12.9898, 78.233))) * 43758.5453);" + NL
-            + "totalEmissiveRadiance *= 0.84 + 0.30 * roadCell;");
+            // The still's roads are a blown white-cyan core inside a wide coloured bleed, not a
+            // uniformly mid-bright plate: its per-bin median is L* 70.5 and its tail reaches
+            // past 85. A cubic on the per-cell hash keeps most of the ribbon where it is and
+            // blows a scattered core through it, which is the thin line the still has.
+            + "float core = pow(roadCell, 3.0);" + NL
+            + "totalEmissiveRadiance *= 0.62 + 0.42 * roadCell + 1.5 * core;" + NL
+            + "totalEmissiveRadiance += vec3(0.55, 0.95, 1.0) * core * 0.55;");
       };
       const matBorders = new THREE.MeshLambertMaterial({
         color: lift(0x25334a),
