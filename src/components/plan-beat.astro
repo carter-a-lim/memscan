@@ -883,12 +883,18 @@
       // is what a neon tube actually is: a blown core with a coloured bleed. Premultiplied
       // alpha carries both in one draw - the plate replaces, the halo adds - so overlapping
       // plates cannot sum to white.
+      // The still's bright pixels divide 66.1% ribbon, 5.8% disc, 33.9% signage; ours were
+      // 99.8% ribbon. This draws the emitters.
+      //
+      // Restraint is the whole job here. The first version glowed everywhere at once and the
+      // frame went milky: walls 1.47% of frame above L* 85 against the still's 0.74%, dark
+      // 40.6% against 46.3%. The still reads as a city because its lights are discrete and
+      // the space between them is black. So: fewer plates, a halo that stays in the plate's
+      // own plane and dies quickly, and a sub-population of plates that carry the still's own
+      // bin luminance and chroma instead of all sitting near-white.
       const buildSignage = (inst: Inst[]) => {
         if (!NIGHT || !inst.length) return;
-        // The still's signage is not one family: its bright sign pixels spread across the
-        // whole wheel, 40.7% in 90-120 deg and 36.9% in 120-180, with warm white, green and
-        // a little blue and magenta. Sample that spread per plate so the boards differ from
-        // each other the way his do. Plate is the bright core, halo the saturated bleed.
+        // Bright plates: the still's top decile in L* per bin, which is pale and high.
         const PLATE = [
           [0.969, 0.949, 0.859],
           [0.882, 0.969, 0.843],
@@ -913,13 +919,23 @@
           [0.698, 0.467, 0.365],
           [0.561, 0.400, 0.541]
         ];
-        // Cumulative shares from the still's own sign-pixel hue histogram.
+        // Chromatic plates: the still's own bin median L* and C*, which is much darker and
+        // much more chromatic than the top decile. Green-teal is L* 77.2 C* 33.7 and magenta
+        // 48.6 / 26.1; those two bins cannot close from near-white plates at all.
+        // Held at the bin's hue and chroma but lifted over L* 85, so the population reads in
+        // its own bin and still counts as signage rather than falling back into the walls.
+        const CHROM = [
+          [0.620, 0.980, 0.840],
+          [0.300, 0.920, 0.660],
+          [0.780, 0.560, 0.750],
+          [0.880, 0.600, 0.470],
+          [0.550, 0.900, 0.910]
+        ];
         const CUM = [0.407, 0.597, 0.776, 0.855, 0.885, 0.899, 0.910, 0.934, 0.958, 1.0];
         const pick = (u: number) => {
           for (let i = 0; i < CUM.length; i += 1) if (u <= CUM[i]) return i;
           return CUM.length - 1;
         };
-        // Height above the nearest street, from the still: median 60.3 m, p10 7.2, p90 378.
         const MU = Math.log(60.3);
         const SIG = 1.6;
         let seed = 0x6d2b79f5;
@@ -933,8 +949,6 @@
           const u = Math.max(rnd(), 1e-6);
           return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rnd());
         };
-        // The still concentrates its signs: density falls away from the medallion. Weight
-        // the draw by distance from the mass centroid so the core is hot and the edge thin.
         let cx = 0;
         let cz = 0;
         for (const b of inst) {
@@ -943,6 +957,8 @@
         }
         cx /= inst.length;
         cz /= inst.length;
+        let far = 1;
+        for (const b of inst) far = Math.max(far, Math.hypot(b.x - cx, b.z - cz));
         const pos: number[] = [];
         const size: number[] = [];
         const nrm: number[] = [];
@@ -951,35 +967,50 @@
         const halo: number[] = [];
         for (const b of inst) {
           if (b.h < 20) continue;
-          const d = Math.hypot(b.x - cx, b.z - cz);
-          const w = Math.exp(-d / 900) * 0.85 + 0.15;
-          if (rnd() > w * 1.2) continue;
-          const n = 1 + Math.floor(rnd() * 2);
+          const d = Math.hypot(b.x - cx, b.z - cz) / far;
+          // Concentrate: the still's lights are a small number of hot places, not a scatter.
+          const w = Math.exp(-d * 2.2) * 0.8 + 0.2;
+          if (rnd() > w * 1.75) continue;
+          const n = 1;
           for (let k = 0; k < n; k += 1) {
-            // A sign cannot stand above its own roof, so the still's distribution is drawn
-            // first and then clamped to the building rather than rejecting the draw.
             const h = Math.min(b.h - 1, Math.min(380, Math.max(5, Math.exp(MU + SIG * gauss()))));
             if (h < 4) continue;
-            // Put the plate on the face that looks away from the city centre: at the plan
-            // pose that is the face the camera can see, and the other three are back-facing
-            // and draw nothing.
             const ax = b.x - cx;
             const az = b.z - cz;
             const nx = Math.abs(ax) > Math.abs(az) ? Math.sign(ax) : 0;
             const nz = nx === 0 ? Math.sign(az) : 0;
             const off = 0.9;
-            const px = b.x + nx * (b.hw + off) + (nx === 0 ? (rnd() * 2 - 1) * b.hw : 0);
-            const pz = b.z + nz * (b.hd + off) + (nz === 0 ? (rnd() * 2 - 1) * b.hd : 0);
-            // Big boards 8-20 m, blade signs 3-8 m, crown accents thin - the plan's classes.
+            const px = b.x + nx * (b.hw + off);
+            const pz = b.z + nz * (b.hd + off);
             const bw = h < 15 ? 24 + rnd() * 27 : h < 45 ? 20 + rnd() * 32 : h < 90 ? 42 + rnd() * 57 : 10 + rnd() * 20;
             const bh = h < 15 ? 10 + rnd() * 10 : h < 45 ? 13 + rnd() * 25 : h < 90 ? 27 + rnd() * 43 : 5 + rnd() * 13;
-            const ci = pick(rnd());
-            pos.push(px, h, pz);
-            size.push(bw, bh);
-            nrm.push(nx, nz);
-            col.push(PLATE[ci][0], PLATE[ci][1], PLATE[ci][2]);
-            hcol.push(HALO[ci][0], HALO[ci][1], HALO[ci][2]);
-            halo.push(0.35 + rnd() * 0.45);
+            // Warmth is a region, not a statistic: the still's warm pixels sit at the frame
+            // edge (70.7% of lit pixels beyond r 0.80), so the outer band carries the warm
+            // population and the core stays cool.
+            const warmBand = d > 0.55;
+            const chromatic = rnd() < 0.42;
+            let ci: number;
+            if (chromatic) {
+              ci = warmBand ? (rnd() < 0.5 ? 3 : 2) : (rnd() < 0.6 ? 0 : 1);
+              const c = CHROM[ci];
+              pos.push(px, h, pz);
+              size.push(bw, bh);
+              nrm.push(nx, nz);
+              col.push(c[0], c[1], c[2]);
+              hcol.push(c[0], c[1], c[2]);
+              halo.push(0.0);
+            } else {
+              ci = pick(rnd());
+              if (warmBand && rnd() < 0.45) ci = rnd() < 0.5 ? 3 : 8;
+              const p2 = PLATE[ci];
+              const hc = HALO[ci];
+              pos.push(px, h, pz);
+              size.push(bw, bh);
+              nrm.push(nx, nz);
+              col.push(p2[0], p2[1], p2[2]);
+              hcol.push(hc[0], hc[1], hc[2]);
+              halo.push(0.4 + rnd() * 0.4);
+            }
           }
         }
         if (!pos.length) return;
@@ -1018,13 +1049,8 @@
             "  vHaloCol = aHaloCol;",
             "  vHalo = aHalo;",
             "  vWD = aPos;",
-            // A facade plate: width along the face tangent, height up the wall. Not a
-            // billboard - a billboard at this pitch lies flat on the roof.
-            // A plate leaning out over the street, on the face the camera can see. Dead
-            // vertical is edge-on at this 69 deg pitch and draws almost nothing; a square
-            // camera-facing quad reads as a patch lying on the roof. A sign angled up and
-            // out is what a roof board actually is, and it presents a face to a camera
-            // looking down.
+            // The halo lives in the plate's own plane, so it bleeds along the surface the
+            // sign stands on and stops at its edge instead of painting the facade behind.
             "  vec3 tang = vec3(-aNrm.y, 0.0, aNrm.x);",
             "  vec3 upv = normalize(vec3(aNrm.x * 0.8, 1.0, aNrm.y * 0.8));",
             "  vec3 wp = aPos + tang * (position.x * aSize.x) + upv * ((position.y + 0.5) * aSize.y);",
@@ -1048,10 +1074,10 @@
             "  vec2 p = abs(vUv - 0.5) * 2.0;",
             "  float plate = 1.0 - smoothstep(0.52, 0.66, max(p.x, p.y));",
             "  float r = length(p);",
-            "  float halo = exp(-max(r - 0.58, 0.0) * 3.2) * vHalo * (1.0 - plate);",
-            // Premultiplied: the plate replaces, the halo adds. One draw, no summing to white.
-            "  vec3 c = vCol * plate + vHaloCol * halo * 1.7;",
-            "  float a = clamp(plate + halo * 0.75, 0.0, 1.0);",
+            // Tight: it dies inside the quad, so it cannot reach the next facade.
+            "  float halo = exp(-max(r - 0.58, 0.0) * 6.0) * vHalo * (1.0 - plate);",
+            "  vec3 c = vCol * plate + vHaloCol * halo * 0.9;",
+            "  float a = clamp(plate + halo * 0.6, 0.0, 1.0);",
             "  gl_FragColor = vec4(hazeOut(c), a);",
             "}"
           ].join(String.fromCharCode(10)),
@@ -1503,8 +1529,8 @@
             // past 85. A cubic on the per-cell hash keeps most of the ribbon where it is and
             // blows a scattered core through it, which is the thin line the still has.
             + "float core = pow(roadCell, 3.0);" + NL
-            + "totalEmissiveRadiance *= 0.62 + 0.42 * roadCell + 1.5 * core;" + NL
-            + "totalEmissiveRadiance += vec3(0.55, 0.95, 1.0) * core * 0.55;");
+            + "totalEmissiveRadiance *= 0.62 + 0.42 * roadCell + 2.3 * core;" + NL
+            + "totalEmissiveRadiance += vec3(0.55, 0.95, 1.0) * core * 0.85;");
       };
       const matBorders = new THREE.MeshLambertMaterial({
         color: lift(0x25334a),
