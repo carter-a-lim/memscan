@@ -119,11 +119,13 @@
         // A bare load has no ?edge at all, and Number(null) is 0 — which silently turned the
         // rim off on the route Carter opens. Absent means the default, not zero.
         const raw = val === null ? NaN : Number(val);
-        // Cyan rims, measured as rim pixels (luma > 0.45) over a projected mass mask: 0.55 was
-        // 0.1986 of the mass before the `_m` fold existed. Their shader multiplies the rim by the
-        // same modulation (`mix(base, edgeTint, edge) * modulation`), which halves that density at
-        // 0.55 — 1.20 restores it (0.1956 against their board's 0.194; 1.10 measures 0.1892).
-        return Number.isFinite(raw) && raw >= 0 && raw <= 2 ? raw : 1.2;
+        // The rim is their edge, not ours: their theme.css carries --scene-buildings #8aacbf and
+        // --scene-buildings-edge #00f0ff, and their shader tints the edge by 2·luma(base) before
+        // mixing it into the albedo. The tint and the pow-30 band live in the fragment shader;
+        // this is only how far up the ramp it runs. Measured against their board at our pose,
+        // rim luma over the face it outlines is 2.56 at 0.30 and 2.58 on their own frame — a lift
+        // on the face rather than a neon outline, which is what 1.2 with a pow-9 band looked like.
+        return Number.isFinite(raw) && raw >= 0 && raw <= 2 ? raw : 0.3;
       })();
       const SUN_AZ = (107 * Math.PI) / 180;
       const SUN_EL = (7 * Math.PI) / 180;
@@ -657,12 +659,12 @@
             "    float hw = max(max(fwidth(X), fwidth(fuv.x)), fwidth(fuv.y)) * 0.5;",
             "    float lo = clamp(X - hw, 0.0, 1.0);",
             "    float hi = clamp(X + hw, 0.0, 1.0);",
-            "    float e = clamp((pow(hi, 9.0) - pow(lo, 9.0)) / max((hi - lo) * 9.0, 1e-5), 0.0, 1.0);",
+            "    float e = clamp((pow(hi, 30.0) - pow(lo, 30.0)) / max((hi - lo) * 30.0, 1e-5), 0.0, 1.0);",
             // One tone from the ramp — cyan #35E0E0 — constant on every face, so
             // intensity is the only variable and the grade cannot colour-shift a rim.
             // White rims at this density read as a lit architectural model; cyan reads
             // as the city's own light, which is what the register asks for.
-            "    c += vec3(0.208, 0.878, 0.878) * e * uEdge * mMod;",
+            "    c += vec3(0.0, 0.941, 1.0) * (2.0 * 0.652) * e * uEdge * mMod;",
             "    c = grade(acesSsts(c * uExposure * 3.2));",
             "    outColor = vec4(c, 1.0);",
             "  } else {",
