@@ -70,17 +70,45 @@
       import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 
       const BASE = "https://nczoning.net/assets/glb-meshopt/";
+      // Their structural set: everything that is already in world space in the GLB.
+      // The landmarks are not — they are authored at their own origins and placed by
+      // their entity table — so they load through `LANDMARK_META` instead.
       const FILES = [
         "3dmap_terrain.glb",
         "3dmap_roads.glb",
         "3dmap_roads_borders.glb",
         "3dmap_metro.glb",
-        "3dmap_water.glb",
-        "3dmap_obelisk.glb",
-        "rcr_park_ferris_wheel.glb",
-        "northoak_sign_a.glb",
-        "cz_cz_building_h_icosphere.glb"
+        "3dmap_water.glb"
       ];
+      /**
+       * Their landmark placements, copied field for field from `LANDMARK_META` in
+       * their `three-scene.js:1822`: XY from their CET footprints, Z from each
+       * entity's `localTransform.Position.z` (the CET height), orientation from the
+       * entity's `[i,j,k,r]`. Two of the eight placements share one file (the park
+       * ferris wheel appears twice), so eight placements load seven GLBs.
+       */
+      type LandmarkMeta = { file: string; cetX: number; cetY: number; cetZ: number; qi: number; qj: number; qk: number; qr: number };
+      const LANDMARK_META: LandmarkMeta[] = [
+        { file: "3dmap_obelisk.glb", cetX: -1714.5, cetY: -2331.3, cetZ: 35.68, qi: -0.0436, qj: -0.0019, qk: 0.9981, qr: 0.0436 },
+        { file: "monument_ave_pyramid.glb", cetX: -1595.2, cetY: -2344.3, cetZ: 55.74, qi: 0.0, qj: 0.0, qk: 0.0, qr: 1.0 },
+        { file: "3dmap_statue_splash_a.glb", cetX: -1673.8, cetY: -2466.1, cetZ: 43.2, qi: 0.0, qj: 0.0, qk: -0.9483, qr: 0.3173 },
+        { file: "3dmap_ext_monument_av_building_b.glb", cetX: -1717.3, cetY: -2412.0, cetZ: -8.02, qi: 0.0, qj: 0.0, qk: -0.4462, qr: 0.8949 },
+        { file: "northoak_sign_a.glb", cetX: 196.9, cetY: 873.7, cetZ: 152.76, qi: -0.02, qj: 0.0668, qk: 0.2864, qr: 0.9556 },
+        { file: "cz_cz_building_h_icosphere.glb", cetX: -1974.8, cetY: -2701.0, cetZ: 102.7, qi: 0.482, qj: 0.0921, qk: -0.8411, qr: 0.2276 },
+        { file: "rcr_park_ferris_wheel.glb", cetX: -2442.4, cetY: -2178.0, cetZ: 34.26, qi: 0.0, qj: 0.0, qk: -0.7254, qr: 0.6884 },
+        { file: "rcr_park_ferris_wheel.glb", cetX: 445.2, cetY: -1672.2, cetZ: 10.87, qi: -0.4513, qj: -0.2239, qk: 0.4591, qr: 0.7317 }
+      ];
+      /** Their `--scene-landmarks` default (`theme.css:147`). */
+      const LM_TINT = 0x8aacbf;
+      const LM_ON = (new URLSearchParams(location.search).get("lm") ?? "1") !== "0";
+      type LmEntry = {
+        file: string;
+        at: number[];
+        ok: boolean;
+        meshes: number;
+        triangles: number;
+        box: { min: number[]; max: number[] } | null;
+      };
 
       const stage = document.getElementById("stage")!;
       const hudLoaded = document.getElementById("hud-loaded")!;
@@ -702,7 +730,7 @@
       const fitCentre = new THREE.Vector3();
       let bytes = 0;
       let loaded = 0;
-      const total = FILES.length;
+      const total = FILES.length + new Set(LANDMARK_META.map((m) => m.file)).size;
 
       let massMaterial: THREE.RawShaderMaterial | null = null;
       const draw = () => {
@@ -806,6 +834,98 @@
             () => resolve()
           );
         });
+
+      /**
+       * Their landmarks, on their treatment. `loadLandmarks()` in their
+       * `three-scene.js:1837` builds ONE flat-shaded material from
+       * `--scene-landmarks` and hands it to every landmark mesh, discarding each GLB's
+       * own material; that shared tint is what makes the meshes read as part of the
+       * map instead of props dropped into it. Placement is their entity table's CET
+       * transform converted to their world (X = CET X, Y = CET Z, Z = −CET Y), and each
+       * mesh keeps its source local transform — under `KHR_mesh_quantization` that
+       * transform is the dequantisation, so dropping it renders int16 vertices at
+       * 0–65535 instead of metres.
+       */
+      const addLandmarks = async () => {
+        const unique = [...new Set(LANDMARK_META.map((m) => m.file))];
+        const sources = new Map<string, THREE.Object3D | null>();
+        await Promise.all(
+          unique.map(
+            (file) =>
+              new Promise<void>((resolve) => {
+                loader.load(
+                  BASE + file,
+                  (gltf) => {
+                    gltf.scene.updateMatrixWorld(true);
+                    sources.set(file, gltf.scene);
+                    loaded += 1;
+                    hudLoaded.textContent = `${loaded} of ${total} files`;
+                    resolve();
+                  },
+                  undefined,
+                  () => {
+                    sources.set(file, null);
+                    resolve();
+                  }
+                );
+              })
+          )
+        );
+        const mat = new THREE.MeshLambertMaterial({ color: lift(LM_TINT), flatShading: true });
+        const group = new THREE.Group();
+        group.name = "landmarks";
+        const entries: LmEntry[] = [];
+        for (const meta of LANDMARK_META) {
+          const entry: LmEntry = { file: meta.file, at: [meta.cetX, meta.cetZ, -meta.cetY], ok: false, meshes: 0, triangles: 0, box: null };
+          const source = sources.get(meta.file) ?? null;
+          if (!source) {
+            entries.push(entry);
+            continue;
+          }
+          const container = new THREE.Group();
+          container.name = `landmark-${meta.file.replace(/\.glb$/, "")}-${entries.length}`;
+          container.position.set(meta.cetX, meta.cetZ, -meta.cetY);
+          // CET (Z-up) → their world (Y-up): x = qi, y = qk, z = −qj, w = qr.
+          container.quaternion.set(meta.qi, meta.qk, -meta.qj, meta.qr).normalize();
+          source.traverse((child) => {
+            const src = child as THREE.Mesh;
+            if (!src.isMesh) return;
+            const mesh = new THREE.Mesh(src.geometry, mat);
+            mesh.position.copy(src.position);
+            mesh.quaternion.copy(src.quaternion);
+            mesh.scale.copy(src.scale);
+            container.add(mesh);
+            const geo = src.geometry as THREE.BufferGeometry;
+            entry.meshes += 1;
+            entry.triangles += (geo.index ? geo.index.count : geo.getAttribute("position").count) / 3;
+          });
+          group.add(container);
+          entries.push(entry);
+        }
+        group.updateMatrixWorld(true);
+        // World-space bounds per placement, so "does it land in the frame" is a
+        // measurement against the real camera rather than an assumption.
+        group.children.forEach((container, i) => {
+          const box = new THREE.Box3().setFromObject(container);
+          const entry = entries[i];
+          entry.ok = entry.meshes > 0 && !box.isEmpty();
+          entry.box = box.isEmpty() ? null : { min: box.min.toArray(), max: box.max.toArray() };
+        });
+        group.visible = LM_ON;
+        scene.add(group);
+        const triangles = entries.reduce((sum, e) => sum + e.triangles, 0);
+        (window as unknown as { __landmarks: unknown }).__landmarks = {
+          on: LM_ON,
+          files: unique.length,
+          placements: entries.length,
+          placed: entries.filter((e) => e.ok).length,
+          triangles,
+          tint: `#${LM_TINT.toString(16)}`,
+          entries
+        };
+        (window as unknown as { __landmarkGroup: unknown }).__landmarkGroup = group;
+        draw();
+      };
 
       /** Bytes as the browser actually transferred them, which needs no CORS header. */
       /**
@@ -921,6 +1041,7 @@
       (async () => {
         for (const f of FILES) await loadOne(f);
         fit();
+        await addLandmarks();
         await addMass();
         proveLanding();
         measureBytes();
