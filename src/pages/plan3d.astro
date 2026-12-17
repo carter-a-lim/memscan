@@ -96,7 +96,18 @@
       const scene = new THREE.Scene();
       // Fog is set from the scene's own size once it has loaded: a fixed range
       // against an 8 km terrain swallows the whole picture.
-      const camera = new THREE.PerspectiveCamera(50, stage.clientWidth / Math.max(1, stage.clientHeight), 1, 20000);
+      // Field of view is a query parameter so the long-lens comparison is the same build:
+      // 50 is the authored lens, 25 is the one their board uses.
+      const FOV_DEG = (() => {
+        const raw = Number(new URLSearchParams(location.search).get("fov"));
+        return Number.isFinite(raw) && raw >= 15 && raw <= 70 ? raw : 50;
+      })();
+      const CELL_M = (() => {
+        const raw = Number(new URLSearchParams(location.search).get("cell"));
+        return Number.isFinite(raw) && raw >= 6 && raw <= 16 ? raw : 8;
+      })();
+
+      const camera = new THREE.PerspectiveCamera(FOV_DEG, stage.clientWidth / Math.max(1, stage.clientHeight), 1, 20000);
 
       const light = new THREE.DirectionalLight(0xdfe9f5, 1.9);
       light.position.set(-0.45, 0.9, 0.5);
@@ -126,16 +137,39 @@
         return [dx * REG_C - dz * REG_S + REG.src[0], dx * REG_S + dz * REG_C + REG.src[1]];
       };
 
-      const buildMass = () => {
-        const h = Math.ceil((ROWS.length * 2) / TEX_W);
-        const data = new Float32Array(TEX_W * h * 4);
+      // The mass is cut into small cells inside each parcel, the way their board's mass is
+      // built from thousands of small boxes rather than one box per block. Cell size is a
+      // ladder: 8 m first, then 10, then 12 if the frame budget goes over 20 ms.
+      const CELL_LADDER = [8, 10, 12];
+      const EDGE_SCALE = 0.6;
+      const LOD_FAR_M = 1400;
+
+      const hash01 = (x: number, z: number) => {
+        const v = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+        return v - Math.floor(v);
+      };
+
+      const inPolygon = (poly: Array<[number, number]>, x: number, z: number) => {
+        let inside = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+          const [xi, zi] = poly[i];
+          const [xj, zj] = poly[j];
+          if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+        }
+        return inside;
+      };
+
+      const buildMass = (cellM: number) => {
+        type Inst = { x: number; z: number; hw: number; hd: number; h: number; yaw: number; interior: number; grow: number; lod: number };
+        const inst: Inst[] = [];
         const centres: Array<[number, number]> = [];
-        // How enclosed each box is, before anything is drawn: neighbours within ~45 m.
-        // Their board darkens the mass at a street edge and keeps block interiors pale,
-        // which is a property of the block, not of the individual box.
+
+        // How enclosed each parcel is: neighbours within ~45 m, a property of the block
+        // rather than of one box, which is what decides the occlusion inside it.
         const cell = 30;
         const occupancy = new Map<string, number>();
         const bucket = (x: number, z: number) => `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
+        const boxCentres: Array<[number, number]> = [];
         for (const row of ROWS) {
           const poly = row[2];
           let mx = 0;
@@ -144,34 +178,36 @@
             mx += x;
             mz += z;
           }
+          boxCentres.push([mx / poly.length, mz / poly.length]);
           const k = bucket(mx / poly.length, mz / poly.length);
           occupancy.set(k, (occupancy.get(k) ?? 0) + 1);
         }
-        // Half-axes of each box, so a gap can be measured whole rather than centre to centre.
-        const half: Array<[number, number]> = ROWS.map((row) => {
+        const interiorOf = (x: number, z: number) => {
+          let n = 0;
+          const gx = Math.floor(x / cell);
+          const gz = Math.floor(z / cell);
+          for (let i = -1; i <= 1; i += 1) {
+            for (let j = -1; j <= 1; j += 1) n += occupancy.get(`${gx + i},${gz + j}`) ?? 0;
+          }
+          return Math.min(1, n / 10);
+        };
+
+        // Half-axes, so the gap between two blocks is measured whole.
+        const half: Array<[number, number]> = [];
+        for (const row of ROWS) {
           const poly = row[2];
           let minX = Infinity;
           let maxX = -Infinity;
           let minZ = Infinity;
           let maxZ = -Infinity;
           for (const [x, z] of poly) {
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (z < minZ) minZ = z;
-            if (z > maxZ) maxZ = z;
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+            minZ = Math.min(minZ, z);
+            maxZ = Math.max(maxZ, z);
           }
-          return [(maxX - minX) / 2, (maxZ - minZ) / 2];
-        });
-        const boxCentres: Array<[number, number]> = ROWS.map((row) => {
-          const poly = row[2];
-          let mx = 0;
-          let mz = 0;
-          for (const [x, z] of poly) {
-            mx += x;
-            mz += z;
-          }
-          return [mx / poly.length, mz / poly.length];
-        });
+          half.push([(maxX - minX) / 2, (maxZ - minZ) / 2]);
+        }
         const nearCell = 40;
         const nearGrid = new Map<string, number[]>();
         boxCentres.forEach(([x, z], i) => {
@@ -189,25 +225,13 @@
             for (let b = -1; b <= 1; b += 1) {
               for (const j of nearGrid.get(`${gx + a},${gz + b}`) ?? []) {
                 if (j === i) continue;
-                const dx = boxCentres[j][0] - x;
-                const dz = boxCentres[j][1] - z;
-                const gap = Math.hypot(dx, dz) - half[i][0] - half[j][0];
+                const gap = Math.hypot(boxCentres[j][0] - x, boxCentres[j][1] - z) - half[i][0] - half[j][0];
                 if (gap < best) best = gap;
               }
             }
           }
           if (!Number.isFinite(best)) return 0;
           return Math.min(GROW_MAX_M, Math.max(0, best * 0.5 + 0.3));
-        };
-
-        const interiorOf = (x: number, z: number) => {
-          let n = 0;
-          const gx = Math.floor(x / cell);
-          const gz = Math.floor(z / cell);
-          for (let i = -1; i <= 1; i += 1) {
-            for (let j = -1; j <= 1; j += 1) n += occupancy.get(`${gx + i},${gz + j}`) ?? 0;
-          }
-          return Math.min(1, n / 10);
         };
 
         ROWS.forEach((row, i) => {
@@ -239,21 +263,80 @@
               yaw = Math.atan2(z2 - z1, x2 - x1);
             }
           }
-          // The table is already in their frame: mapped through toCet the same boxes sit a
-          // 231 m median off their road vertices, in table coordinates 17.7 m. Reported in
-          // reports/MEMS-31.md — the similarity above is recorded, not applied.
-          const [tx, tz] = [cx, cz];
-          const a = i * 8;
-          data[a] = tx;
-          data[a + 1] = tz;
-          data[a + 2] = (maxX - minX) / 2 / REG.scale;
-          data[a + 3] = (maxZ - minZ) / 2 / REG.scale;
-          data[a + 4] = Math.max(2, row[1]);
-          data[a + 6] = interiorOf(cx, cz);
-          data[a + 7] = growOf(i);
-          data[a + 5] = yaw + REG_TH;
-          centres.push([tx, tz]);
+          const height = Math.max(2, row[1]);
+          const interior = interiorOf(cx, cz);
+          centres.push([cx, cz]);
+          // The coarse box is the far band: past LOD_FAR_M a cell is under a pixel.
+          inst.push({
+            x: cx,
+            z: cz,
+            hw: (maxX - minX) / 2,
+            hd: (maxZ - minZ) / 2,
+            h: height,
+            yaw,
+            interior,
+            grow: growOf(i),
+            lod: 1
+          });
+
+          const spanX = maxX - minX;
+          const spanZ = maxZ - minZ;
+          const nx = Math.max(1, Math.round(spanX / cellM));
+          const nz = Math.max(1, Math.round(spanZ / cellM));
+          const cw = spanX / nx;
+          const cd = spanZ / nz;
+          const filled: boolean[][] = [];
+          for (let gy = 0; gy < nz; gy += 1) {
+            const line: boolean[] = [];
+            for (let gx = 0; gx < nx; gx += 1) {
+              line.push(inPolygon(poly, minX + (gx + 0.5) * cw, minZ + (gy + 0.5) * cd));
+            }
+            filled.push(line);
+          }
+          const gapAt = (gx: number, gy: number) => gx < 0 || gy < 0 || gx >= nx || gy >= nz || !filled[gy][gx];
+          for (let gy = 0; gy < nz; gy += 1) {
+            for (let gx = 0; gx < nx; gx += 1) {
+              if (!filled[gy][gx]) continue;
+              const px = minX + (gx + 0.5) * cw;
+              const pz = minZ + (gy + 0.5) * cd;
+              const edge = gapAt(gx - 1, gy) || gapAt(gx + 1, gy) || gapAt(gx, gy - 1) || gapAt(gx, gy + 1);
+              inst.push({
+                x: px,
+                z: pz,
+                hw: cw * 0.46,
+                hd: cd * 0.46,
+                h: Math.max(1.5, height * (edge ? EDGE_SCALE : 0.85 + 0.3 * hash01(px, pz))),
+                yaw,
+                interior,
+                grow: 0,
+                lod: 0
+              });
+            }
+          }
         });
+
+        const h = Math.ceil((inst.length * 2) / TEX_W);
+        const data = new Float32Array(TEX_W * h * 4);
+        inst.forEach((b, i) => {
+          const a = i * 8;
+          data[a] = b.x;
+          data[a + 1] = b.z;
+          data[a + 2] = b.hw;
+          data[a + 3] = b.hd;
+          data[a + 4] = b.h;
+          data[a + 5] = b.yaw;
+          data[a + 6] = b.interior + 2 * b.lod;
+          data[a + 7] = b.grow;
+        });
+        (window as unknown as { __massCentres: Array<[number, number]> }).__massCentres = centres;
+        for (const [x, z] of centres) massBox.expandByPoint(new THREE.Vector3(x, 0, z));
+        (window as unknown as { __massCounts: unknown }).__massCounts = {
+          cellM,
+          cells: inst.length - ROWS.length,
+          coarse: ROWS.length,
+          total: inst.length
+        };
+
         const tex = new THREE.DataTexture(data, TEX_W, h, THREE.RGBAFormat, THREE.FloatType);
         tex.minFilter = THREE.NearestFilter;
         tex.magFilter = THREE.NearestFilter;
@@ -266,7 +349,7 @@
         geom.index = box.index;
         geom.setAttribute("position", box.getAttribute("position"));
         geom.setAttribute("normal", box.getAttribute("normal"));
-        geom.instanceCount = ROWS.length;
+        geom.instanceCount = inst.length;
 
         const mat = new THREE.RawShaderMaterial({
           glslVersion: THREE.GLSL3,
@@ -274,6 +357,8 @@
             uData: { value: tex },
             uW: { value: TEX_W },
             uGrow: { value: 0 },
+            uCam: { value: new THREE.Vector2() },
+            uLodFar: { value: LOD_FAR_M },
             uExposure: { value: 1.0 },
             uLight: { value: new THREE.Vector3(-0.45, 0.78, 0.44) }
           },
@@ -287,6 +372,8 @@
             "uniform sampler2D uData;",
             "uniform int uW;",
             "uniform float uGrow;",
+            "uniform vec2 uCam;",
+            "uniform float uLodFar;",
             "out vec3 vN;",
             "out float vH;",
             "out float vInterior;",
@@ -296,6 +383,13 @@
             "  vec4 B = texelFetch(uData, ivec2((i + 1) % uW, (i + 1) / uW), 0);",
             "  float ca = cos(B.y);",
             "  float sa = sin(B.y);",
+            "  float interior = mod(B.z, 2.0);",
+            "  float lod = floor(B.z * 0.5);",
+            "  float dist = distance(uCam, A.xy);",
+            "  if ((lod < 0.5 && dist > uLodFar) || (lod > 0.5 && dist <= uLodFar)) {",
+            "    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);",
+            "    return;",
+            "  }",
             "  vec3 p = position;",
             "  p.x *= A.z * 2.0 + B.w;",
             "  p.z *= A.w * 2.0 + B.w;",
@@ -303,7 +397,7 @@
             "  p = vec3(A.x + r.x, p.y * B.x, A.y + r.y);",
             "  vN = vec3(normal.x * ca - normal.z * sa, normal.y, normal.x * sa + normal.z * ca);",
             "  vH = B.x;",
-            "  vInterior = B.z;",
+            "  vInterior = interior;",
             "  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);",
             "}"
           ].join("\n"),
@@ -328,6 +422,7 @@
           ].join("\n")
         });
 
+        massMaterial = mat;
         const mesh = new THREE.Mesh(geom, mat);
         mesh.frustumCulled = false;
         (window as unknown as { __massCentres: Array<[number, number]> }).__massCentres = centres;
@@ -355,7 +450,15 @@
       let loaded = 0;
       const total = FILES.length;
 
-      const draw = () => renderer.render(scene, camera);
+      let massMaterial: THREE.RawShaderMaterial | null = null;
+      const draw = () => {
+        if (massMaterial) massMaterial.uniforms.uCam.value.set(camera.position.x, camera.position.z);
+        renderer.render(scene, camera);
+        const tele = (window as unknown as { __plan3d?: Record<string, unknown> }).__plan3d ?? {};
+        tele.calls = renderer.info.render.calls;
+        tele.triangles = renderer.info.render.triangles;
+        (window as unknown as { __plan3d: unknown }).__plan3d = tele;
+      };
       // The plan pose is Carter's authored 46 degrees. Their board tilts 64; `?tilt=64`
       // exists to let the two be compared, never to change the beat.
       const TILT_DEG = (() => {
@@ -374,7 +477,10 @@
         const centre = frameBox.getCenter(new THREE.Vector3());
         const r = Math.min(Math.max(frameSize.x, frameSize.z) * 3, Math.max(400, viewRadius));
         const tilt = (TILT_DEG * Math.PI) / 180;
-        camera.position.set(centre.x + r * 0.18, centre.y + r * 1.42 * Math.cos(tilt), centre.z + r * 1.42 * Math.sin(tilt));
+        // Hold the authored 50-degree framing when the lens changes, so a long-lens still
+        // is the same shot through a different field of view.
+        const reach = r * 1.42 * (Math.tan((25 * Math.PI) / 180) / Math.tan((FOV_DEG * Math.PI) / 360));
+        camera.position.set(centre.x + r * 0.18, centre.y + reach * Math.cos(tilt), centre.z + reach * Math.sin(tilt));
         camera.lookAt(centre.x, centre.y, centre.z);
         camera.far = Math.max(20000, span * 4);
         camera.updateProjectionMatrix();
@@ -504,7 +610,10 @@
 
       const addMass = () => {
         try {
-          scene.add(buildMass());
+          scene.add(buildMass(CELL_M));
+          // The mass decides the frame: refit once it exists, or the camera stays on the
+          // whole ground mesh and the district lands off-centre.
+          fit();
           renderer.render(scene, camera);
         } catch (err) {
           (window as unknown as { __plan3dError?: string }).__plan3dError = String(err).slice(0, 300);
