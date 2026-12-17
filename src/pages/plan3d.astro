@@ -757,6 +757,11 @@
         hudBytes.textContent = bytes ? ` · ${Math.round(bytes / 1024)} KB` : "";
       };
 
+      const w0 = window as unknown as { __planCam?: unknown; __planScene?: unknown; __planDraw?: () => void };
+      w0.__planCam = camera;
+      w0.__planScene = scene;
+      w0.__planDraw = draw;
+
       (async () => {
         for (const f of FILES) await loadOne(f);
         fit();
