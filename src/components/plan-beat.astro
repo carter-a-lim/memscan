@@ -893,6 +893,7 @@
         geom.setAttribute("position", box.getAttribute("position"));
         geom.setAttribute("normal", box.getAttribute("normal"));
         geom.instanceCount = inst.length;
+        massTables.push({ geom, tex, data, count: inst.length });
 
         // Their mass material, ported from `buildBuildingMaterial()` in their
         // `assets/js/three-scene.js` 2169-2301: a Lambert surface whose albedo is
@@ -1226,6 +1227,17 @@
       const total = FILES.length + new Set(LANDMARK_META.map((m) => m.file)).size;
 
       const massMaterials: THREE.RawShaderMaterial[] = [];
+      /**
+       * Every mass table's GPU payload, kept so the establishing pose can rewrite it: the
+       * instances that pose keeps are packed to the front of the same data texture and the
+       * draw's instanceCount is cut to them. `data` is the authored array and is never
+       * mutated — a cull allocates its own array and a restore points back at this one.
+       */
+      type MassTable = { geom: THREE.InstancedBufferGeometry; tex: THREE.DataTexture; data: Float32Array; count: number };
+      const massTables: MassTable[] = [];
+      // `?cull=0` draws the establishing pose uncut, which is the A/B for the culling gate.
+      const CULL_ON = new URLSearchParams(location.search).get("cull") !== "0";
+      const massCull = { applied: false, visible: 0, total: 0, margin: 0.15, minPx: 0.5 };
       const frustum = new THREE.Frustum();
       let massTotal = 0;
       /**
@@ -3670,11 +3682,241 @@
         beatLog.push({ t: startedAt, p, phase: "descent", fov: pose.fov, tilt: pose.tilt, reach: pose.reach, ms });
         (window as unknown as { __beat?: unknown }).__beat = { q: HANDOVER + p * (1 - HANDOVER), phase: "descent", p, ...pose, ...probe(), ms };
       };
+      /**
+       * The establishing beat: before the descent's own dolly there is one held shot — the pose
+       * MEMS-40 ruled, on a fixed constant above the park looking down the descent's line, with
+       * a small damped pointer parallax and per-instance culling for what this pose cannot see.
+       *
+       * The shot is held, not animated. The only motion inside the beat is the pointer; the
+       * handover is one smootherstep from this pose to `beatPose(0)`, which is a pose at rest,
+       * so the seam arrives with zero velocity and zero acceleration on this side and the
+       * authored beat continues from its own first frame. Nothing downstream of the seam is
+       * changed except its scroll position.
+       */
+      const EST = {
+        // MEMS-40's ruled establishing pose (handoffs/MEMS-40/pose.json at 94bfa67d): azimuth
+        // 95.237 deg, elevation 69.377 deg, polar 20.623 deg, reach 2823.70 m, roll -3.60 deg,
+        // lens pinned at 25. Not fitted by eye, and not to be re-fitted by eye.
+        pos: new THREE.Vector3(-1501.32, 2642.74, 1056.82),
+        target: new THREE.Vector3(-1410.55, 0, 66.4),
+        roll: (-3.6 * Math.PI) / 180,
+        fov: 25
+      };
+      const EST_REACH = EST.pos.distanceTo(EST.target);
+      const EST_SPAN = (() => {
+        const raw = Number(new URLSearchParams(location.search).get("est"));
+        return Number.isFinite(raw) && raw >= 0.02 && raw <= 0.5 ? raw : 0.14;
+      })();
+      const EST_YAW_DEG = 2.2;
+      const EST_PITCH_DEG = 1.4;
+      const EST_DOLLY = 0.04;
+      const REDUCED_MOTION = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const AXIS_X = new THREE.Vector3(1, 0, 0);
+      const AXIS_Y = new THREE.Vector3(0, 1, 0);
+      const AXIS_Z = new THREE.Vector3(0, 0, 1);
+      const EST_QUAT = (() => {
+        const m = new THREE.Matrix4().lookAt(EST.pos, EST.target, AXIS_Y);
+        const q = new THREE.Quaternion().setFromRotationMatrix(m);
+        return q.multiply(new THREE.Quaternion().setFromAxisAngle(AXIS_Z, EST.roll));
+      })();
+      const est = {
+        span: EST_SPAN,
+        t: 0,
+        ptr: { x: 0, y: 0 },
+        damp: { x: 0, y: 0 },
+        raf: 0,
+        /**
+         * Culling holds while the shot is held; past this the handover is under way and every
+         * table draws its full count again, so the authored path is untouched.
+         */
+        cullUntil: 0.35,
+        inBeat: false
+      };
+      let EST_P0: CamPose | null = null;
+
+      /**
+       * Per-instance culling for the establishing pose. Their page submits 38,791 of 275,747 at
+       * the park pose; ours submitted every box of every table it drew. Here the frustum, with
+       * the parallax cone added (0.15 of NDC) and a half-pixel size floor, keeps what the frame
+       * can actually show, and the kept instances are packed to the front of the table's own
+       * data texture: no table, box or uniform changes, only the order and the draw count.
+       */
+      const cullEstablishing = (pose: CamPose) => {
+        if (massCull.applied || !CULL_ON) return;
+        const cam = new THREE.PerspectiveCamera(pose.fov, camera.aspect, 1, 20000);
+        cam.position.copy(pose.pos);
+        cam.quaternion.copy(pose.quat);
+        cam.updateMatrixWorld(true);
+        cam.updateProjectionMatrix();
+        const vp = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+        const v4 = new THREE.Vector4();
+        const tanHalf = Math.tan((pose.fov * Math.PI) / 360);
+        const halfH = Math.max(1, stage.clientHeight) / 2;
+        const m = massCull.margin;
+        let visible = 0;
+        let total = 0;
+        for (const table of massTables) {
+          const src = table.data;
+          const out = new Float32Array(src.length);
+          let keep = 0;
+          for (let i = 0; i < table.count; i += 1) {
+            const a = i * 12;
+            const x = src[a];
+            const z = src[a + 1];
+            const hw = src[a + 2];
+            const hd = src[a + 3];
+            const h = src[a + 4];
+            const y = src[a + 5];
+            v4.set(x, y, z, 1).applyMatrix4(vp);
+            if (v4.w <= 0) continue;
+            const ndx = v4.x / v4.w;
+            const ndy = v4.y / v4.w;
+            const ndz = v4.z / v4.w;
+            if (ndx < -1 - m || ndx > 1 + m || ndy < -1 - m || ndy > 1 + m || ndz > 1 || ndz < -1) continue;
+            const dist = Math.hypot(x - pose.pos.x, y - pose.pos.y, z - pose.pos.z);
+            const px = (Math.max(hw, hd, h * 0.5) / (dist * tanHalf)) * halfH;
+            if (px < massCull.minPx) continue;
+            out.set(src.subarray(a, a + 12), keep * 12);
+            keep += 1;
+          }
+          (table.tex.image as { data: Float32Array }).data = out;
+          table.tex.needsUpdate = true;
+          table.geom.instanceCount = keep;
+          visible += keep;
+          total += table.count;
+        }
+        massCull.applied = true;
+        massCull.visible = visible;
+        massCull.total = total;
+        (window as unknown as { __estCull?: unknown }).__estCull = {
+          applied: true,
+          visible,
+          total,
+          margin: massCull.margin,
+          minPx: massCull.minPx,
+          tables: massTables.length
+        };
+      };
+      const restoreMass = () => {
+        if (!massCull.applied) return;
+        for (const table of massTables) {
+          (table.tex.image as { data: Float32Array }).data = table.data;
+          table.tex.needsUpdate = true;
+          table.geom.instanceCount = table.count;
+        }
+        massCull.applied = false;
+        (window as unknown as { __estCull?: unknown }).__estCull = {
+          applied: false,
+          visible: massCull.visible,
+          total: massCull.total
+        };
+      };
+
+      /**
+       * One pose off one progress: position, orientation and lens all read `smoother(t)`, and the
+       * parallax rides on top, weighted by `1 - e` so it is exactly zero at the seam.
+       */
+      const estPose = (t: number) => {
+        const e = smoother(Math.min(1, Math.max(0, t)));
+        const p0 = EST_P0 ?? { pos: EST.pos.clone(), quat: EST_QUAT.clone(), fov: EST.fov };
+        const pos = EST.pos.clone().lerp(p0.pos, e);
+        const quat = EST_QUAT.clone().slerp(p0.quat, e);
+        const fov = EST.fov + (p0.fov - EST.fov) * e;
+        const w = 1 - e;
+        if (w > 1e-4) {
+          const yaw = (est.damp.x * EST_YAW_DEG * w * Math.PI) / 180;
+          const pitch = (-est.damp.y * EST_PITCH_DEG * w * Math.PI) / 180;
+          // World axes, not the camera's own: premultiplying turns the frame sideways and
+          // up-and-down without adding roll, where a local-axis rotation at this pitch would
+          // read as the horizon tipping.
+          quat.premultiply(new THREE.Quaternion().setFromAxisAngle(AXIS_Y, yaw));
+          quat.premultiply(new THREE.Quaternion().setFromAxisAngle(AXIS_X, pitch));
+          const dolly = 1 - EST_DOLLY * w * est.damp.y;
+          pos.sub(EST.target).multiplyScalar(dolly).add(EST.target);
+        }
+        return { pose: { pos, quat, fov }, e };
+      };
+
+      const estDraw = (t: number) => {
+        const startedAt = performance.now();
+        est.t = t;
+        est.inBeat = true;
+        const { pose, e } = estPose(t);
+        camera.position.copy(pose.pos);
+        camera.quaternion.copy(pose.quat);
+        camera.fov = pose.fov;
+        camera.updateProjectionMatrix();
+        if (e < est.cullUntil) cullEstablishing(pose);
+        else restoreMass();
+        setCorridor(0);
+        anchorStreet(0, 0);
+        anchorMedallion(0);
+        if (scene.fog) {
+          scene.fog.near = EST_REACH * 1.2;
+          scene.fog.far = EST_REACH * 6;
+        }
+        for (const mat of massMaterials) mat.uniforms.uCam.value.set(camera.position.x, camera.position.z);
+        renderer.render(scene, camera);
+        countSubmitted();
+        const ms = performance.now() - startedAt;
+        if (beatLog.length > 1200) beatLog.shift();
+        beatLog.push({ t: startedAt, p: t, phase: "plan", fov: pose.fov, tilt: 0, reach: EST_REACH, ms });
+        (window as unknown as { __beat?: unknown }).__beat = {
+          q: t * EST_SPAN,
+          phase: "establishing",
+          p: t,
+          e,
+          fov: +pose.fov.toFixed(6),
+          tilt: 0,
+          reach: EST_REACH,
+          ...probe(),
+          ms
+        };
+        startEstTicker();
+      };
+
+      /**
+       * Pointer parallax, damped at 0.12 a frame and alive only while the establishing beat owns
+       * the camera: two degrees of yaw, one and a half of pitch and four percent of dolly — an
+       * operator drift, not a move, fading to nothing as the handover starts.
+       */
+      const estTick = () => {
+        est.raf = 0;
+        let moved = 0;
+        for (const axis of ["x", "y"] as const) {
+          const d = est.ptr[axis] - est.damp[axis];
+          est.damp[axis] += d * 0.12;
+          if (Math.abs(d) > 1e-5) moved = Math.max(moved, Math.abs(d));
+        }
+        if (moved > 1e-4 && est.inBeat && !free.on && !hold.on) estDraw(est.t);
+        else if (moved > 1e-4) est.raf = requestAnimationFrame(estTick);
+      };
+      function startEstTicker() {
+        if (est.raf || REDUCED_MOTION) return;
+        est.raf = requestAnimationFrame(estTick);
+      }
+      const onEstPointer = (ev: PointerEvent) => {
+        est.ptr.x = (ev.clientX / Math.max(1, innerWidth)) * 2 - 1;
+        est.ptr.y = (ev.clientY / Math.max(1, innerHeight)) * 2 - 1;
+        startEstTicker();
+      };
+
       /** One draw for any point on the scroll, both beats included. */
       const drawQ = (q: number) => {
         const clamped = Math.min(1, Math.max(0, q));
-        if (clamped < HANDOVER) beatDraw(clamped / HANDOVER);
-        else descentDraw((clamped - HANDOVER) / (1 - HANDOVER));
+        // One scroll, three beats: the establishing shot holds the first EST_SPAN, then the
+        // authored plan beat and descent run over the rest on their own unchanged progress.
+        if (clamped < EST_SPAN) {
+          estDraw(clamped / EST_SPAN);
+        } else {
+          est.inBeat = false;
+          restoreMass();
+          const qq = (clamped - EST_SPAN) / (1 - EST_SPAN);
+          if (qq < HANDOVER) beatDraw(qq / HANDOVER);
+          else descentDraw((qq - HANDOVER) / (1 - HANDOVER));
+        }
+        const beat = (window as unknown as { __beat?: { q?: number } }).__beat;
+        if (beat) beat.q = clamped;
       };
       const beatProgress = () =>
         Math.min(1, Math.max(0, scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight)));
@@ -3697,7 +3939,14 @@
         beatPose(1);
         // `R` returns to this pose: the authored plan pose the descent starts from.
         free.anchor = cameraPose();
-        free.anchorScroll = Math.round((document.documentElement.scrollHeight - innerHeight) * HANDOVER);
+        // The establishing beat hands over to the plan pose's opening frame, which is a pose at
+        // rest, so the seam is zero-velocity and zero-acceleration on this side by construction.
+        beatPose(0);
+        EST_P0 = cameraPose();
+        beatPose(1);
+        free.anchorScroll = Math.round(
+          (document.documentElement.scrollHeight - innerHeight) * (EST_SPAN + (1 - EST_SPAN) * HANDOVER)
+        );
         // The descent starts on the plan beat's own terms, so the handover frame is the plan
         // pose to the millimetre: same reach, same polar angle, same bearing off the aim.
         // The plan pose stands at aim + (reach * 0.12 in x, reach cos 46, reach sin 46), so its
@@ -3727,6 +3976,9 @@
         }
         window.addEventListener("scroll", drawScroll, { passive: true });
         window.addEventListener("resize", draw);
+        // The establishing shot's only motion is the pointer; it is off under reduced motion and
+        // does nothing once the handover has started, because `est.inBeat` is false past the span.
+        window.addEventListener("pointermove", onEstPointer, { passive: true });
         const w = window as unknown as { __beatLog?: unknown; __beatDraw?: unknown; __beatDrawQ?: unknown };
         w.__beatLog = beatLog;
         w.__beatDraw = beatDraw;
