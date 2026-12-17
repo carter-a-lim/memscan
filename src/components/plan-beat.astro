@@ -943,6 +943,7 @@
             uUpGain: { value: 0.068 },
             uUpFloor: { value: 0.004 },
             uUpTail: { value: 4.5 },
+            uWarmCol: { value: new THREE.Vector3(1.0, 0.72, 0.30) },
             uAmbI: { value: AMB_I },
             uNcz: { value: LIGHT_NCZ ? 1 : 0 },
             // Their surface: theme albedo, tinted edge, per-district band and cam widening.
@@ -1097,6 +1098,7 @@
             "uniform float uUpGain;",
             "uniform float uUpFloor;",
             "uniform float uUpTail;",
+            "uniform vec3 uWarmCol;",
             "uniform vec3 uCamPos;",
             "uniform vec2 uHaze;",
             "in vec3 vWD;",
@@ -1155,7 +1157,8 @@
             // the intensity comes from the street.
             "    if (uNight > 0.5) {",
             "      float up = 25.6 * exp(-max(vWD.y, 0.0) / 26.1) + uUpTail * 10.9 * exp(-max(vWD.y, 0.0) / 188.2);",
-            "      c = albedo * (uUpCol * up * uUpGain * mix(1.0, ao, 0.5)) + uUpCol * uUpFloor;",
+            "      vec3 tint = mix(uWarmCol, uUpCol, smoothstep(0.0, 60.3, vWD.y));",
+"      c = albedo * (tint * up * uUpGain * mix(1.0, ao, 0.5)) + tint * uUpFloor;",
             // Most walls in the still are black, and the ones that are not stand on a lit
             // street: the district map already carries where the bright streets run, so it
             // decides how much of the street light reaches this face. Without it every wall
@@ -1264,8 +1267,23 @@
       // what gives the still's band a warm edge instead of one flat hue.
       const matRoads = new THREE.MeshLambertMaterial({
         color: lift(0x33465a),
-        emissive: NIGHT ? new THREE.Color(0x2ee8c4).multiplyScalar(EXPOSURE * 2.5) : lift(0x0a121a),
+        emissive: NIGHT ? new THREE.Color(0x2ee8c4).multiplyScalar(EXPOSURE * 0.95) : lift(0x0a121a),
       });
+      // A road is not one value. At 2.5x the emissive saturated G and B at 255 and 160k
+      // pixels came out the identical colour - a printed glow instead of light. The
+      // ribbon now sits under that ceiling and varies along its length by a per-cell
+      // hash, so it has a gradient to fall off into.
+      const NL = String.fromCharCode(10);
+      if (NIGHT) matRoads.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader
+          .replace("#include <common>", "#include <common>" + NL + "varying vec3 vRoadW;")
+          .replace("#include <begin_vertex>", "#include <begin_vertex>" + NL + "vRoadW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+        shader.fragmentShader = shader.fragmentShader
+          .replace("#include <common>", "#include <common>" + NL + "varying vec3 vRoadW;")
+          .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>" + NL
+            + "float roadCell = fract(sin(dot(floor(vRoadW.xz / 26.0), vec2(12.9898, 78.233))) * 43758.5453);" + NL
+            + "totalEmissiveRadiance *= 0.62 + 0.62 * roadCell;");
+      };
       const matBorders = new THREE.MeshLambertMaterial({
         color: lift(0x25334a),
         emissive: NIGHT ? new THREE.Color(0xffc24a).multiplyScalar(EXPOSURE * 0.45) : lift(0x060b10),
