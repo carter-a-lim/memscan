@@ -44,7 +44,8 @@ if (dev) {
       <nav class="trace-layers" aria-label="Layers">
         <label><input type="checkbox" data-layer="roads" checked /> Roads</label>
         <label><input type="checkbox" data-layer="blocks" checked /> Blocks</label>
-        <label><input type="checkbox" data-layer="lots" checked /> Lots</label>
+        <label><input type="checkbox" data-layer="buildings" checked /> Buildings</label>
+        <label><input type="checkbox" data-layer="lots" /> Lots</label>
         <label><input type="checkbox" data-layer="districts" checked /> Districts</label>
         <label><input type="checkbox" data-layer="traced" /> Traced frame table</label>
         <label><input type="checkbox" data-layer="frame" /> Anime frame</label>
@@ -84,6 +85,7 @@ if (dev) {
   <script>
     const MAP = "/trace/ncn-map.json";
     const LOTS = "/trace/ncn-lots.json";
+    const BUILDINGS = "/trace/ncn-buildings.json";
     const TRACED = "/trace/district-parcels.json";
     const POLL_MS = 2000;
     const stage = document.getElementById("stage");
@@ -221,6 +223,7 @@ if (dev) {
       const districts = doc.districts.map((d) => `<path d="${path(d.p, false)}"/>`).join("");
       layers.push(`<g class="layer-districts" fill="none" stroke="#B9A8E0" stroke-width="${m2u(1.8)}" stroke-dasharray="${m2u(30)} ${m2u(20)}" stroke-opacity="0.75">${districts}</g>`);
 
+      layers.push(`<g class="layer-buildings"></g>`);
       layers.push(`<g class="layer-lots"></g>`);
 
       if (doc.traced) {
@@ -240,6 +243,34 @@ if (dev) {
         : "â€”";
       statusEl.textContent = `${doc.roads.length} road ways Â· ${doc.blocks.length} blocks Â· updated ${clock}`;
       statusEl.dataset.error = "";
+    };
+
+    /** The buildings his map draws: one outline per footprint, no fill. */
+    const drawBuildings = () => {
+      const g = svg.querySelector(".layer-buildings");
+      if (!g) return;
+      fetch(`${BUILDINGS}?t=${Date.now()}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((tab) => {
+          if (!tab?.buildings) return;
+          g.innerHTML = tab.buildings
+            .map((b) => {
+              const d = b.poly.map(([x, z], i) => `${i ? "L" : "M"} ${x.toFixed(1)} ${z.toFixed(1)}`).join(" ");
+              return `<path data-area="${Math.round(b.area_m2)}" data-w="${b.w.toFixed(0)}" data-d="${b.d.toFixed(0)}" d="${d} Z" fill="#FFF4DC" fill-opacity="0.16" stroke="#FFF4DC" stroke-opacity="0.95" stroke-width="${m2u(2.6)}"/>`;
+            })
+            .join("");
+          buildingsCount = tab.buildings.length;
+          const box = document.querySelector('[data-layer="buildings"]');
+          if (box) g.style.display = box.checked ? "" : "none";
+          stampBuildings(tab.generated);
+        })
+        .catch(() => {});
+    };
+
+    let buildingsCount = 0;
+    const stampBuildings = (generated) => {
+      const clock = generated ? new Date(generated).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
+      statusEl.textContent = `${latestDoc?.roads.length ?? 0} road ways · ${latestDoc?.blocks.length ?? 0} blocks · ${buildingsCount} drawn footprints · updated ${clock}`;
     };
 
     /** Lots: one rectangle per lot, at the block's own angle, coloured by height. */
@@ -271,7 +302,7 @@ if (dev) {
           const box = document.querySelector('[data-layer="lots"]');
           if (box) g.style.display = box.checked ? "" : "none";
           const clock = new Date(tab.generated).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-          statusEl.textContent = `${latestDoc?.roads.length ?? 0} road ways · ${latestDoc?.blocks.length ?? 0} blocks · ${lotsCount} lots · updated ${clock}`;
+          statusEl.textContent = `${latestDoc?.roads.length ?? 0} road ways · ${latestDoc?.blocks.length ?? 0} blocks · ${buildingsCount || lotsCount} ${buildingsCount ? "drawn footprints" : "lots"} · updated ${clock}`;
         })
         .catch(() => {});
     };
@@ -338,6 +369,7 @@ if (dev) {
           setReg(doc.registration, doc);
         }
         if (document.querySelector('[data-layer="traced"]').checked) drawTraced(doc);
+        drawBuildings();
         drawLots(doc.extent);
         statusEl.dataset.error = "";
       } catch (err) {
