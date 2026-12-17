@@ -86,6 +86,15 @@ if (dev) {
         <label for="fit-dz">dz</label>
         <input id="fit-dz" type="range" min="-3000" max="3000" step="1" value="0" aria-label="south offset, metres" />
         <input id="fit-dz-num" class="trace-fit-num" type="number" min="-3000" max="3000" step="1" value="0" aria-label="south offset in metres, typed" />
+        <label for="fit-scale">scale</label>
+        <input id="fit-scale" type="range" min="0.9" max="1.1" step="0.0001" value="1" aria-label="scale" />
+        <input id="fit-scale-num" class="trace-fit-num" type="number" min="0.9" max="1.1" step="0.0001" value="1" aria-label="scale, typed" />
+        <span class="trace-fit-mirror">mirror</span>
+        <span class="trace-fit-flips">
+          <label><input id="fit-flipx" type="checkbox" /> flip X</label>
+          <label><input id="fit-flipz" type="checkbox" /> flip Z</label>
+        </span>
+        <span></span>
       </div>
       <p class="trace-fit-live">road overlap <strong id="fit-overlap">reading...</strong></p>
       <div class="trace-fit-values">
@@ -433,7 +442,8 @@ if (dev) {
     const FRAC = [-0.375, -0.125, 0.125, 0.375];
     let decodedTab = null;
     let roadGrid = null;
-    const fitState = { rot: 0, dx: 0, dz: 0 };
+    // Carter's own dial-in, from his screen: the page opens where he left it.
+    const fitState = { rot: -160.0, dx: -238.0, dz: -714.0, fx: -1, fz: 1, s: 1.0 };
 
     const buildRoadGrid = (doc) => {
       const [x0, z0, x1, z1] = doc.extent;
@@ -480,13 +490,14 @@ if (dev) {
       const ca = Math.cos(a);
       const sa = Math.sin(a);
       let on = 0;
+      let inside = 0;
       let total = 0;
       for (const b of decodedTab.instances) {
         const area = b.w * b.d;
         const weight = area / 16;
         total += area;
-        const cx = b.x * ca - b.z * sa + fitState.dx;
-        const cz = b.x * sa + b.z * ca + fitState.dz;
+        const cx = (b.x * ca - b.z * sa) * fitState.s;
+        const cz = (b.x * sa + b.z * ca) * fitState.s;
         const ang = ((b.ry + fitState.rot) * Math.PI) / 180;
         const cb = Math.cos(ang);
         const sb = Math.sin(ang);
@@ -494,35 +505,51 @@ if (dev) {
           for (const fz of FRAC) {
             const ox = fx * b.w;
             const oz = fz * b.d;
-            const px = cx + ox * cb - oz * sb;
-            const pz = cz + ox * sb + oz * cb;
+            const px = fitState.fx * (cx + ox * cb - oz * sb) + fitState.dx;
+            const pz = fitState.fz * (cz + ox * sb + oz * cb) + fitState.dz;
             const i = Math.round((px - x0) / cell);
             const j = Math.round((pz - z0) / cell);
             if (i < 0 || i >= nx || j < 0 || j >= nz) continue;
+            inside += weight;
             if (bits[j * nx + i]) on += weight;
           }
         }
       }
-      return total > 0 ? (100 * on) / total : null;
+      // Normalised by the footprint that stays inside the map. Dividing by all of
+      // it lets a transform that slides the city off the sheet score zero without
+      // putting a single box in a block, which is the answer this objective will
+      // find if you let it.
+      if (!(total > 0)) return null;
+      return { overlap: inside > 0 ? (100 * on) / inside : null, covered: (100 * inside) / total };
     };
 
     const applyFit = () => {
       const g = svg.querySelector(".layer-decoded");
-      if (g) g.setAttribute("transform", `translate(${fitState.dx} ${fitState.dz}) rotate(${fitState.rot})`);
+      if (g) {
+        g.setAttribute("transform",
+          `translate(${fitState.dx} ${fitState.dz}) scale(${fitState.s * fitState.fx} ${fitState.s * fitState.fz}) rotate(${fitState.rot})`);
+      }
       if (!FIT) return;
       if (!document.getElementById("fit-rot-num")) return;
+      document.getElementById("fit-scale").value = String(fitState.s);
+      document.getElementById("fit-scale-num").value = String(Number(fitState.s.toFixed(4)));
       document.getElementById("fit-rot").value = String(fitState.rot);
       document.getElementById("fit-rot-num").value = String(Number(fitState.rot.toFixed(2)));
       document.getElementById("fit-dx").value = String(fitState.dx);
       document.getElementById("fit-dx-num").value = String(Number(fitState.dx.toFixed(1)));
       document.getElementById("fit-dz").value = String(fitState.dz);
       document.getElementById("fit-dz-num").value = String(Number(fitState.dz.toFixed(1)));
+      document.getElementById("fit-flipx").checked = fitState.fx < 0;
+      document.getElementById("fit-flipz").checked = fitState.fz < 0;
       document.getElementById("fit-line").textContent =
-        `{"rotation_deg": ${fitState.rot.toFixed(2)}, "dx_m": ${fitState.dx.toFixed(1)}, "dz_m": ${fitState.dz.toFixed(1)}}`;
+        `{"rotation_deg": ${fitState.rot.toFixed(2)}, "dx_m": ${fitState.dx.toFixed(1)}, "dz_m": ${fitState.dz.toFixed(1)}, `
+        + `"flip_x": ${fitState.fx < 0}, "flip_z": ${fitState.fz < 0}, "scale": ${fitState.s.toFixed(4)}}`;
       const share = overlapShare();
-      document.getElementById("fit-overlap").textContent = share === null
+      const best = FIT_SOLVED.road.overlap;
+      document.getElementById("fit-overlap").textContent = share === null || share.overlap === null
         ? "reading..."
-        : `${share.toFixed(2)} %` + (share <= FIT_SOLVED.road.overlap ? "  (better than the solve)" : "");
+        : `${share.overlap.toFixed(2)} %` + (share.overlap <= best ? "  (better than the solve)" : "")
+          + ` of the footprint inside the map, and ${share.covered.toFixed(1)} % of the city is on it`;
     };
 
     const wireFit = (doc) => {
@@ -545,6 +572,16 @@ if (dev) {
       bind("fit-rot", "rot");
       bind("fit-dx", "dx");
       bind("fit-dz", "dz");
+      bind("fit-scale", "s");
+      const flip = (id, key) => {
+        const el = document.getElementById(id);
+        el.addEventListener("change", () => {
+          fitState[key] = el.checked ? -1 : 1;
+          applyFit();
+        });
+      };
+      flip("fit-flipx", "fx");
+      flip("fit-flipz", "fz");
       document.getElementById("fit-copy").addEventListener("click", async () => {
         const line = document.getElementById("fit-line").textContent;
         try {
@@ -563,6 +600,9 @@ if (dev) {
         fitState.rot = 0;
         fitState.dx = 0;
         fitState.dz = 0;
+        fitState.fx = -1;
+        fitState.fz = 1;
+        fitState.s = 1.0;
         applyFit();
       });
       document.getElementById("fit-solved").textContent =
@@ -665,6 +705,9 @@ if (dev) {
     .trace-fit-grid input[type="range"] { width: 100%; accent-color: #35e0e0; }
     .trace-fit-num { font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; width: 100%; padding: 3px 6px; background: #05060f; color: #fff4dc; border: 1px solid #3a3f5c; border-radius: 2px; }
     .trace-fit-num:focus { outline: none; border-color: #35e0e0; }
+    .trace-fit-mirror { color: #9aa0bd; }
+    .trace-fit-flips { display: flex; gap: 16px; align-items: center; }
+    .trace-fit-flips label { display: inline-flex; gap: 6px; align-items: center; color: #fff4dc; }
     .trace-fit-live { font-size: 13px; color: #9aa0bd; margin: 10px 0 6px; }
     .trace-fit-live strong { color: #ffc24a; font-variant-numeric: tabular-nums; }
     .trace-fit-values { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
