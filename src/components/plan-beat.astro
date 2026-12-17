@@ -1175,7 +1175,7 @@
             uSkyGain: { value: 0.40 },
             uUpGain: { value: 0.26 },
             uUpFloor: { value: 0.02 },
-            uUpTail: { value: 4.5 },
+            uUpTail: { value: 3.45 },
             uWarmCol: { value: new THREE.Vector3(1.0, 0.46, 0.20) },
             uAmbI: { value: AMB_I },
             uNcz: { value: LIGHT_NCZ ? 1 : 0 },
@@ -1533,7 +1533,7 @@
             // past 85. A cubic on the per-cell hash keeps most of the ribbon where it is and
             // blows a scattered core through it, which is the thin line the still has.
             + "float core = pow(roadCell, 3.0);" + NL
-            + "totalEmissiveRadiance *= 0.62 + 0.42 * roadCell + 1.58 * core;" + NL
+            + "totalEmissiveRadiance *= 0.62 + 0.42 * roadCell + 1.70 * core;" + NL
             + "totalEmissiveRadiance += vec3(0.55, 0.95, 1.0) * core * 0.46;");
       };
       const matBorders = new THREE.MeshLambertMaterial({
