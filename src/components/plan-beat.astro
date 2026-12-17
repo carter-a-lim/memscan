@@ -252,6 +252,21 @@
         "3dmap_water.glb"
       ];
       /**
+       * Their `loadRoadsMetro()` turns these three a half turn about Y before adding them, with
+       * the note "All road GLBs have inverted X axis; rotate 180° around Y to correct". Loaded
+       * without it the sheet sits on the far side of the map from the mass — 0.000 street
+       * coverage inside 1.5 km of the park, a 1,918.8 m median from a street pixel to the
+       * nearest mass. With it, the ring lands on the park and the avenues meet the medallion.
+       */
+      const MIRROR_Y = new Set(["3dmap_roads.glb", "3dmap_roads_borders.glb", "3dmap_metro.glb"]);
+      /**
+       * Loaded after the mass, not with it. The five structural files already own the critical
+       * path in series (1.07 MB before the mass draws); this one is a further 886 KB for a rock
+       * face that changes 0.32 % of the establishing frame (a 122 × 209 px patch at its right
+       * edge), so it must not hold up the frame the page is about.
+       */
+      const LATE_FILES = ["3dmap_cliffs.glb"];
+      /**
        * Their landmark placements, copied field for field from `LANDMARK_META` in
        * their `three-scene.js:1822`: XY from their CET footprints, Z from each
        * entity's `localTransform.Position.z` (the CET height), orientation from the
@@ -1224,7 +1239,7 @@
       const fitCentre = new THREE.Vector3();
       let bytes = 0;
       let loaded = 0;
-      const total = FILES.length + new Set(LANDMARK_META.map((m) => m.file)).size;
+      const total = FILES.length + LATE_FILES.length + new Set(LANDMARK_META.map((m) => m.file)).size;
 
       const massMaterials: THREE.RawShaderMaterial[] = [];
       /**
@@ -1635,6 +1650,7 @@
             BASE + file,
             (gltf) => {
               const mat = pick(file);
+              if (MIRROR_Y.has(file)) gltf.scene.rotation.y = Math.PI;
               gltf.scene.updateMatrixWorld(true);
               gltf.scene.traverse((child) => {
                 const mesh = child as THREE.Mesh;
@@ -2380,6 +2396,8 @@
         measureBytes();
         if (BEAT) startBeat();
         else draw();
+        // Off the critical path: the mass is on screen and the beat is running by now.
+        for (const f of LATE_FILES) void loadOne(f);
       })();
 
       const resize = () => {
