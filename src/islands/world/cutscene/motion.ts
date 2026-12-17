@@ -87,6 +87,7 @@ export function bandAt(t: number): Band {
 /* ---------------------------------------------------------------- the maths */
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const len = (v: V3): number => Math.hypot(v[0], v[1], v[2]);
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
 const mix3 = (a: V3, b: V3, k: number): V3 => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
@@ -298,6 +299,44 @@ const CRASH_Z = DECK.z1 + 4.5;
  */
 const CRASH_FALL = { y0: -STREET + 40, v0: 13.4, a: 1.36 };
 
+/**
+ * The lens takes the landing, and takes it from the landing rather than from a
+ * noise function: a damped ring-down on the aim whose size is his arrival speed
+ * over the distance the impact is from the lens.
+ *
+ * It is the difference between an effect and a photograph. A perlin fBm added to a
+ * camera is decoration; a rig standing 8 m from a 78 kg body arriving at 16.3 m/s
+ * takes a kick whose amplitude falls off with that arrival, and rings down in the
+ * order a real support does: overshoot, undershoot, rest. The ring is on pitch and
+ * yaw only — never roll — so the wall's horizontals stay level, which is the one
+ * thing the crash band is not allowed to lose.
+ */
+const SETTLE = {
+  /** The contact, in band time, matching the catch key below. */
+  t: 1.4,
+  /** Radians of aim per metre of lens-to-impact distance, per m/s of arrival. */
+  gain: 0.0095,
+  /** Ring frequency, rad/s, and the decay that ends it. */
+  omega: 26,
+  damp: 4.6,
+  /** Metres from the lens to where he lands. */
+  range: 8.2
+};
+
+/** His speed at the moment the lens lands, straight off the fall's own numbers. */
+const ARRIVAL = CRASH_FALL.v0 + 2 * CRASH_FALL.a * SETTLE.t;
+
+/**
+ * The kick, in radians, one value per band second: zero before contact, a decaying
+ * sinusoid after it. Written once and used by both axes so they cannot disagree.
+ */
+function settleKick(ct: number): number {
+  const since = ct - SETTLE.t;
+  if (since <= 0) return 0;
+  const amp = (ARRIVAL * SETTLE.gain) / SETTLE.range;
+  return amp * Math.exp(-since * SETTLE.damp) * Math.sin(since * SETTLE.omega);
+}
+
 /** The crash camera: it lands first, catches itself, and only then looks up. */
 const CRASH: CrashKey[] = [
   // Every key aims on its own x, which is the whole of the level-crash fix: a
@@ -332,6 +371,14 @@ const CRASH: CrashKey[] = [
  * 187 degree whip at 293 deg/s).
  */
 const REVEAL: V3 = [14, -74, DECK.z1 + 2];
+
+/**
+ * How far behind the subject the aim runs in the street band, in seconds. Three and
+ * a half frames at 60 fps: enough to read as an operator following a walking man,
+ * short enough that it never reads as a wobble, and it is spent by the time the beat
+ * lands because the lagged progress reaches 1 with the beat.
+ */
+const LAG_STREET = 3.5 / 60;
 /**
  * The fishbowl's width. Looking up 170 m of face from its foot needs the wide
  * lens; it used to be held for the whole first 45% of the beat, which is a fov
@@ -809,9 +856,20 @@ export function shotAt(t: number): Shot {
     // from this one's end: a linear `ct * 0.45` that the street band, which
     // starts from the key table, never saw.
     const pos = addDrift(mix3(a.pos, b.pos, e), ct);
+    // The aim takes the landing: a damped kick from the keyed aim, on pitch and on
+    // yaw, so the frame rocks in the order a support does and comes to rest. Rotated
+    // about the lens's own right and up axes, never rolled — the wall's horizontals
+    // are the one thing this band cannot lose.
+    const kick = settleKick(ct);
+    const keyed = mix3(a.look, b.look, e);
+    const dir = norm(sub(keyed, pos));
+    const right = norm([-dir[2], 0, dir[0]]);
+    const up = [right[1] * dir[2] - right[2] * dir[1], right[2] * dir[0] - right[0] * dir[2], right[0] * dir[1] - right[1] * dir[0]];
+    const kicked = norm([dir[0] + right[0] * kick * 0.6 + up[0] * kick, dir[1] + right[1] * kick * 0.6 + up[1] * kick, dir[2] + right[2] * kick * 0.6 + up[2] * kick]);
+    const look: V3 = [pos[0] + kicked[0] * len(sub(keyed, pos)), pos[1] + kicked[1] * len(sub(keyed, pos)), pos[2] + kicked[2] * len(sub(keyed, pos))];
     return {
       pos,
-      look: mix3(a.look, b.look, e),
+      look,
       fov: 50,
       roll: operatorDrift(ct).roll,
       pose: ct < 2.4 ? "fall" : ct < 3.3 ? "splat" : ct < 3.9 ? "keel" : ct < 4.3 ? "sit" : "up",
@@ -842,9 +900,15 @@ export function shotAt(t: number): Shot {
   // it starts on the crash's last look, climbs the face, and lands on the
   // shopfront. The turn is spent across the whole travel rather than at a
   // standstill, which is why its peak rate is now under half what it was.
-  const k0 = (1 - p) * (1 - p);
-  const k1 = 2 * (1 - p) * p;
-  const k2 = p * p;
+  // The operator's lag: a real aim trails what it is following by a few frames and
+  // catches up, which is what makes a camera feel held rather than parented. It is
+  // 3.5 frames on the LOOK only (the position is on the same progress as before), it
+  // is bounded because it is a fixed offset on a progress that ends at 1, and it is
+  // zero at the cut because the lagged progress clamps at 0 where the beat starts.
+  const pl = smoother(u - LAG_STREET / SPAN.street);
+  const k0 = (1 - pl) * (1 - pl);
+  const k1 = 2 * (1 - pl) * pl;
+  const k2 = pl * pl;
   const look: V3 = [
     k0 * last.look[0] + k1 * REVEAL[0] + k2 * ALLEY_SHOT.look[0],
     k0 * last.look[1] + k1 * REVEAL[1] + k2 * ALLEY_SHOT.look[1],
