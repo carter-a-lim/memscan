@@ -805,7 +805,24 @@
        * wall samples it at the building's footprint. The pattern's size is therefore theirs: one
        * texel is spanX/width by spanY/height CET metres, which for city_center is 4.08 m by 2.31 m.
        */
-      const loadMassDetail = async (
+      // One district, one decode. Their maps are district-local, so two consumers asking for
+      // the same district were two wire requests and two decodes for one texture; every
+      // consumer now references the same promise.
+      const massDetailByDistrict = new Map<
+        string,
+        Promise<{ tex: THREE.DataTexture; origin: THREE.Vector4; stats: Record<string, number> }>
+      >();
+      const loadMassDetail = (
+        district: string,
+        meta: { transMin: number[]; transMax: number[]; offset: number[] }
+      ) => {
+        const hit = massDetailByDistrict.get(district);
+        if (hit) return hit;
+        const p = loadMassDetailOnce(district, meta);
+        massDetailByDistrict.set(district, p);
+        return p;
+      };
+      const loadMassDetailOnce = async (
         district: string,
         meta: { transMin: number[]; transMax: number[]; offset: number[] }
       ): Promise<{ tex: THREE.DataTexture; origin: THREE.Vector4; stats: Record<string, number> }> => {
@@ -1007,6 +1024,17 @@
         };
         const MU = Math.log(60.3);
         const SIG = 1.6;
+        // The mix and the budget are solved as a pair, at pose C and on the frame they are
+        // judged on: facade share of visible plate area 15% +/- 2, total signage toward the
+        // still's 6.57% of frame. Growing the roof denominator alone pushes the facade share
+        // down, so the facade weight grows with it rather than being set once.
+        const FACADE_WEIGHT = 0.062;
+        // Roof coverage is how many roofs carry a sign, not how big one patch is: splitting a
+        // patch into two halves the same roof adds nothing. A roof face gets its own density
+        // multiplier on the block gate, which is the lever that moves the total.
+        const ROOF_DENSITY = 1.35;
+        const ROOF_PATCH_MIN_M = 18;
+        const ROOF_PANEL_MIN_M = 28;
         let seed = 0x6d2b79f5;
         const rnd = () => {
           seed = (seed + 0x6d2b79f5) | 0;
@@ -1031,6 +1059,7 @@
         const pos: number[] = [];
         const size: number[] = [];
         const nrm: number[] = [];
+        const face: number[] = [];
         const col: number[] = [];
         const hcol: number[] = [];
         const halo: number[] = [];
@@ -1039,7 +1068,6 @@
           const d = Math.hypot(b.x - cx, b.z - cz) / far;
           // Concentrate: the still's lights are a small number of hot places, not a scatter.
           const w = Math.exp(-d * 2.2) * 0.8 + 0.2;
-          if (rnd() > w * 2.6) continue;
           const n = 1;
           for (let k = 0; k < n; k += 1) {
             const h = Math.min(b.h - 1, Math.min(380, Math.max(5, Math.exp(MU + SIG * gauss()))));
@@ -1049,36 +1077,98 @@
             const nx = Math.abs(ax) > Math.abs(az) ? Math.sign(ax) : 0;
             const nz = nx === 0 ? Math.sign(az) : 0;
             const off = 0.9;
-            const px = b.x + nx * (b.hw + off);
-            const pz = b.z + nz * (b.hd + off);
             const bw = h < 15 ? 29 + rnd() * 32 : h < 45 ? 24 + rnd() * 39 : h < 90 ? 51 + rnd() * 68 : 12 + rnd() * 24;
             const bh = h < 15 ? 12 + rnd() * 12 : h < 45 ? 16 + rnd() * 30 : h < 90 ? 32 + rnd() * 52 : 6 + rnd() * 15;
+            // At C's 83.586° a facade's projected area is 0.112 of a roof patch's, not the
+            // 0.376 it is at the still's own 69.377°, so a facade plate needs 1.83x the linear
+            // size to subtend the same area. Sizes equalised, the counts carry the mix.
+            const roof = rnd() < 1 - FACADE_WEIGHT;
+            // The block gate is face-aware: a roof sign is the population that has to reach the
+            // still's brightness, and a wall sign is the minority it is measured against.
+            if (rnd() > w * 2.6 * (roof ? ROOF_DENSITY : 1)) continue;
+            const FACE_SCALE = 1.83;
+            // A roof wide enough to carry two signs carries two: the pair lifts coverage
+            // without putting one patch larger than the building under it.
+            const patches = roof && Math.min(b.hw, b.hd) * 2 >= ROOF_PATCH_MIN_M ? 2 : 1;
+            let px: number;
+            let py: number;
+            let pz: number;
+            let sw: number;
+            let sh: number;
+            if (roof) {
+              // A roof patch lies on the block's own top plane, inside its footprint: the
+              // normal axis keeps the footprint's extent along it, tang runs across.
+              px = b.x;
+              py = b.h + 0.2;
+              pz = b.z;
+              // A floor on panel size, clamped inside the footprint: a small roof still reads
+              // as a lit plane rather than a sliver, and a panel never passes its parapet. This
+              // is a look fix; it does not close the bright-area gate and is not claimed to.
+              const roofW = (nx !== 0 ? b.hd : b.hw) * 2 * 0.92;
+              const roofD = (nx !== 0 ? b.hw : b.hd) * 2 * 0.92;
+              sw = Math.max(Math.min(bw, roofW), Math.min(ROOF_PANEL_MIN_M, roofW));
+              sh = Math.max(Math.min(bh, roofD), Math.min(ROOF_PANEL_MIN_M, roofD));
+            } else {
+              px = b.x + nx * (b.hw + off);
+              py = h;
+              pz = b.z + nz * (b.hd + off);
+              // A plate cannot overhang its own wall: the wall's width is the footprint extent
+              // across the outward axis, and the plate's top stops at the roof.
+              sw = Math.min(bw * FACE_SCALE, (nx !== 0 ? b.hd : b.hw) * 2 * 0.92);
+              sh = Math.min(bh * FACE_SCALE, Math.max(4, b.h - h));
+            }
             // Warmth is a region, not a statistic: the still's warm pixels sit at the frame
             // edge (70.7% of lit pixels beyond r 0.80), so the outer band carries the warm
             // population and the core stays cool.
             const warmBand = d > 0.55;
             const chromatic = rnd() < 0.42;
             let ci: number;
+            let c0: number;
+            let c1: number;
+            let c2: number;
+            let h0: number;
+            let h1: number;
+            let h2: number;
+            let hv: number;
             if (chromatic) {
               ci = warmBand ? (rnd() < 0.5 ? 3 : 2) : (rnd() < 0.6 ? 0 : 1);
               const c = CHROM[ci];
-              pos.push(px, h, pz);
-              size.push(bw, bh);
-              nrm.push(nx, nz);
-              col.push(c[0], c[1], c[2]);
-              hcol.push(c[0], c[1], c[2]);
-              halo.push(0.0);
+              c0 = c[0];
+              c1 = c[1];
+              c2 = c[2];
+              h0 = c[0];
+              h1 = c[1];
+              h2 = c[2];
+              hv = 0.0;
             } else {
               ci = pick(rnd());
               if (warmBand && rnd() < 0.12) ci = rnd() < 0.5 ? 7 : 8;
               const p2 = PLATE[ci];
               const hc = HALO[ci];
-              pos.push(px, h, pz);
-              size.push(bw, bh);
+              c0 = p2[0];
+              c1 = p2[1];
+              c2 = p2[2];
+              h0 = hc[0];
+              h1 = hc[1];
+              h2 = hc[2];
+              hv = 0.44 + rnd() * 0.36;
+            }
+            // The face filter exists so the mix can be measured exactly instead of classified:
+            // ?faces=roof and ?faces=facade draw one population each, and the split is their
+            // bright areas. Every plate still consumes the same random sequence either way.
+            if ((FACES === "roof" || FACES === "facade") && (roof ? FACES !== "roof" : FACES !== "facade")) continue;
+            const tx = -nz;
+            const tz = nx;
+            const pw = sw / patches;
+            for (let r = 0; r < patches; r += 1) {
+              const offT = (r + 0.5 - patches / 2) * pw;
+              pos.push(px + tx * offT, py, pz + tz * offT);
+              size.push(pw, sh);
               nrm.push(nx, nz);
-              col.push(p2[0], p2[1], p2[2]);
-              hcol.push(hc[0], hc[1], hc[2]);
-              halo.push(0.44 + rnd() * 0.36);
+              face.push(roof ? 1 : 0);
+              col.push(c0, c1, c2);
+              hcol.push(h0, h1, h2);
+              halo.push(hv);
             }
           }
         }
@@ -1091,6 +1181,7 @@
         g.setAttribute("aPos", new THREE.InstancedBufferAttribute(new Float32Array(pos), 3));
         g.setAttribute("aSize", new THREE.InstancedBufferAttribute(new Float32Array(size), 2));
         g.setAttribute("aNrm", new THREE.InstancedBufferAttribute(new Float32Array(nrm), 2));
+        g.setAttribute("aFace", new THREE.InstancedBufferAttribute(new Float32Array(face), 1));
         g.setAttribute("aCol", new THREE.InstancedBufferAttribute(new Float32Array(col), 3));
         g.setAttribute("aHaloCol", new THREE.InstancedBufferAttribute(new Float32Array(hcol), 3));
         g.setAttribute("aHalo", new THREE.InstancedBufferAttribute(new Float32Array(halo), 1));
@@ -1098,12 +1189,14 @@
         const mat = new THREE.ShaderMaterial({
           uniforms: {
             uCamPos: { value: new THREE.Vector3() },
-            uHaze: { value: new THREE.Vector2(1, 1e9) }
+            uHaze: { value: new THREE.Vector2(1, 1e9) },
+            uCensus: { value: FACES === "census" ? 1 : 0 }
           },
           vertexShader: [
             "attribute vec3 aPos;",
             "attribute vec2 aSize;",
             "attribute vec2 aNrm;",
+            "attribute float aFace;",
             "attribute vec3 aCol;",
             "attribute vec3 aHaloCol;",
             "attribute float aHalo;",
@@ -1112,7 +1205,9 @@
             "varying vec3 vHaloCol;",
             "varying float vHalo;",
             "varying vec3 vWD;",
+            "varying float vFace;",
             "void main() {",
+            "  vFace = aFace;",
             "  vUv = uv;",
             "  vCol = aCol;",
             "  vHaloCol = aHaloCol;",
@@ -1121,8 +1216,12 @@
             // The halo lives in the plate's own plane, so it bleeds along the surface the
             // sign stands on and stops at its edge instead of painting the facade behind.
             "  vec3 tang = vec3(-aNrm.y, 0.0, aNrm.x);",
-            "  vec3 upv = normalize(vec3(aNrm.x * 0.8, 1.0, aNrm.y * 0.8));",
-            "  vec3 wp = aPos + tang * (position.x * aSize.x) + upv * ((position.y + 0.5) * aSize.y);",
+            // A roof patch lies flat on the block's top plane: both axes horizontal. A facade
+            // plate leans 0.8 out of its wall, as before.
+            "  vec3 upv = aFace > 0.5 ? vec3(aNrm.x, 0.0, aNrm.y) : normalize(vec3(aNrm.x * 0.8, 1.0, aNrm.y * 0.8));",
+            // A facade plate stands up from its anchor; a roof patch is centred on it.
+            "  float upo = aFace > 0.5 ? position.y * aSize.y : (position.y + 0.5) * aSize.y;",
+            "  vec3 wp = aPos + tang * (position.x * aSize.x) + upv * upo;",
             "  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);",
             "}"
           ].join(String.fromCharCode(10)),
@@ -1134,12 +1233,15 @@
             "varying vec3 vHaloCol;",
             "varying float vHalo;",
             "varying vec3 vWD;",
+            "varying float vFace;",
+            "uniform float uCensus;",
             "vec3 hazeOut(vec3 c) {",
             "  float d = distance(vWD, uCamPos);",
             "  float h = smoothstep(uHaze.x, uHaze.y, d);",
             "  return mix(c, vec3(0.055, 0.058, 0.115), h * 0.86);",
             "}",
             "void main() {",
+            "  if (uCensus > 0.5) { gl_FragColor = vec4(vFace > 0.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0), 1.0); return; }",
             "  vec2 p = abs(vUv - 0.5) * 2.0;",
             "  float plate = 1.0 - smoothstep(0.52, 0.66, max(p.x, p.y));",
             "  float r = length(p);",
@@ -1289,6 +1391,9 @@
             // Nearest road, rasterised once from the road sheet itself: 0 on asphalt,
             // 1 at the far end of the falloff. Built by buildRoadField before the first draw.
             uRoadF: { value: new THREE.DataTexture(new Uint8Array([0]), 1, 1) },
+            uWash: { value: WASH_ON ? 1 : 0 },
+            uNightLight: { value: NIGHTLIGHT_ON ? 1 : 0 },
+            uClass: { value: CLASSES === "census" ? 1 : 0 },
             // Kerb falloff: metres of road distance at which the bounce is gone, and the
             // fraction of it the ground between the blocks keeps so the mass keeps its shape.
             uKerbM: { value: KERB_M },
@@ -1393,6 +1498,9 @@
             "uniform vec3 uLight;",
             "uniform sampler2D uM;",
             "uniform sampler2D uRoadF;",
+            "uniform float uWash;",
+            "uniform float uNightLight;",
+            "uniform float uClass;",
             "uniform float uKerbM;",
             "uniform float uKerbFloor;",
             "uniform float uMOn;",
@@ -1435,6 +1543,7 @@
             "void main() {",
             "  vec3 n = normalize(vN);",
             "  float roof = smoothstep(0.45, 0.9, n.y);",
+            "  if (uClass > 0.5) { outColor = vec4(roof > 0.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0), 1.0); return; }",
             "  vec3 albedo = mix(vec3(0.05, 0.09, 0.12), vec3(0.20, 0.34, 0.42), roof);",
             // Their gbuffer fold: surface = 0.5 * (0.8 + m) = 0.4 + 0.5*m, multiplied into the
             // albedo before lighting. The map is a district image, so what it gives a wall is the
@@ -1445,6 +1554,17 @@
             "  albedo *= mMod;",
             "  float sun = max(dot(n, normalize(uLight)), 0.0);",
             "  float k = mix(0.72, 0.55 + 0.45 * sun, roof);",
+            // Light comes up from the streets: the city's only source is below the buildings.
+            // A wall is brightest at the base and dies toward the parapet, and it only gets
+            // that light if a street is actually near it - the road field is the distance in
+            // metres to the nearest ribbon, so a courtyard wall stays dark.
+            "  float streetD = texture(uRoadF, clamp(vMUv, 0.0, 1.0)).r * 40.0;",
+            "  float nearStreet = 1.0 - smoothstep(6.0, 34.0, streetD);",
+            "  float upFall = exp(-max(vWD.y, 0.0) / 26.0);",
+            "  k += uWash * 0.55 * nearStreet * upFall * (1.0 - roof);",
+            // A roof is never lit from above by the city. The plan light stops at the parapet;
+            // the edge band already carries the rim, so the roofline keeps its edge.
+            "  k *= mix(1.0, mix(1.0, 0.28, uWash), roof);",
             "  float ao = mix(0.62, 1.05, vInterior);",
             // At street range a facade takes the ramp's own mass colour and nothing else:
             // the district's exposure-tuned tone reads as saturated cyan a metre away, and a
@@ -1464,7 +1584,7 @@
             // of a tower. The source is cyan but the walls it lights read violet, because
             // the light lands on indigo and plum albedo: the hue comes from the wall, only
             // the intensity comes from the street.
-            "    if (uNight > 0.5) {",
+            "    if (uNight > 0.5 && uNightLight > 0.5) {",
             "      float up = 25.6 * exp(-max(vWD.y, 0.0) / 26.1) + uUpTail * 10.9 * exp(-max(vWD.y, 0.0) / 188.2);",
             "      vec3 tint = mix(uWarmCol, uUpCol, smoothstep(0.0, 26.0, vWD.y));",
             // An up-facing normal is a plaza or a low roof, and sodium falling on it reads as a
@@ -1602,21 +1722,67 @@
       // ribbon now sits under that ceiling and varies along its length by a per-cell
       // hash, so it has a gradient to fall off into.
       const NL = String.fromCharCode(10);
+      // The cross-ribbon falloff scale, in metres from the kerb at which the light has died.
+      // It is the ribbon's own median distance-to-edge, measured in buildRoadField from the
+      // same coverage mask the field is built from, so a wide avenue and a service lane get
+      // their own width instead of a constant. Seeded at the field's own 40 m ceiling and
+      // replaced before the first draw.
+      const uCrossM = { value: 40 };
+      // The road field and its world mapping, shared with the mass shader so the ribbon can
+      // read its own distance-to-edge without a second texture or a second build.
+      const uRoadField = { value: new THREE.DataTexture(new Uint8Array([0]), 1, 1) };
+      // Metres from the kerb, the cross-ribbon coordinate. Separate from uRoadField, which is
+      // metres to the nearest road and is zero on every road pixel.
+      const uRoadEdge = { value: new THREE.DataTexture(new Uint8Array([0]), 1, 1) };
+      const uRoadMap = { value: new THREE.Vector4(0, 0, 1, 1) };
       if (NIGHT) matRoads.onBeforeCompile = (shader) => {
+        shader.uniforms.uCrossM = uCrossM;
+        shader.uniforms.uRoadF = uRoadField;
+        shader.uniforms.uRoadEdge = uRoadEdge;
+        shader.uniforms.uRoadMap = uRoadMap;
+        shader.uniforms.uPlaza = { value: new THREE.Vector2(medallion.cx, medallion.cz) };
+        shader.uniforms.uPlazaR = { value: medallion.radius };
+        // The ramp runs from R to R + 18 m and nothing past it is touched: 18 m is 16 px at
+        // pose C (1.13 m per px), wide enough that the dither reads as ground changing rather
+        // than as an edge. Centring the ramp on R would darken 18 m outside the rim, which is
+        // the field beyond the park, not the park.
+        shader.uniforms.uPlazaF = { value: 18 };
+        shader.uniforms.uMask = { value: MASK_ON ? 1 : 0 };
         shader.vertexShader = shader.vertexShader
           .replace("#include <common>", "#include <common>" + NL + "varying vec3 vRoadW;")
           .replace("#include <begin_vertex>", "#include <begin_vertex>" + NL + "vRoadW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
         shader.fragmentShader = shader.fragmentShader
-          .replace("#include <common>", "#include <common>" + NL + "varying vec3 vRoadW;")
+          .replace("#include <common>", "#include <common>" + NL + "varying vec3 vRoadW;\nuniform vec2 uPlaza;\nuniform float uPlazaR;\nuniform float uPlazaF;\nuniform float uMask;\nuniform float uCrossM;\nuniform sampler2D uRoadF;\nuniform sampler2D uRoadEdge;\nuniform vec4 uRoadMap;")
           .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>" + NL
-            + "float roadCell = fract(sin(dot(floor(vRoadW.xz / 26.0), vec2(12.9898, 78.233))) * 43758.5453);" + NL
-            // The still's roads are a blown white-cyan core inside a wide coloured bleed, not a
-            // uniformly mid-bright plate: its per-bin median is L* 70.5 and its tail reaches
-            // past 85. A cubic on the per-cell hash keeps most of the ribbon where it is and
-            // blows a scattered core through it, which is the thin line the still has.
-            + "float core = pow(roadCell, 3.0);" + NL
-            + "totalEmissiveRadiance *= 0.62 + 0.42 * roadCell + 1.70 * core;" + NL
-            + "totalEmissiveRadiance += vec3(0.55, 0.95, 1.0) * core * 0.46;");
+            // Street light pools along a run; it does not switch on and off per cell. The 26 m
+            // hash drew a grid of glowing squares, which is a lattice and not a light. Two
+            // incommensurate sines over the ribbon's own world position give a continuous
+            // field whose shortest feature is ~460 m, so nothing in the band repeats at the
+            // 26 m the hash did (23 px at pose C, 1.13 m per px). The cubic keeps the still's
+            // blown core - its per-bin median is L* 70.5 and its tail reaches past 85 -
+            // without putting a grid under it.
+            + "float poolA = sin(vRoadW.x * 0.0137 + 1.7) * cos(vRoadW.z * 0.0119 - 0.6);" + NL
+            + "float poolB = sin(vRoadW.x * 0.0071 - 2.3) * cos(vRoadW.z * 0.0091 + 1.1);" + NL
+            + "float pool = 0.5 + 0.5 * (0.62 * poolA + 0.38 * poolB);" + NL
+            + "float core = pool * pool * pool;" + NL
+            // The fixtures stand at the kerb, so the light is brightest there and dies toward
+            // the centreline: the asphalt between reads as a channel, not as a lit strip. The
+            // road field already carries metres from the road edge, so the falloff rides the
+            // ribbon's own width - uCrossM is its measured median distance-to-edge - instead of
+            // a constant that would flatten a service lane and a six-lane avenue alike.
+            + "vec2 rfUv = vec2((vRoadW.x - uRoadMap.x) / uRoadMap.z, (-vRoadW.z - uRoadMap.y) / uRoadMap.w);" + NL
+            + "float kerbM = texture(uRoadEdge, clamp(rfUv, 0.0, 1.0)).r * 40.0;" + NL
+            + "float cross = 1.0 - smoothstep(0.0, uCrossM, kerbM);" + NL
+            + "totalEmissiveRadiance *= mix(0.30, 1.0, cross);" + NL
+            + "totalEmissiveRadiance *= 0.62 + 0.42 * pool + 1.70 * core;" + NL
+            + "totalEmissiveRadiance += vec3(0.55, 0.95, 1.0) * core * 0.46;" + NL
+            // A park is not a junction. The ribbon is held out of the plaza rim and feathered
+            // across a band, never clipped: a hard cut at the rim would draw a perfect circle
+            // of cyan around the park, which reads as a bug rather than as ground.
+            + "float dp = distance(vRoadW.xz, uPlaza);" + NL
+            + "float keep = smoothstep(uPlazaR, uPlazaR + uPlazaF, dp);" + NL
+            + "float dth = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);" + NL
+            + "if (uMask > 0.5 && keep < dth) discard;");
       };
       const matBorders = new THREE.MeshLambertMaterial({
         color: lift(0x25334a),
@@ -1662,12 +1828,29 @@
         const p2 = [0, 0];
         let tris = 0;
         let roadMeshes = 0;
+        let roadUv: number[] | null = null;
         scene.traverse((o) => {
           const mesh = o as THREE.Mesh;
           if (!mesh.isMesh || mesh.material !== matRoads) return;
           const pos = mesh.geometry.getAttribute('position');
           if (!pos) return;
           roadMeshes += 1;
+          if (!roadUv) {
+            const uv = mesh.geometry.getAttribute('uv');
+            if (uv) {
+              let u0 = Infinity;
+              let u1 = -Infinity;
+              let v0 = Infinity;
+              let v1 = -Infinity;
+              for (let k = 0; k < uv.count; k += 1) {
+                u0 = Math.min(u0, uv.getX(k));
+                u1 = Math.max(u1, uv.getX(k));
+                v0 = Math.min(v0, uv.getY(k));
+                v1 = Math.max(v1, uv.getY(k));
+              }
+              roadUv = [+u0.toFixed(3), +u1.toFixed(3), +v0.toFixed(3), +v1.toFixed(3)];
+            }
+          }
           const idx = mesh.geometry.index;
           const count = idx ? idx.count : pos.count;
           mesh.updateWorldMatrix(true, false);
@@ -1735,21 +1918,81 @@
             dist[i] = d;
           }
         }
+        // Distance from a road pixel to the nearest kerb: the cross-ribbon coordinate. The
+        // field above is distance *to* the road, which is zero on every road pixel and so
+        // cannot say where across the ribbon a fragment sits. This one is seeded the other
+        // way round, so it is metres from the edge and the light can fall kerb to centreline.
+        const edge = new Float32Array(RF_N * RF_N);
+        for (let i = 0; i < edge.length; i += 1) edge[i] = cov[i] ? 1e6 : 0;
+        for (let y = 0; y < RF_N; y += 1) {
+          for (let x = 0; x < RF_N; x += 1) {
+            const i = y * RF_N + x;
+            let d = edge[i];
+            if (d === 0) continue;
+            if (x > 0) d = Math.min(d, edge[i - 1] + D1);
+            if (y > 0) {
+              d = Math.min(d, edge[i - RF_N] + D1);
+              if (x > 0) d = Math.min(d, edge[i - RF_N - 1] + D2);
+              if (x < RF_N - 1) d = Math.min(d, edge[i - RF_N + 1] + D2);
+            }
+            edge[i] = d;
+          }
+        }
+        for (let y = RF_N - 1; y >= 0; y -= 1) {
+          for (let x = RF_N - 1; x >= 0; x -= 1) {
+            const i = y * RF_N + x;
+            let d = edge[i];
+            if (d === 0) continue;
+            if (x < RF_N - 1) d = Math.min(d, edge[i + 1] + D1);
+            if (y < RF_N - 1) {
+              d = Math.min(d, edge[i + RF_N] + D1);
+              if (x < RF_N - 1) d = Math.min(d, edge[i + RF_N + 1] + D2);
+              if (x > 0) d = Math.min(d, edge[i + RF_N - 1] + D2);
+            }
+            edge[i] = d;
+          }
+        }
         const px = new Uint8Array(RF_N * RF_N);
+        const pxEdge = new Uint8Array(RF_N * RF_N);
         let far = 0;
+        const onRoad: number[] = [];
         for (let i = 0; i < px.length; i += 1) {
+          if (cov[i]) onRoad.push(edge[i] * cellM);
           const m = (dist[i] * cellM) / RF_FAR_M;
           px[i] = m >= 1 ? 255 : Math.round(m * 255);
           if (px[i] === 255) far += 1;
+          const e = (edge[i] * cellM) / RF_FAR_M;
+          pxEdge[i] = e >= 1 ? 255 : Math.round(e * 255);
         }
+        // The ribbon's own half-width, measured rather than assumed. The median distance from
+        // a road pixel to the nearest edge is half the half-width of a *typical* pixel, which
+        // on a fine road sheet is dominated by the kerb fringe; the 90th percentile is the
+        // half-width of the roads that actually carry the frame. Both are reported so the
+        // chosen scale is a measurement and not a taste.
+        onRoad.sort((a, b) => a - b);
+        const pct = (q: number) => (onRoad.length ? onRoad[Math.min(onRoad.length - 1, Math.floor(q * onRoad.length))] : 12);
+        const p50 = pct(0.5);
+        const p90 = pct(0.9);
+        const p99 = pct(0.99);
+        uCrossM.value = Math.max(2, +p90.toFixed(2));
         const tex = new THREE.DataTexture(px, RF_N, RF_N, THREE.RedFormat, THREE.UnsignedByteType);
         tex.minFilter = THREE.LinearFilter;
         tex.magFilter = THREE.LinearFilter;
         tex.generateMipmaps = false;
         tex.needsUpdate = true;
+        uRoadField.value = tex;
+        const texEdge = new THREE.DataTexture(pxEdge, RF_N, RF_N, THREE.RedFormat, THREE.UnsignedByteType);
+        texEdge.minFilter = THREE.LinearFilter;
+        texEdge.magFilter = THREE.LinearFilter;
+        texEdge.generateMipmaps = false;
+        texEdge.needsUpdate = true;
+        uRoadEdge.value = texEdge;
+        uRoadMap.value.set(ox, oy, sx, sy);
         for (const mm of massMaterials) mm.uniforms.uRoadF.value = tex;
         (window as unknown as { __roadField?: unknown }).__roadField = {
           cell: +cellM.toFixed(2), tris, roadMeshes, hits, farPct: +((far / px.length) * 100).toFixed(1),
+          crossM: uCrossM.value, crossP50: +p50.toFixed(2), crossP90: +p90.toFixed(2), crossP99: +p99.toFixed(2),
+          roadUv,
           ms: +(performance.now() - t0).toFixed(1)
         };
       };
@@ -2186,6 +2429,19 @@
       const tablesLanded = new Set<string>();
       const detailLanded = new Set<string>();
       const detailOf = (n: string) => metaOf(n).mDds ?? n;
+      /** Every attached district has the surface map the frame draws it with. */
+      const allDetailIn = () =>
+        MASS_MODE === "parcels" ||
+        !MASS_DETAIL ||
+        [...tablesLanded].every((n) => detailLanded.has(detailOf(n)));
+      /** The settle is a claim the frame is complete, so it waits for the last map it needs. */
+      let settlePending: (() => void) | null = null;
+      const trySettle = () => {
+        if (!settlePending || !allDetailIn()) return;
+        const f = settlePending;
+        settlePending = null;
+        f();
+      };
       const firstFrameReady = () =>
         firstFrameNeeds != null &&
         (MASS_MODE === "parcels" ||
@@ -2977,6 +3233,21 @@
        * fetches every district before the frame, which is the A/B.
        */
       const FRUSTUM_ON = (new URLSearchParams(location.search).get("frustum") ?? "1") !== "0";
+      // ?faces=roof / ?faces=facade draw one plate population, so the mix is measured by
+      // subtraction rather than classified by aspect. Default draws both.
+      const FACES = new URLSearchParams(location.search).get("faces") ?? "all";
+      // ?surfaces=census paints every mesh a flat code colour by class, so the surface behind a
+      // region of the frame is read off the pixel instead of argued from a material hex.
+      const SURFACES = new URLSearchParams(location.search).get("surfaces") ?? "";
+      // ?wash=0 and ?mask=0 hold the two pass-A changes off, so before and after are one build
+      // with one query delta rather than two commits and a cached tree.
+      const WASH_ON = (new URLSearchParams(location.search).get("wash") ?? "1") !== "0";
+      const MASK_ON = (new URLSearchParams(location.search).get("mask") ?? "1") !== "0";
+      const CLASSES = new URLSearchParams(location.search).get("classes") ?? "";
+      // ?nightlight=0 zeroes every night light term in the mass shader and leaves everything
+      // else alone: the decisive question is whether roof tops are still bright without any
+      // light, which separates a lighting defect from an albedo, emissive or texture one.
+      const NIGHTLIGHT_ON = (new URLSearchParams(location.search).get("nightlight") ?? "1") !== "0";
       // A district whose table sits this far outside the footprint is assumed not to reach it.
       // The tables' own bounds are transform extents, not building extents, so they overstate;
       // the pixel gate is what actually rules on whether a deferred file was visible.
@@ -3079,6 +3350,7 @@
                 m.uniforms.uMOn.value = 1;
                 detailLanded.add(detailOf(p.name));
                 stampFrame();
+                trySettle();
               })
               .catch(() => {});
           }
@@ -3121,6 +3393,7 @@
                 frameMat.uniforms.uMUvX.value.copy(detail.origin);
                 frameMat.uniforms.uMOn.value = 1;
                 detailLanded.add(detailOf(DDS_DISTRICT));
+                trySettle();
                 stampFrame();
               }
               (window as unknown as { __massDetail: unknown }).__massDetail = { mode: "m.dds", ...detail.stats };
@@ -3133,6 +3406,25 @@
           // Neighbours load after the district the beat is framed on, so a slow or missing
           // neighbourhood table can never hold the beat back.
           fitRing(inst);
+          if (SURFACES === "census") {
+            // road ribbon red, kerbs green, terrain blue, mass magenta, landmarks cyan, rest grey
+            const code = (n: string): number =>
+              n.includes("roads_borders") ? 0x00ff00
+                : n.includes("roads") ? 0xff0000
+                  : n.includes("terrain") ? 0x0000ff
+                    : n.includes("landmark") ? 0x00ffff
+                      : n.includes("medallion") || n.includes("street-deck") ? 0xffff00
+                        : 0xff00ff;
+            scene.traverse((o) => {
+              const mesh = o as unknown as { isMesh?: boolean; name?: string; material?: unknown };
+              if (!mesh.isMesh) return;
+              const n = String(mesh.name ?? "");
+              const pn = String((o.parent as unknown as { name?: string } | null)?.name ?? "");
+              const mat = new THREE.MeshBasicMaterial({ color: code(pn + "/" + n) });
+              mat.toneMapped = false;
+              mesh.material = mat;
+            });
+          }
           buildMedallion();
           clearPark();
           await loadBoundary();
@@ -3170,7 +3462,10 @@
             ...((window as unknown as { __plan3d?: object }).__plan3d ?? {}),
             massFirstFrameMs: +(performance.now() - started).toFixed(1)
           };
-          const markSettled = () => {
+          // The settle names one thing: the frame is complete. If a map it needs is still in
+          // flight it waits, and the landing wakes it - a settle declared over a district that
+          // has no surface yet is a timer borrowing a stronger name than its condition.
+          const stampSettled = () => {
             (window as unknown as { __frame?: Record<string, number> }).__frame = {
               ...((window as unknown as { __frame?: Record<string, number> }).__frame ?? {}),
               settledMs: +(performance.now() - started).toFixed(0)
@@ -3180,6 +3475,33 @@
               settled: true,
               settledMs: +(performance.now() - started).toFixed(0)
             };
+            watchIdle();
+          };
+          const markSettled = () => {
+            settlePending = stampSettled;
+            trySettle();
+          };
+          // Network quiet: nothing new has entered the resource timeline for 500 ms. Kept
+          // separate from the settle so the gap between them stays visible rather than being
+          // folded into one flattering number.
+          const watchIdle = () => {
+            const w = window as unknown as { __frame?: Record<string, number> };
+            let seen = performance.getEntriesByType("resource").length;
+            let quietSince = performance.now();
+            const tick = () => {
+              const n = performance.getEntriesByType("resource").length;
+              const now = performance.now();
+              if (n !== seen) {
+                seen = n;
+                quietSince = now;
+              } else if (now - quietSince >= 500) {
+                const fr = (w.__frame ??= {});
+                if (fr.idleMs == null) fr.idleMs = +(now - started).toFixed(0);
+                return;
+              }
+              window.setTimeout(tick, 100);
+            };
+            window.setTimeout(tick, 100);
           };
           if (poly) {
             (window as unknown as { __frustum?: unknown }).__frustum = {
