@@ -3095,6 +3095,9 @@
       // ?faces=roof / ?faces=facade draw one plate population, so the mix is measured by
       // subtraction rather than classified by aspect. Default draws both.
       const FACES = new URLSearchParams(location.search).get("faces") ?? "all";
+      // ?surfaces=census paints every mesh a flat code colour by class, so the surface behind a
+      // region of the frame is read off the pixel instead of argued from a material hex.
+      const SURFACES = new URLSearchParams(location.search).get("surfaces") ?? "";
       // A district whose table sits this far outside the footprint is assumed not to reach it.
       // The tables' own bounds are transform extents, not building extents, so they overstate;
       // the pixel gate is what actually rules on whether a deferred file was visible.
@@ -3253,6 +3256,25 @@
           // Neighbours load after the district the beat is framed on, so a slow or missing
           // neighbourhood table can never hold the beat back.
           fitRing(inst);
+          if (SURFACES === "census") {
+            // road ribbon red, kerbs green, terrain blue, mass magenta, landmarks cyan, rest grey
+            const code = (n: string): number =>
+              n.includes("roads_borders") ? 0x00ff00
+                : n.includes("roads") ? 0xff0000
+                  : n.includes("terrain") ? 0x0000ff
+                    : n.includes("landmark") ? 0x00ffff
+                      : n.includes("medallion") || n.includes("street-deck") ? 0xffff00
+                        : 0xff00ff;
+            scene.traverse((o) => {
+              const mesh = o as unknown as { isMesh?: boolean; name?: string; material?: unknown };
+              if (!mesh.isMesh) return;
+              const n = String(mesh.name ?? "");
+              const pn = String((o.parent as unknown as { name?: string } | null)?.name ?? "");
+              const mat = new THREE.MeshBasicMaterial({ color: code(pn + "/" + n) });
+              mat.toneMapped = false;
+              mesh.material = mat;
+            });
+          }
           buildMedallion();
           clearPark();
           await loadBoundary();
