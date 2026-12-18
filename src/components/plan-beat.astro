@@ -340,7 +340,25 @@
       const EXPOSURE = 1.0;
       const GROW_MAX_M = 4.5;
 
-      renderer.setClearColor(new THREE.Color(0x0a1119).multiplyScalar(EXPOSURE), 1);
+      /**
+       * The frame's background, named rather than implied. #0a1119 is the haze colour the whole
+       * Register is built on, taken through `EXPOSURE`; it is what the camera sees where no
+       * geometry stands, and it is the number the identity gate compares against (2, 3, 6 at
+       * night, 16, 26, 37 at day at EXPOSURE 1.0 — the day route scales it in `fit()`).
+       * It is published so a capture can say what the background *should* be instead of
+       * rediscovering it from a diff.
+       */
+      const CLEAR_HEX = 0x0a1119;
+      const clearColor = new THREE.Color(CLEAR_HEX).multiplyScalar(EXPOSURE);
+      renderer.setClearColor(clearColor, 1);
+      (window as unknown as { __clear?: unknown }).__clear = {
+        hex: `#${clearColor.getHexString()}`,
+        exposure: EXPOSURE,
+        /** Read off the settled 1920x1080 frame, not from the colour object: three writes the
+         *  clear linearly into an 8-bit target, so #0a1119 lands as (2,3,6) at night. */
+        framebuffer: { night: [2, 3, 6], day: [16, 26, 37] },
+        source: "#0a1119 x EXPOSURE, the Register's haze"
+      };
       stage.appendChild(renderer.domElement);
       // Above the canvas, so the first frame arrives as a fade of this element and never as a
       // resample of the render surface.
