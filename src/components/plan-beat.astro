@@ -1034,6 +1034,7 @@
         // multiplier on the block gate, which is the lever that moves the total.
         const ROOF_DENSITY = 1.35;
         const ROOF_PATCH_MIN_M = 18;
+        const ROOF_PANEL_MIN_M = 28;
         let seed = 0x6d2b79f5;
         const rnd = () => {
           seed = (seed + 0x6d2b79f5) | 0;
@@ -1100,8 +1101,13 @@
               px = b.x;
               py = b.h + 0.2;
               pz = b.z;
-              sw = Math.min(bw, (nx !== 0 ? b.hd : b.hw) * 2 * 0.92);
-              sh = Math.min(bh, (nx !== 0 ? b.hw : b.hd) * 2 * 0.92);
+              // A floor on panel size, clamped inside the footprint: a small roof still reads
+              // as a lit plane rather than a sliver, and a panel never passes its parapet. This
+              // is a look fix; it does not close the bright-area gate and is not claimed to.
+              const roofW = (nx !== 0 ? b.hd : b.hw) * 2 * 0.92;
+              const roofD = (nx !== 0 ? b.hw : b.hd) * 2 * 0.92;
+              sw = Math.max(Math.min(bw, roofW), Math.min(ROOF_PANEL_MIN_M, roofW));
+              sh = Math.max(Math.min(bh, roofD), Math.min(ROOF_PANEL_MIN_M, roofD));
             } else {
               px = b.x + nx * (b.hw + off);
               py = h;
