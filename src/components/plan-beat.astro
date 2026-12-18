@@ -2115,9 +2115,10 @@
         }
         renderer.render(scene, camera);
         countSubmitted();
-        // The entrance fires on the first frame that has any of the city in it, not on the
-        // first empty clear: a canvas revealed before its first file is a black rectangle.
-        if (loaded) document.body.classList.add("ready");
+        // The entrance fires on the first frame that has every district the pose can see in
+        // it, not on the first one with a single file: a canvas revealed over a two-district
+        // city is the same defect as one revealed before its first file.
+        stampFrame();
         const tele = (window as unknown as { __plan3d?: Record<string, unknown> }).__plan3d ?? {};
         tele.calls = renderer.info.render.calls;
         tele.triangles = renderer.info.render.triangles;
@@ -2171,6 +2172,37 @@
       const terrainMeshes: THREE.Mesh[] = [];
       /** City Center's own box table, kept so the descent can find a street in it. */
       let cityInst: Inst[] = [];
+
+      /**
+       * The districts a first frame must have before it counts as one: the beat's own, plus every
+       * district whose bounds reach the establishing footprint. `massMs` is stamped on the first
+       * frame where all of them have their albedo *and* their `_m` attached — a frame with two
+       * districts in it is not a frame. On a phone that was 36 s of a two-district city against
+       * 45 s of the six the pose can actually see. The deferred districts still land after it,
+       * and `anyMassMs` keeps the old instant so the gap between the two stays printed rather
+       * than hidden.
+       */
+      let firstFrameNeeds: Set<string> | null = null;
+      const tablesLanded = new Set<string>();
+      const detailLanded = new Set<string>();
+      const detailOf = (n: string) => metaOf(n).mDds ?? n;
+      const firstFrameReady = () =>
+        firstFrameNeeds != null &&
+        (MASS_MODE === "parcels" ||
+          [...firstFrameNeeds].every(
+            (n) => tablesLanded.has(n) && (!MASS_DETAIL || detailLanded.has(detailOf(n)))
+          ));
+      const stampFrame = () => {
+        if (!loaded) return;
+        const w = window as unknown as { __frame?: Record<string, number> };
+        const f = (w.__frame ??= {});
+        const at = +(performance.now() - started).toFixed(0);
+        if (f.anyMassMs == null) f.anyMassMs = at;
+        if (f.massMs == null && firstFrameReady() && !document.body.classList.contains("ready")) {
+          f.massMs = at;
+          document.body.classList.add("ready");
+        }
+      };
 
       /**
        * Everything a landed file does to the scene. Split from the fetch so the five structural
@@ -3036,6 +3068,8 @@
         for (const p of parts) {
           const meta = metaOf(p.name);
           scene.add(buildMass(p.inst, false, meta));
+          tablesLanded.add(p.name);
+          stampFrame();
           const m = massMaterials[massMaterials.length - 1];
           if (MASS_DETAIL) {
             loadMassDetail(meta.mDds ?? p.name, meta)
@@ -3043,6 +3077,8 @@
                 m.uniforms.uM.value = d.tex;
                 m.uniforms.uMUvX.value.copy(d.origin);
                 m.uniforms.uMOn.value = 1;
+                detailLanded.add(detailOf(p.name));
+                stampFrame();
               })
               .catch(() => {});
           }
@@ -3070,6 +3106,8 @@
             (window as unknown as { __massMode: string }).__massMode = "dds";
           }
           scene.add(buildMass(inst, true, metaOf(DDS_DISTRICT)));
+          tablesLanded.add(DDS_DISTRICT);
+          stampFrame();
           buildSignage(inst);
           const frameMat = massMaterials[massMaterials.length - 1];
           // Their `_m` map, fetched and decoded after the table so a slow or missing texture
@@ -3082,6 +3120,8 @@
                 frameMat.uniforms.uM.value = detail.tex;
                 frameMat.uniforms.uMUvX.value.copy(detail.origin);
                 frameMat.uniforms.uMOn.value = 1;
+                detailLanded.add(detailOf(DDS_DISTRICT));
+                stampFrame();
               }
               (window as unknown as { __massDetail: unknown }).__massDetail = { mode: "m.dds", ...detail.stats };
             } catch (err) {
@@ -3113,6 +3153,8 @@
             .slice(0, DISTRICTS - 1);
           const first = poly ? all.filter((e) => boxHitsPoly(districtBox(e.n), poly, FRUSTUM_MARGIN_M)) : all;
           const later = all.filter((e) => !first.includes(e));
+          // What the first frame owes: the framed district and every one the footprint reaches.
+          firstFrameNeeds = new Set([DDS_DISTRICT, ...first.map((e) => e.n)]);
           if (MASS_MODE !== "parcels" && DISTRICTS > 1) await loadNeighbours(first);
           // Neighbours arrive after the framed district, so the rule is written again once
           // their materials exist: this is the line that puts `my_district` under the clearing.
@@ -3123,10 +3165,7 @@
           renderer.render(scene, camera);
           // A clock of its own, so a first-frame byte count never depends on the telemetry object
           // surviving every later write.
-          (window as unknown as { __frame?: Record<string, number> }).__frame = {
-            ...((window as unknown as { __frame?: Record<string, number> }).__frame ?? {}),
-            massMs: +(performance.now() - started).toFixed(0)
-          };
+          stampFrame();
           (window as unknown as { __plan3d: Record<string, unknown> }).__plan3d = {
             ...((window as unknown as { __plan3d?: object }).__plan3d ?? {}),
             massFirstFrameMs: +(performance.now() - started).toFixed(1)
@@ -3207,7 +3246,12 @@
 
       // A load that never lands must not leave the page hidden: this reveals whatever is there
       // once, five seconds in, and the fade still runs.
-      window.setTimeout(() => document.body.classList.add("ready", "doc"), 5000);
+      window.setTimeout(() => {
+        if (document.body.classList.contains("ready") || loaded) return;
+        const w = window as unknown as { __frame?: Record<string, number> };
+        (w.__frame ??= {}).stalledRevealMs = +(performance.now() - started).toFixed(0);
+        document.body.classList.add("ready", "doc");
+      }, 5000);
       // And the entrance's own properties come off 520 ms after they go on, so nothing about the
       // settled frame is composited differently from the build before it.
       const settleEntrance = () => {
