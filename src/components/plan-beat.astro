@@ -1031,6 +1031,7 @@
         const pos: number[] = [];
         const size: number[] = [];
         const nrm: number[] = [];
+        const face: number[] = [];
         const col: number[] = [];
         const hcol: number[] = [];
         const halo: number[] = [];
@@ -1049,37 +1050,87 @@
             const nx = Math.abs(ax) > Math.abs(az) ? Math.sign(ax) : 0;
             const nz = nx === 0 ? Math.sign(az) : 0;
             const off = 0.9;
-            const px = b.x + nx * (b.hw + off);
-            const pz = b.z + nz * (b.hd + off);
             const bw = h < 15 ? 29 + rnd() * 32 : h < 45 ? 24 + rnd() * 39 : h < 90 ? 51 + rnd() * 68 : 12 + rnd() * 24;
             const bh = h < 15 ? 12 + rnd() * 12 : h < 45 ? 16 + rnd() * 30 : h < 90 ? 32 + rnd() * 52 : 6 + rnd() * 15;
+            // The still's bright area is 81.2% roof plane and 18.8% facade at its own
+            // elevation (69.377°); at C's 83.586° a facade's area is foreshortened by 0.112
+            // against 0.994 for a roof patch, so a facade plate needs 1.83x the linear size
+            // to subtend the same area. Sizes equalised, the count split carries the mix.
+            // The still's 81.2/18.8 is an area share, and the only share that can be judged is
+            // the one the frame shows. A facade plate's projected area lands ~2.09x a roof
+            // patch's at C's elevation with both clamped to their building, so equal counts
+            // over-weight facades: 92.2/7.8 by count is what puts ~15% of plate area on walls.
+            const roof = rnd() < 0.922;
+            const FACE_SCALE = 1.83;
+            let px: number;
+            let py: number;
+            let pz: number;
+            let sw: number;
+            let sh: number;
+            if (roof) {
+              // A roof patch lies on the block's own top plane, inside its footprint: the
+              // normal axis keeps the footprint's extent along it, tang runs across.
+              px = b.x;
+              py = b.h + 0.2;
+              pz = b.z;
+              sw = Math.min(bw, (nx !== 0 ? b.hd : b.hw) * 2 * 0.92);
+              sh = Math.min(bh, (nx !== 0 ? b.hw : b.hd) * 2 * 0.92);
+            } else {
+              px = b.x + nx * (b.hw + off);
+              py = h;
+              pz = b.z + nz * (b.hd + off);
+              // A plate cannot overhang its own wall: the wall's width is the footprint extent
+              // across the outward axis, and the plate's top stops at the roof.
+              sw = Math.min(bw * FACE_SCALE, (nx !== 0 ? b.hd : b.hw) * 2 * 0.92);
+              sh = Math.min(bh * FACE_SCALE, Math.max(4, b.h - h));
+            }
             // Warmth is a region, not a statistic: the still's warm pixels sit at the frame
             // edge (70.7% of lit pixels beyond r 0.80), so the outer band carries the warm
             // population and the core stays cool.
             const warmBand = d > 0.55;
             const chromatic = rnd() < 0.42;
             let ci: number;
+            let c0: number;
+            let c1: number;
+            let c2: number;
+            let h0: number;
+            let h1: number;
+            let h2: number;
+            let hv: number;
             if (chromatic) {
               ci = warmBand ? (rnd() < 0.5 ? 3 : 2) : (rnd() < 0.6 ? 0 : 1);
               const c = CHROM[ci];
-              pos.push(px, h, pz);
-              size.push(bw, bh);
-              nrm.push(nx, nz);
-              col.push(c[0], c[1], c[2]);
-              hcol.push(c[0], c[1], c[2]);
-              halo.push(0.0);
+              c0 = c[0];
+              c1 = c[1];
+              c2 = c[2];
+              h0 = c[0];
+              h1 = c[1];
+              h2 = c[2];
+              hv = 0.0;
             } else {
               ci = pick(rnd());
               if (warmBand && rnd() < 0.12) ci = rnd() < 0.5 ? 7 : 8;
               const p2 = PLATE[ci];
               const hc = HALO[ci];
-              pos.push(px, h, pz);
-              size.push(bw, bh);
-              nrm.push(nx, nz);
-              col.push(p2[0], p2[1], p2[2]);
-              hcol.push(hc[0], hc[1], hc[2]);
-              halo.push(0.44 + rnd() * 0.36);
+              c0 = p2[0];
+              c1 = p2[1];
+              c2 = p2[2];
+              h0 = hc[0];
+              h1 = hc[1];
+              h2 = hc[2];
+              hv = 0.44 + rnd() * 0.36;
             }
+            // The face filter exists so the mix can be measured exactly instead of classified:
+            // ?faces=roof and ?faces=facade draw one population each, and the split is their
+            // bright areas. Every plate still consumes the same random sequence either way.
+            if ((FACES === "roof" || FACES === "facade") && (roof ? FACES !== "roof" : FACES !== "facade")) continue;
+            pos.push(px, py, pz);
+            size.push(sw, sh);
+            nrm.push(nx, nz);
+            face.push(roof ? 1 : 0);
+            col.push(c0, c1, c2);
+            hcol.push(h0, h1, h2);
+            halo.push(hv);
           }
         }
         if (!pos.length) return;
@@ -1091,6 +1142,7 @@
         g.setAttribute("aPos", new THREE.InstancedBufferAttribute(new Float32Array(pos), 3));
         g.setAttribute("aSize", new THREE.InstancedBufferAttribute(new Float32Array(size), 2));
         g.setAttribute("aNrm", new THREE.InstancedBufferAttribute(new Float32Array(nrm), 2));
+        g.setAttribute("aFace", new THREE.InstancedBufferAttribute(new Float32Array(face), 1));
         g.setAttribute("aCol", new THREE.InstancedBufferAttribute(new Float32Array(col), 3));
         g.setAttribute("aHaloCol", new THREE.InstancedBufferAttribute(new Float32Array(hcol), 3));
         g.setAttribute("aHalo", new THREE.InstancedBufferAttribute(new Float32Array(halo), 1));
@@ -1098,12 +1150,14 @@
         const mat = new THREE.ShaderMaterial({
           uniforms: {
             uCamPos: { value: new THREE.Vector3() },
-            uHaze: { value: new THREE.Vector2(1, 1e9) }
+            uHaze: { value: new THREE.Vector2(1, 1e9) },
+            uCensus: { value: FACES === "census" ? 1 : 0 }
           },
           vertexShader: [
             "attribute vec3 aPos;",
             "attribute vec2 aSize;",
             "attribute vec2 aNrm;",
+            "attribute float aFace;",
             "attribute vec3 aCol;",
             "attribute vec3 aHaloCol;",
             "attribute float aHalo;",
@@ -1112,7 +1166,9 @@
             "varying vec3 vHaloCol;",
             "varying float vHalo;",
             "varying vec3 vWD;",
+            "varying float vFace;",
             "void main() {",
+            "  vFace = aFace;",
             "  vUv = uv;",
             "  vCol = aCol;",
             "  vHaloCol = aHaloCol;",
@@ -1121,8 +1177,12 @@
             // The halo lives in the plate's own plane, so it bleeds along the surface the
             // sign stands on and stops at its edge instead of painting the facade behind.
             "  vec3 tang = vec3(-aNrm.y, 0.0, aNrm.x);",
-            "  vec3 upv = normalize(vec3(aNrm.x * 0.8, 1.0, aNrm.y * 0.8));",
-            "  vec3 wp = aPos + tang * (position.x * aSize.x) + upv * ((position.y + 0.5) * aSize.y);",
+            // A roof patch lies flat on the block's top plane: both axes horizontal. A facade
+            // plate leans 0.8 out of its wall, as before.
+            "  vec3 upv = aFace > 0.5 ? vec3(aNrm.x, 0.0, aNrm.y) : normalize(vec3(aNrm.x * 0.8, 1.0, aNrm.y * 0.8));",
+            // A facade plate stands up from its anchor; a roof patch is centred on it.
+            "  float upo = aFace > 0.5 ? position.y * aSize.y : (position.y + 0.5) * aSize.y;",
+            "  vec3 wp = aPos + tang * (position.x * aSize.x) + upv * upo;",
             "  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);",
             "}"
           ].join(String.fromCharCode(10)),
@@ -1134,12 +1194,15 @@
             "varying vec3 vHaloCol;",
             "varying float vHalo;",
             "varying vec3 vWD;",
+            "varying float vFace;",
+            "uniform float uCensus;",
             "vec3 hazeOut(vec3 c) {",
             "  float d = distance(vWD, uCamPos);",
             "  float h = smoothstep(uHaze.x, uHaze.y, d);",
             "  return mix(c, vec3(0.055, 0.058, 0.115), h * 0.86);",
             "}",
             "void main() {",
+            "  if (uCensus > 0.5) { gl_FragColor = vec4(vFace > 0.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0), 1.0); return; }",
             "  vec2 p = abs(vUv - 0.5) * 2.0;",
             "  float plate = 1.0 - smoothstep(0.52, 0.66, max(p.x, p.y));",
             "  float r = length(p);",
@@ -2977,6 +3040,9 @@
        * fetches every district before the frame, which is the A/B.
        */
       const FRUSTUM_ON = (new URLSearchParams(location.search).get("frustum") ?? "1") !== "0";
+      // ?faces=roof / ?faces=facade draw one plate population, so the mix is measured by
+      // subtraction rather than classified by aspect. Default draws both.
+      const FACES = new URLSearchParams(location.search).get("faces") ?? "all";
       // A district whose table sits this far outside the footprint is assumed not to reach it.
       // The tables' own bounds are transform extents, not building extents, so they overstate;
       // the pixel gate is what actually rules on whether a deferred file was visible.
