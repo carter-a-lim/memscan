@@ -1722,32 +1722,65 @@
       // ribbon now sits under that ceiling and varies along its length by a per-cell
       // hash, so it has a gradient to fall off into.
       const NL = String.fromCharCode(10);
+      // The cross-ribbon falloff scale, in metres from the kerb at which the light has died.
+      // It is the ribbon's own median distance-to-edge, measured in buildRoadField from the
+      // same coverage mask the field is built from, so a wide avenue and a service lane get
+      // their own width instead of a constant. Seeded at the field's own 40 m ceiling and
+      // replaced before the first draw.
+      const uCrossM = { value: 40 };
+      // The road field and its world mapping, shared with the mass shader so the ribbon can
+      // read its own distance-to-edge without a second texture or a second build.
+      const uRoadField = { value: new THREE.DataTexture(new Uint8Array([0]), 1, 1) };
+      // Metres from the kerb, the cross-ribbon coordinate. Separate from uRoadField, which is
+      // metres to the nearest road and is zero on every road pixel.
+      const uRoadEdge = { value: new THREE.DataTexture(new Uint8Array([0]), 1, 1) };
+      const uRoadMap = { value: new THREE.Vector4(0, 0, 1, 1) };
       if (NIGHT) matRoads.onBeforeCompile = (shader) => {
+        shader.uniforms.uCrossM = uCrossM;
+        shader.uniforms.uRoadF = uRoadField;
+        shader.uniforms.uRoadEdge = uRoadEdge;
+        shader.uniforms.uRoadMap = uRoadMap;
         shader.uniforms.uPlaza = { value: new THREE.Vector2(medallion.cx, medallion.cz) };
         shader.uniforms.uPlazaR = { value: medallion.radius };
-        // 18 m of feather is 16 px at pose C (1.13 m per px), wide enough that the dither reads
-        // as ground changing rather than as an edge.
+        // The ramp runs from R to R + 18 m and nothing past it is touched: 18 m is 16 px at
+        // pose C (1.13 m per px), wide enough that the dither reads as ground changing rather
+        // than as an edge. Centring the ramp on R would darken 18 m outside the rim, which is
+        // the field beyond the park, not the park.
         shader.uniforms.uPlazaF = { value: 18 };
         shader.uniforms.uMask = { value: MASK_ON ? 1 : 0 };
         shader.vertexShader = shader.vertexShader
           .replace("#include <common>", "#include <common>" + NL + "varying vec3 vRoadW;")
           .replace("#include <begin_vertex>", "#include <begin_vertex>" + NL + "vRoadW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
         shader.fragmentShader = shader.fragmentShader
-          .replace("#include <common>", "#include <common>" + NL + "varying vec3 vRoadW;\nuniform vec2 uPlaza;\nuniform float uPlazaR;\nuniform float uPlazaF;\nuniform float uMask;")
+          .replace("#include <common>", "#include <common>" + NL + "varying vec3 vRoadW;\nuniform vec2 uPlaza;\nuniform float uPlazaR;\nuniform float uPlazaF;\nuniform float uMask;\nuniform float uCrossM;\nuniform sampler2D uRoadF;\nuniform sampler2D uRoadEdge;\nuniform vec4 uRoadMap;")
           .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>" + NL
-            + "float roadCell = fract(sin(dot(floor(vRoadW.xz / 26.0), vec2(12.9898, 78.233))) * 43758.5453);" + NL
-            // The still's roads are a blown white-cyan core inside a wide coloured bleed, not a
-            // uniformly mid-bright plate: its per-bin median is L* 70.5 and its tail reaches
-            // past 85. A cubic on the per-cell hash keeps most of the ribbon where it is and
-            // blows a scattered core through it, which is the thin line the still has.
-            + "float core = pow(roadCell, 3.0);" + NL
-            + "totalEmissiveRadiance *= 0.62 + 0.42 * roadCell + 1.70 * core;" + NL
+            // Street light pools along a run; it does not switch on and off per cell. The 26 m
+            // hash drew a grid of glowing squares, which is a lattice and not a light. Two
+            // incommensurate sines over the ribbon's own world position give a continuous
+            // field whose shortest feature is ~460 m, so nothing in the band repeats at the
+            // 26 m the hash did (23 px at pose C, 1.13 m per px). The cubic keeps the still's
+            // blown core - its per-bin median is L* 70.5 and its tail reaches past 85 -
+            // without putting a grid under it.
+            + "float poolA = sin(vRoadW.x * 0.0137 + 1.7) * cos(vRoadW.z * 0.0119 - 0.6);" + NL
+            + "float poolB = sin(vRoadW.x * 0.0071 - 2.3) * cos(vRoadW.z * 0.0091 + 1.1);" + NL
+            + "float pool = 0.5 + 0.5 * (0.62 * poolA + 0.38 * poolB);" + NL
+            + "float core = pool * pool * pool;" + NL
+            // The fixtures stand at the kerb, so the light is brightest there and dies toward
+            // the centreline: the asphalt between reads as a channel, not as a lit strip. The
+            // road field already carries metres from the road edge, so the falloff rides the
+            // ribbon's own width - uCrossM is its measured median distance-to-edge - instead of
+            // a constant that would flatten a service lane and a six-lane avenue alike.
+            + "vec2 rfUv = vec2((vRoadW.x - uRoadMap.x) / uRoadMap.z, (-vRoadW.z - uRoadMap.y) / uRoadMap.w);" + NL
+            + "float kerbM = texture(uRoadEdge, clamp(rfUv, 0.0, 1.0)).r * 40.0;" + NL
+            + "float cross = 1.0 - smoothstep(0.0, uCrossM, kerbM);" + NL
+            + "totalEmissiveRadiance *= mix(0.30, 1.0, cross);" + NL
+            + "totalEmissiveRadiance *= 0.62 + 0.42 * pool + 1.70 * core;" + NL
             + "totalEmissiveRadiance += vec3(0.55, 0.95, 1.0) * core * 0.46;" + NL
             // A park is not a junction. The ribbon is held out of the plaza rim and feathered
             // across a band, never clipped: a hard cut at the rim would draw a perfect circle
             // of cyan around the park, which reads as a bug rather than as ground.
             + "float dp = distance(vRoadW.xz, uPlaza);" + NL
-            + "float keep = smoothstep(uPlazaR - uPlazaF, uPlazaR + uPlazaF, dp);" + NL
+            + "float keep = smoothstep(uPlazaR, uPlazaR + uPlazaF, dp);" + NL
             + "float dth = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);" + NL
             + "if (uMask > 0.5 && keep < dth) discard;");
       };
@@ -1795,12 +1828,29 @@
         const p2 = [0, 0];
         let tris = 0;
         let roadMeshes = 0;
+        let roadUv: number[] | null = null;
         scene.traverse((o) => {
           const mesh = o as THREE.Mesh;
           if (!mesh.isMesh || mesh.material !== matRoads) return;
           const pos = mesh.geometry.getAttribute('position');
           if (!pos) return;
           roadMeshes += 1;
+          if (!roadUv) {
+            const uv = mesh.geometry.getAttribute('uv');
+            if (uv) {
+              let u0 = Infinity;
+              let u1 = -Infinity;
+              let v0 = Infinity;
+              let v1 = -Infinity;
+              for (let k = 0; k < uv.count; k += 1) {
+                u0 = Math.min(u0, uv.getX(k));
+                u1 = Math.max(u1, uv.getX(k));
+                v0 = Math.min(v0, uv.getY(k));
+                v1 = Math.max(v1, uv.getY(k));
+              }
+              roadUv = [+u0.toFixed(3), +u1.toFixed(3), +v0.toFixed(3), +v1.toFixed(3)];
+            }
+          }
           const idx = mesh.geometry.index;
           const count = idx ? idx.count : pos.count;
           mesh.updateWorldMatrix(true, false);
@@ -1868,21 +1918,81 @@
             dist[i] = d;
           }
         }
+        // Distance from a road pixel to the nearest kerb: the cross-ribbon coordinate. The
+        // field above is distance *to* the road, which is zero on every road pixel and so
+        // cannot say where across the ribbon a fragment sits. This one is seeded the other
+        // way round, so it is metres from the edge and the light can fall kerb to centreline.
+        const edge = new Float32Array(RF_N * RF_N);
+        for (let i = 0; i < edge.length; i += 1) edge[i] = cov[i] ? 1e6 : 0;
+        for (let y = 0; y < RF_N; y += 1) {
+          for (let x = 0; x < RF_N; x += 1) {
+            const i = y * RF_N + x;
+            let d = edge[i];
+            if (d === 0) continue;
+            if (x > 0) d = Math.min(d, edge[i - 1] + D1);
+            if (y > 0) {
+              d = Math.min(d, edge[i - RF_N] + D1);
+              if (x > 0) d = Math.min(d, edge[i - RF_N - 1] + D2);
+              if (x < RF_N - 1) d = Math.min(d, edge[i - RF_N + 1] + D2);
+            }
+            edge[i] = d;
+          }
+        }
+        for (let y = RF_N - 1; y >= 0; y -= 1) {
+          for (let x = RF_N - 1; x >= 0; x -= 1) {
+            const i = y * RF_N + x;
+            let d = edge[i];
+            if (d === 0) continue;
+            if (x < RF_N - 1) d = Math.min(d, edge[i + 1] + D1);
+            if (y < RF_N - 1) {
+              d = Math.min(d, edge[i + RF_N] + D1);
+              if (x < RF_N - 1) d = Math.min(d, edge[i + RF_N + 1] + D2);
+              if (x > 0) d = Math.min(d, edge[i + RF_N - 1] + D2);
+            }
+            edge[i] = d;
+          }
+        }
         const px = new Uint8Array(RF_N * RF_N);
+        const pxEdge = new Uint8Array(RF_N * RF_N);
         let far = 0;
+        const onRoad: number[] = [];
         for (let i = 0; i < px.length; i += 1) {
+          if (cov[i]) onRoad.push(edge[i] * cellM);
           const m = (dist[i] * cellM) / RF_FAR_M;
           px[i] = m >= 1 ? 255 : Math.round(m * 255);
           if (px[i] === 255) far += 1;
+          const e = (edge[i] * cellM) / RF_FAR_M;
+          pxEdge[i] = e >= 1 ? 255 : Math.round(e * 255);
         }
+        // The ribbon's own half-width, measured rather than assumed. The median distance from
+        // a road pixel to the nearest edge is half the half-width of a *typical* pixel, which
+        // on a fine road sheet is dominated by the kerb fringe; the 90th percentile is the
+        // half-width of the roads that actually carry the frame. Both are reported so the
+        // chosen scale is a measurement and not a taste.
+        onRoad.sort((a, b) => a - b);
+        const pct = (q: number) => (onRoad.length ? onRoad[Math.min(onRoad.length - 1, Math.floor(q * onRoad.length))] : 12);
+        const p50 = pct(0.5);
+        const p90 = pct(0.9);
+        const p99 = pct(0.99);
+        uCrossM.value = Math.max(2, +p90.toFixed(2));
         const tex = new THREE.DataTexture(px, RF_N, RF_N, THREE.RedFormat, THREE.UnsignedByteType);
         tex.minFilter = THREE.LinearFilter;
         tex.magFilter = THREE.LinearFilter;
         tex.generateMipmaps = false;
         tex.needsUpdate = true;
+        uRoadField.value = tex;
+        const texEdge = new THREE.DataTexture(pxEdge, RF_N, RF_N, THREE.RedFormat, THREE.UnsignedByteType);
+        texEdge.minFilter = THREE.LinearFilter;
+        texEdge.magFilter = THREE.LinearFilter;
+        texEdge.generateMipmaps = false;
+        texEdge.needsUpdate = true;
+        uRoadEdge.value = texEdge;
+        uRoadMap.value.set(ox, oy, sx, sy);
         for (const mm of massMaterials) mm.uniforms.uRoadF.value = tex;
         (window as unknown as { __roadField?: unknown }).__roadField = {
           cell: +cellM.toFixed(2), tris, roadMeshes, hits, farPct: +((far / px.length) * 100).toFixed(1),
+          crossM: uCrossM.value, crossP50: +p50.toFixed(2), crossP90: +p90.toFixed(2), crossP99: +p99.toFixed(2),
+          roadUv,
           ms: +(performance.now() - t0).toFixed(1)
         };
       };
