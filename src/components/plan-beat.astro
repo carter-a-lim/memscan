@@ -47,6 +47,22 @@
       #view-val { color: #35e0e0; font-variant-numeric: tabular-nums; }
       #controls .dim { text-transform: none; letter-spacing: 0.02em; }
       #track { display: none; }
+      /* The entrance is the world arriving, once. Until the first frame there is no frame to
+         show, so the canvas and the control strip wait for it and come in together on one
+         curve: 240 ms on a strong ease-out, the strip a beat behind and 4 px low. The HUD
+         stays — it is bound to real load state, and a counter that moves is the only motion
+         on this screen that is not decoration. No-JS users get all of it back from <noscript>
+         below; the script's own timer is what keeps a failed load from hiding it forever. */
+      #stage { opacity: 0; transition: opacity 240ms cubic-bezier(0.23, 1, 0.32, 1); }
+      #controls, #medallion, #midstation, #street {
+        opacity: 0; transform: translateY(4px);
+        transition: opacity 240ms cubic-bezier(0.23, 1, 0.32, 1) 60ms, transform 240ms cubic-bezier(0.23, 1, 0.32, 1) 60ms;
+      }
+      body.ready #stage { opacity: 1; }
+      body.doc #controls, body.doc #medallion, body.doc #midstation, body.doc #street { opacity: 1; transform: none; }
+      @media (prefers-reduced-motion: reduce) {
+        #stage, #controls, #medallion, #midstation, #street { transition-duration: 1ms; transition-delay: 0ms; transform: none; }
+      }
       body.beat { overflow-y: auto; height: auto; }
       body.beat #track { display: block; height: 620vh; }
       /* The medallion's content. Without JS this is a document and the panel sits in
@@ -186,6 +202,7 @@
     </style>
   </head>
   <body>
+    <noscript><style>#stage, #controls, #medallion, #midstation, #street { opacity: 1 !important; transform: none !important; }</style></noscript>
     <div id="track" aria-hidden="true"></div>
     <div id="stage"></div>
     <p id="hud">
@@ -2059,6 +2076,9 @@
         }
         renderer.render(scene, camera);
         countSubmitted();
+        // The entrance fires on the first frame that has any of the city in it, not on the
+        // first empty clear: a canvas revealed before its first file is a black rectangle.
+        if (loaded) document.body.classList.add("ready");
         const tele = (window as unknown as { __plan3d?: Record<string, unknown> }).__plan3d ?? {};
         tele.calls = renderer.info.render.calls;
         tele.triangles = renderer.info.render.triangles;
@@ -3006,6 +3026,9 @@
       w0.__planDraw = draw;
       (w0 as unknown as { __anchorMedallion?: (p: number) => void }).__anchorMedallion = anchorMedallion;
 
+      // A load that never lands must not leave the page hidden: this reveals whatever is there
+      // once, five seconds in, and the fade still runs.
+      window.setTimeout(() => document.body.classList.add("ready", "doc"), 5000);
       (async () => {
         // Five structural files fetched together, attached in order. The loop used to await
         // each file end to end, which serialised 4.6 s of transfer behind the frame it was
@@ -3024,6 +3047,9 @@
         measureBytes();
         if (BEAT) startBeat();
         else draw();
+        // The world comes in on the first frame; the document comes in with the beat, which is
+        // the moment the panels have a place to be in. One trigger each, same curve.
+        document.body.classList.add("doc");
         // Off the critical path: the mass is on screen and the beat is running by now.
         // Each late file ends in `fit(); draw();`, and `draw()` only puts a camera back through
         // `applyHold()`, which returns early unless a hold is on — and the establishing pose is not
