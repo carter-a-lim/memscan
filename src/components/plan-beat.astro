@@ -1392,6 +1392,7 @@
             // 1 at the far end of the falloff. Built by buildRoadField before the first draw.
             uRoadF: { value: new THREE.DataTexture(new Uint8Array([0]), 1, 1) },
             uWash: { value: WASH_ON ? 1 : 0 },
+            uNightLight: { value: NIGHTLIGHT_ON ? 1 : 0 },
             uClass: { value: CLASSES === "census" ? 1 : 0 },
             // Kerb falloff: metres of road distance at which the bounce is gone, and the
             // fraction of it the ground between the blocks keeps so the mass keeps its shape.
@@ -1498,6 +1499,7 @@
             "uniform sampler2D uM;",
             "uniform sampler2D uRoadF;",
             "uniform float uWash;",
+            "uniform float uNightLight;",
             "uniform float uClass;",
             "uniform float uKerbM;",
             "uniform float uKerbFloor;",
@@ -1582,7 +1584,7 @@
             // of a tower. The source is cyan but the walls it lights read violet, because
             // the light lands on indigo and plum albedo: the hue comes from the wall, only
             // the intensity comes from the street.
-            "    if (uNight > 0.5) {",
+            "    if (uNight > 0.5 && uNightLight > 0.5) {",
             "      float up = 25.6 * exp(-max(vWD.y, 0.0) / 26.1) + uUpTail * 10.9 * exp(-max(vWD.y, 0.0) / 188.2);",
             "      vec3 tint = mix(uWarmCol, uUpCol, smoothstep(0.0, 26.0, vWD.y));",
             // An up-facing normal is a plaza or a low roof, and sodium falling on it reads as a
@@ -3132,6 +3134,10 @@
       const WASH_ON = (new URLSearchParams(location.search).get("wash") ?? "1") !== "0";
       const MASK_ON = (new URLSearchParams(location.search).get("mask") ?? "1") !== "0";
       const CLASSES = new URLSearchParams(location.search).get("classes") ?? "";
+      // ?nightlight=0 zeroes every night light term in the mass shader and leaves everything
+      // else alone: the decisive question is whether roof tops are still bright without any
+      // light, which separates a lighting defect from an albedo, emissive or texture one.
+      const NIGHTLIGHT_ON = (new URLSearchParams(location.search).get("nightlight") ?? "1") !== "0";
       // A district whose table sits this far outside the footprint is assumed not to reach it.
       // The tables' own bounds are transform extents, not building extents, so they overstate;
       // the pixel gate is what actually rules on whether a deferred file was visible.
