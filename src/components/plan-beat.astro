@@ -53,15 +53,28 @@
          stays — it is bound to real load state, and a counter that moves is the only motion
          on this screen that is not decoration. No-JS users get all of it back from <noscript>
          below; the script's own timer is what keeps a failed load from hiding it forever. */
-      #stage { opacity: 0; transition: opacity 240ms cubic-bezier(0.23, 1, 0.32, 1); }
+      /* The world arrives under a veil rather than by fading the canvas. An opacity transition
+         on a WebGL canvas promotes it to its own compositing layer, and 8-bit output through that
+         layer is not the renderer's own pixels: MEMS-42 measured 145,216 differing pixels against
+         a clean build (3dC: <= 6 levels at night, <= 37 at day, zero at 768x1024, bbox the right
+         four-fifths). The veil is a plain element above the canvas, and when the entrance ends it
+         is taken out of the layout so nothing screen-space survives the move. */
+      #veil {
+        position: absolute; inset: 0; background: #05060f; pointer-events: none;
+        opacity: 1; transition: opacity 240ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      body.ready #veil { opacity: 0; }
+      body.settled #veil { display: none; }
       #controls, #medallion, #midstation, #street {
         opacity: 0; transform: translateY(4px);
         transition: opacity 240ms cubic-bezier(0.23, 1, 0.32, 1) 60ms, transform 240ms cubic-bezier(0.23, 1, 0.32, 1) 60ms;
       }
-      body.ready #stage { opacity: 1; }
       body.doc #controls, body.doc #medallion, body.doc #midstation, body.doc #street { opacity: 1; transform: none; }
+      body.settled #controls, body.settled #medallion, body.settled #midstation, body.settled #street {
+        opacity: unset; transform: unset; transition: none;
+      }
       @media (prefers-reduced-motion: reduce) {
-        #stage, #controls, #medallion, #midstation, #street { transition-duration: 1ms; transition-delay: 0ms; transform: none; }
+        #veil, #controls, #medallion, #midstation, #street { transition-duration: 1ms; transition-delay: 0ms; transform: none; }
       }
       body.beat { overflow-y: auto; height: auto; }
       body.beat #track { display: block; height: 620vh; }
@@ -202,10 +215,12 @@
     </style>
   </head>
   <body>
-    <noscript><style>#stage, #controls, #medallion, #midstation, #street { opacity: 1 !important; transform: none !important; }</style></noscript>
+    <noscript><style>#controls, #medallion, #midstation, #street { opacity: 1 !important; transform: none !important; }</style></noscript>
     <div id="track" aria-hidden="true"></div>
     <div id="stage"></div>
     <p id="hud">
+      <!-- TODO(carter): "loading…" and "n of 13 files" are real load state, but their wording is
+           his to set; they stand until he writes it. -->
       MEMSCAN — their ground · <b id="hud-loaded">loading…</b>
       <span class="dim" id="hud-bytes"></span><br />
       <span class="dim">measured in Chrome on an Adreno X1-85: 16.7 ms median frame</span>
@@ -327,6 +342,12 @@
 
       renderer.setClearColor(new THREE.Color(0x0a1119).multiplyScalar(EXPOSURE), 1);
       stage.appendChild(renderer.domElement);
+      // Above the canvas, so the first frame arrives as a fade of this element and never as a
+      // resample of the render surface.
+      const veil = document.createElement("div");
+      veil.id = "veil";
+      veil.setAttribute("aria-hidden", "true");
+      stage.appendChild(veil);
 
       const scene = new THREE.Scene();
       // Fog is set from the scene's own size once it has loaded: a fixed range
@@ -2900,22 +2921,84 @@
       };
 
       /**
-       * Their other seven district tables, as context. Ordered by distance from the beat's aim
-       * so `?districts=3` means the three nearest rather than whichever name sorts first. The
+       * The establishing pose's own footprint on the ground: the four frustum edge rays taken to
+       * y = 0. This is what the first frame can possibly show, and it is a function of the pose
+       * — C at load — not of a guess about the city. `?frustum=0` turns the selection off and
+       * fetches every district before the frame, which is the A/B.
+       */
+      const FRUSTUM_ON = (new URLSearchParams(location.search).get("frustum") ?? "1") !== "0";
+      // A district whose table sits this far outside the footprint is assumed not to reach it.
+      // The tables' own bounds are transform extents, not building extents, so they overstate;
+      // the pixel gate is what actually rules on whether a deferred file was visible.
+      const FRUSTUM_MARGIN_M = 40;
+      const groundFootprint = () => {
+        const f = new THREE.Vector3().subVectors(EST.target, EST.pos).normalize();
+        const r = new THREE.Vector3().crossVectors(f, new THREE.Vector3(0, 1, 0)).normalize();
+        const u = new THREE.Vector3().crossVectors(r, f);
+        const ty = Math.tan((EST.fov * Math.PI) / 360);
+        const tx = ty * Math.max(0.2, stage.clientWidth / Math.max(1, stage.clientHeight));
+        const pts: Array<[number, number]> = [];
+        const d = new THREE.Vector3();
+        for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as Array<[number, number]>) {
+          d.copy(f).addScaledVector(r, sx * tx).addScaledVector(u, sy * ty).normalize();
+          if (d.y > -1e-3) return null;
+          const t = -EST.pos.y / d.y;
+          pts.push([EST.pos.x + d.x * t, EST.pos.z + d.z * t]);
+        }
+        return pts;
+      };
+      /** A district's own bounds in world XZ, from its table's transform extent and offset. */
+      const districtBox = (n: string) => {
+        const m = metaOf(n);
+        return {
+          x0: m.transMin[0] + m.offset[0],
+          x1: m.transMax[0] + m.offset[0],
+          z0: -(m.transMax[1] + m.offset[1]),
+          z1: -(m.transMin[1] + m.offset[1])
+        };
+      };
+      const boxHitsPoly = (b: ReturnType<typeof districtBox>, poly: Array<[number, number]>, margin: number) => {
+        const x0 = b.x0 - margin;
+        const x1 = b.x1 + margin;
+        const z0 = b.z0 - margin;
+        const z1 = b.z1 + margin;
+        const inside = (pt: [number, number]) => {
+          let c = false;
+          for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+            const a = poly[i];
+            const d = poly[j];
+            if (a[1] > pt[1] !== d[1] > pt[1] && pt[0] < ((d[0] - a[0]) * (pt[1] - a[1])) / (d[1] - a[1]) + a[0]) c = !c;
+          }
+          return c;
+        };
+        const rect: Array<[number, number]> = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+        if (rect.some(inside)) return true;
+        if (poly.some((pt) => pt[0] >= x0 && pt[0] <= x1 && pt[1] >= z0 && pt[1] <= z1)) return true;
+        const cross2 = (o: [number, number], a: [number, number], b: [number, number]) =>
+          (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+        const seg = (p1: [number, number], p2: [number, number], p3: [number, number], p4: [number, number]) => {
+          const d1 = cross2(p3, p4, p1);
+          const d2 = cross2(p3, p4, p2);
+          const d3 = cross2(p1, p2, p3);
+          const d4 = cross2(p1, p2, p4);
+          return ((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0));
+        };
+        for (let i = 0; i < 4; i += 1) {
+          for (let j = 0; j < poly.length; j += 1) {
+            if (seg(rect[i], rect[(i + 1) % 4], poly[j], poly[(j + 1) % poly.length])) return true;
+          }
+        }
+        return false;
+      };
+
+      /**
+       * Their other district tables, as context. Ordered by distance from the beat's aim so
+       * `?districts=3` means the three nearest rather than whichever name sorts first. The
        * neighbours get their own mass and their own material with `uMOn` at 0: their `_m` map is
        * district-local, so a context district must not sample City Center's.
        */
-      const addNeighbours = async () => {
-        const names = districtNames()
-          .filter((n) => n !== DDS_DISTRICT)
-          .map((n) => {
-            const m = metaOf(n);
-            const cx = (m.transMin[0] + m.transMax[0]) / 2 + m.offset[0];
-            const cz = -((m.transMin[1] + m.transMax[1]) / 2 + m.offset[1]);
-            return { n, distanceM: Math.hypot(cx - BEAT_TARGET.x, cz - BEAT_TARGET.z) };
-          })
-          .sort((a, b) => a.distanceM - b.distanceM)
-          .slice(0, DISTRICTS - 1);
+      const loadNeighbours = async (names: Array<{ n: string; distanceM: number }>) => {
+        if (!names.length) return;
         const parts = await Promise.all(
           names.map(async ({ n, distanceM }) => {
             const t0 = performance.now();
@@ -2995,7 +3078,24 @@
           buildMedallion();
           clearPark();
           await loadBoundary();
-          if (MASS_MODE !== "parcels" && DISTRICTS > 1) await addNeighbours();
+          // Which districts the first frame can possibly show, from the establishing pose's own
+          // footprint. The rest are deferred behind the frame rather than dropped: they arrive
+          // on the next idle, before any scroll can reach the descent, and the settled frame is
+          // the same as if they had been fetched up front. `?frustum=0` fetches all of them.
+          const poly = MASS_MODE !== "parcels" && DISTRICTS > 1 && FRUSTUM_ON ? groundFootprint() : null;
+          const all = districtNames()
+            .filter((n) => n !== DDS_DISTRICT)
+            .map((n) => {
+              const m = metaOf(n);
+              const cx = (m.transMin[0] + m.transMax[0]) / 2 + m.offset[0];
+              const cz = -((m.transMin[1] + m.transMax[1]) / 2 + m.offset[1]);
+              return { n, distanceM: Math.hypot(cx - BEAT_TARGET.x, cz - BEAT_TARGET.z) };
+            })
+            .sort((a, b) => a.distanceM - b.distanceM)
+            .slice(0, DISTRICTS - 1);
+          const first = poly ? all.filter((e) => boxHitsPoly(districtBox(e.n), poly, FRUSTUM_MARGIN_M)) : all;
+          const later = all.filter((e) => !first.includes(e));
+          if (MASS_MODE !== "parcels" && DISTRICTS > 1) await loadNeighbours(first);
           // Neighbours arrive after the framed district, so the rule is written again once
           // their materials exist: this is the line that puts `my_district` under the clearing.
           clearPark();
@@ -3003,10 +3103,71 @@
           // whole ground mesh and the district lands off-centre.
           fit();
           renderer.render(scene, camera);
+          // A clock of its own, so a first-frame byte count never depends on the telemetry object
+          // surviving every later write.
+          (window as unknown as { __frame?: Record<string, number> }).__frame = {
+            ...((window as unknown as { __frame?: Record<string, number> }).__frame ?? {}),
+            massMs: +(performance.now() - started).toFixed(0)
+          };
           (window as unknown as { __plan3d: Record<string, unknown> }).__plan3d = {
             ...((window as unknown as { __plan3d?: object }).__plan3d ?? {}),
             massFirstFrameMs: +(performance.now() - started).toFixed(1)
           };
+          const markSettled = () => {
+            (window as unknown as { __frame?: Record<string, number> }).__frame = {
+              ...((window as unknown as { __frame?: Record<string, number> }).__frame ?? {}),
+              settledMs: +(performance.now() - started).toFixed(0)
+            };
+            (window as unknown as { __plan3d?: Record<string, unknown> }).__plan3d = {
+              ...((window as unknown as { __plan3d?: object }).__plan3d ?? {}),
+              settled: true,
+              settledMs: +(performance.now() - started).toFixed(0)
+            };
+          };
+          if (poly) {
+            (window as unknown as { __frustum?: unknown }).__frustum = {
+              marginM: FRUSTUM_MARGIN_M,
+              corners: poly.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)]),
+              widthM: +(Math.max(...poly.map((p) => p[0])) - Math.min(...poly.map((p) => p[0]))).toFixed(0),
+              depthM: +(Math.max(...poly.map((p) => p[1])) - Math.min(...poly.map((p) => p[1]))).toFixed(0),
+              selected: first.map((e) => e.n),
+              deferred: later.map((e) => e.n)
+            };
+          }
+          if (!later.length) markSettled();
+          else {
+            (window as unknown as { __deferred?: unknown }).__deferred = {
+              districts: later.map((e) => e.n),
+              startedMs: null,
+              doneMs: null
+            };
+            const idle = (cb: () => void) =>
+              "requestIdleCallback" in window
+                ? (window as unknown as { requestIdleCallback: (f: () => void, o?: { timeout: number }) => void }).requestIdleCallback(cb, { timeout: 600 })
+                : window.setTimeout(cb, 0);
+            idle(() => {
+              const tel = (window as unknown as { __deferred?: Record<string, unknown> }).__deferred ?? {};
+              (window as unknown as { __deferred: unknown }).__deferred = { ...tel, startedMs: +(performance.now() - started).toFixed(0) };
+              void loadNeighbours(later)
+                .then(() => {
+                  clearPark();
+                  fit();
+                  // The cull ran on the first set only. A district that arrived afterwards would
+                  // otherwise draw its full table where the cull would have kept nothing, which
+                  // is exactly the pixel the identity gate caught (43,390 at 1920x1080).
+                  if (CULL_ON) {
+                    restoreMass();
+                    massCull.applied = false;
+                  }
+                  if (BEAT && !free.on) drawQ(beatProgress());
+                  else draw();
+                  const done = (window as unknown as { __deferred?: Record<string, unknown> }).__deferred ?? {};
+                  (window as unknown as { __deferred: unknown }).__deferred = { ...done, doneMs: +(performance.now() - started).toFixed(0) };
+                  markSettled();
+                })
+                .catch(() => {});
+            });
+          }
         } catch (err) {
           (window as unknown as { __plan3dError?: string }).__plan3dError = String(err).slice(0, 300);
         }
@@ -3029,6 +3190,13 @@
       // A load that never lands must not leave the page hidden: this reveals whatever is there
       // once, five seconds in, and the fade still runs.
       window.setTimeout(() => document.body.classList.add("ready", "doc"), 5000);
+      // And the entrance's own properties come off 520 ms after they go on, so nothing about the
+      // settled frame is composited differently from the build before it.
+      const settleEntrance = () => {
+        if (document.body.classList.contains("doc")) document.body.classList.add("settled");
+        else window.setTimeout(settleEntrance, 120);
+      };
+      window.setTimeout(settleEntrance, 520);
       (async () => {
         // Five structural files fetched together, attached in order. The loop used to await
         // each file end to end, which serialised 4.6 s of transfer behind the frame it was
